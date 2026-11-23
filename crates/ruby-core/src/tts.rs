@@ -61,6 +61,23 @@ impl TtsFallbackChain {
         }
     }
 
+    /// Builds a fallback chain according to configuration preferences, placing the selected
+    /// primary engine first, followed by remaining engines as fallbacks.
+    pub fn from_config(config: &ruby_config::TtsConfig) -> Self {
+        let primary = build_engine_from_choice(config.engine);
+        let mut engines: Vec<Arc<dyn TtsEngine>> = vec![primary];
+        for choice in [
+            ruby_config::TtsEngineChoice::EdgeTts,
+            ruby_config::TtsEngineChoice::GeminiTts,
+            ruby_config::TtsEngineChoice::WindowsSpeech,
+        ] {
+            if choice != config.engine {
+                engines.push(build_engine_from_choice(choice));
+            }
+        }
+        Self::new(engines)
+    }
+
     pub async fn synthesize(
         &self,
         text: &str,
@@ -186,6 +203,15 @@ impl TtsEngine for WindowsSpeechEngine {
 
     fn engine_name(&self) -> &'static str {
         "Windows-Speech"
+    }
+}
+
+/// Helper function to build a TTS engine from configuration enum.
+pub fn build_engine_from_choice(choice: ruby_config::TtsEngineChoice) -> Arc<dyn TtsEngine> {
+    match choice {
+        ruby_config::TtsEngineChoice::EdgeTts => Arc::new(EdgeTtsEngine::default()),
+        ruby_config::TtsEngineChoice::GeminiTts => Arc::new(GeminiTtsEngine),
+        ruby_config::TtsEngineChoice::WindowsSpeech => Arc::new(WindowsSpeechEngine),
     }
 }
 
@@ -364,5 +390,26 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         controller.cancel();
         let _ = handle.await;
+    }
+
+    #[tokio::test]
+    async fn test_tts_chain_from_config_prioritizes_selected_engine() {
+        let cfg = ruby_config::TtsConfig {
+            engine: ruby_config::TtsEngineChoice::GeminiTts,
+            ..Default::default()
+        };
+        let chain = TtsFallbackChain::from_config(&cfg);
+        assert_eq!(chain.engines.len(), 3);
+        assert_eq!(chain.engines[0].engine_name(), "Gemini-TTS");
+        assert_eq!(chain.engines[1].engine_name(), "Edge-TTS");
+        assert_eq!(chain.engines[2].engine_name(), "Windows-Speech");
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (bytes, name) = chain
+            .synthesize("Hello world", None, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(name, "Gemini-TTS");
+        assert!(bytes.starts_with(b"RIFF"));
     }
 }

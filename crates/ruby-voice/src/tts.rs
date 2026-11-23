@@ -1,8 +1,8 @@
 //! Pluggable Text-to-Speech (TTS) engine implementations and traits.
 //! All network edges and OS speech synthesizers are behind mockable endpoints or traits.
 
-use async_trait::async_trait;
 use crate::{TtsEngine, VoiceError};
+use async_trait::async_trait;
 
 /// Edge-TTS neural speech engine.
 #[derive(Debug, Clone)]
@@ -39,7 +39,9 @@ impl TtsEngine for EdgeTtsEngine {
     async fn synthesize(&self, text: &str, voice: &str) -> Result<Vec<u8>, VoiceError> {
         let trimmed = text.trim();
         if trimmed.is_empty() {
-            return Err(VoiceError::Synthesis("Empty text provided to Edge-TTS".into()));
+            return Err(VoiceError::Synthesis(
+                "Empty text provided to Edge-TTS".into(),
+            ));
         }
 
         let selected_voice = if voice.is_empty() {
@@ -107,7 +109,9 @@ impl TtsEngine for GeminiTtsEngine {
     async fn synthesize(&self, text: &str, _voice: &str) -> Result<Vec<u8>, VoiceError> {
         let trimmed = text.trim();
         if trimmed.is_empty() {
-            return Err(VoiceError::Synthesis("Empty text provided to Gemini-TTS".into()));
+            return Err(VoiceError::Synthesis(
+                "Empty text provided to Gemini-TTS".into(),
+            ));
         }
 
         if let Some(ref ep) = self.endpoint {
@@ -146,7 +150,9 @@ impl TtsEngine for WindowsSpeechTtsEngine {
     async fn synthesize(&self, text: &str, _voice: &str) -> Result<Vec<u8>, VoiceError> {
         let trimmed = text.trim();
         if trimmed.is_empty() {
-            return Err(VoiceError::Synthesis("Empty text provided to Windows-Speech".into()));
+            return Err(VoiceError::Synthesis(
+                "Empty text provided to Windows-Speech".into(),
+            ));
         }
 
         let mut data = vec![
@@ -167,7 +173,10 @@ mod tests {
     #[tokio::test]
     async fn test_edge_tts_synthesize_success() {
         let engine = EdgeTtsEngine::default().with_endpoint("mock://edge-tts.local");
-        let bytes = engine.synthesize("Hello world", "en-US-AriaNeural").await.unwrap();
+        let bytes = engine
+            .synthesize("Hello world", "en-US-AriaNeural")
+            .await
+            .unwrap();
         assert!(bytes.starts_with(b"RIFF"));
         assert!(String::from_utf8_lossy(&bytes).contains("en-US-AriaNeural"));
     }

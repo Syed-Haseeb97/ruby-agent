@@ -213,6 +213,68 @@ impl ComputerUseConfig {
     }
 }
 
+/// Supported TTS engine choices for speech synthesis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum TtsEngineChoice {
+    #[default]
+    EdgeTts,
+    GeminiTts,
+    WindowsSpeech,
+}
+
+impl std::str::FromStr for TtsEngineChoice {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let clean = s.trim().to_ascii_lowercase().replace(['-', '_'], "");
+        match clean.as_str() {
+            "edgetts" | "edge" => Ok(Self::EdgeTts),
+            "geminitts" | "gemini" => Ok(Self::GeminiTts),
+            "windowsspeech" | "windows" | "sapi" => Ok(Self::WindowsSpeech),
+            _ => Err(()),
+        }
+    }
+}
+
+/// Configuration for speech synthesis.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct TtsConfig {
+    pub engine: TtsEngineChoice,
+    pub voice_name: String,
+    pub interruptible: bool,
+}
+
+impl Default for TtsConfig {
+    fn default() -> Self {
+        Self {
+            engine: TtsEngineChoice::EdgeTts,
+            voice_name: "en-US-AriaNeural".to_string(),
+            interruptible: true,
+        }
+    }
+}
+
+impl TtsConfig {
+    pub fn load() -> Self {
+        let mut cfg = Self::default();
+        if let Ok(val) = std::env::var("RUBY_TTS_ENGINE") {
+            if let Ok(choice) = val.parse::<TtsEngineChoice>() {
+                cfg.engine = choice;
+            }
+        }
+        if let Ok(val) = std::env::var("RUBY_TTS_VOICE") {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                cfg.voice_name = trimmed.to_string();
+            }
+        }
+        if let Ok(val) = std::env::var("RUBY_TTS_INTERRUPTIBLE") {
+            cfg.interruptible = !val.trim().eq_ignore_ascii_case("false") && val.trim() != "0";
+        }
+        cfg
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,5 +296,31 @@ mod tests {
         let json = serde_json::to_string_pretty(&cfg).unwrap();
         let parsed: ComputerUseConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(cfg, parsed);
+    }
+
+    #[test]
+    fn test_tts_config_parsing_and_defaults() {
+        let default_cfg = TtsConfig::default();
+        assert_eq!(default_cfg.engine, TtsEngineChoice::EdgeTts);
+        assert!(default_cfg.interruptible);
+        assert_eq!(default_cfg.voice_name, "en-US-AriaNeural");
+
+        assert_eq!(
+            "edge".parse::<TtsEngineChoice>(),
+            Ok(TtsEngineChoice::EdgeTts)
+        );
+        assert_eq!(
+            "gemini".parse::<TtsEngineChoice>(),
+            Ok(TtsEngineChoice::GeminiTts)
+        );
+        assert_eq!(
+            "windows".parse::<TtsEngineChoice>(),
+            Ok(TtsEngineChoice::WindowsSpeech)
+        );
+        assert_eq!(
+            "sapi".parse::<TtsEngineChoice>(),
+            Ok(TtsEngineChoice::WindowsSpeech)
+        );
+        assert!("unknown".parse::<TtsEngineChoice>().is_err());
     }
 }

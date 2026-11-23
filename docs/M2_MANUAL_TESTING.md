@@ -81,4 +81,23 @@ Per-emotion orb mathematical models and visual parameters were ported directly f
 - **Expected Result**:
   - All status capsules are completely static.
   - Zero pulsing dots (`animate-pulse`), zero flashing indicators, perfectly calm editorial aesthetic.
-- **Verification Status**: `UNVERIFIED` (Requires physical visual inspection).
+- **Verification Status**: `UNVERIFIED-ON-DEVICE` (Requires physical visual inspection).
+
+---
+
+## 4. Milestone M2 Verification Sign-Off Checklist
+
+Haseeb must execute each step in order and mark PASS / FAIL:
+
+| Step # | Check Description | Expected Result | Result (PASS/FAIL) | Notes |
+| :---: | :--- | :--- | :---: | :--- |
+| **1** | **Console Launch & Palette** | Console opens with `#F5F3EE` paper background, `#C8C2B5` borders, Instrument Serif & Geist typography. Zero pulsing dots. | `[ ] PASS / [ ] FAIL` | |
+| **2** | **Floating Orb Initialization** | Orb renders top-right, frameless, transparent background, black core present in Idle. | `[ ] PASS / [ ] FAIL` | |
+| **3** | **Speak / Listen Turn** | Type question in Console. Orb transitions to Thinking (spinning yaw), reply streams in, audio speaks via Edge-TTS, mouth animates. | `[ ] PASS / [ ] FAIL` | |
+| **4** | **Speech Interruption (Esc)** | While Ruby is speaking, press `Esc`. Audio halts immediately, Orb resets to Idle/Neutral, Console notices "Speech cancelled." | `[ ] PASS / [ ] FAIL` | |
+| **5** | **7 Emotions Visual Verification** | Use Orb Preview Matrix to cycle through all 7 emotions (Neutral, Happy, Excited, Sad, Empathetic, Curious, Surprised). Confirm visual fidelity. | `[ ] PASS / [ ] FAIL` | |
+| **6** | **Distress Mapping (Empathy)** | Enter "I am having a really hard day". Response maps to `Empathetic` (gentle expression, no dark core) instead of mechanical `Sad`. | `[ ] PASS / [ ] FAIL` | |
+| **7** | **SQLite FTS5 Conversation Memory** | Store a memory ("remember I prefer dark roast coffee"). Ask "what coffee do I drink?". Reply cites remembered fact. | `[ ] PASS / [ ] FAIL` | |
+| **8** | **TTS Engine Switching** | Select `Windows-Speech` or `Gemini-TTS`. Verify audio plays from the selected engine without crashing. | `[ ] PASS / [ ] FAIL` | |
+
+**Gate Notice**: In accordance with `plan.md`, Milestone M2 work remains on branch `m2-wip`. Merging into `main` is strictly forbidden until Haseeb explicitly issues `MERGE M2`.

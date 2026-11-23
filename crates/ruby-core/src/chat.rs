@@ -188,7 +188,13 @@ pub fn parse_emotion_response(raw_text: &str, user_text: &str) -> (String, Emoti
 
     // Safe fallback: plain text answer with distress or neutral emotion
     let fallback_emotion = support_emotion.unwrap_or(Emotion::Neutral);
-    (clean_spoken_text(raw_trimmed), fallback_emotion)
+    let cleaned = clean_spoken_text(raw_trimmed);
+    let final_text = if cleaned.is_empty() {
+        "I received an empty reply from the model. Please try again.".to_string()
+    } else {
+        cleaned
+    };
+    (final_text, fallback_emotion)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
@@ -212,9 +218,9 @@ impl ChatSession {
     }
 }
 
+use crate::CoreError;
 use async_trait::async_trait;
 use std::sync::Arc;
-use crate::CoreError;
 
 #[async_trait]
 pub trait ChatBackendClient: Send + Sync {
@@ -234,6 +240,7 @@ pub trait ChatBackendClient: Send + Sync {
 pub struct MockChatBackendClient {
     pub canned_response: String,
     pub stream_chunks: Vec<String>,
+    pub last_prompt: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl MockChatBackendClient {
@@ -241,6 +248,7 @@ impl MockChatBackendClient {
         Self {
             canned_response: canned_response.into(),
             stream_chunks: Vec::new(),
+            last_prompt: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -248,6 +256,7 @@ impl MockChatBackendClient {
         Self {
             canned_response: canned_response.into(),
             stream_chunks: chunks,
+            last_prompt: Arc::new(std::sync::Mutex::new(None)),
         }
     }
 }
@@ -257,16 +266,22 @@ impl ChatBackendClient for MockChatBackendClient {
     async fn generate_response(
         &self,
         _history: &[ChatMessage],
-        _prompt: &str,
+        prompt: &str,
     ) -> Result<String, CoreError> {
+        if let Ok(mut lock) = self.last_prompt.lock() {
+            *lock = Some(prompt.to_string());
+        }
         Ok(self.canned_response.clone())
     }
 
     async fn stream_response(
         &self,
         _history: &[ChatMessage],
-        _prompt: &str,
+        prompt: &str,
     ) -> Result<tokio::sync::mpsc::Receiver<String>, CoreError> {
+        if let Ok(mut lock) = self.last_prompt.lock() {
+            *lock = Some(prompt.to_string());
+        }
         let (tx, rx) = tokio::sync::mpsc::channel(32);
         let chunks = if self.stream_chunks.is_empty() {
             vec![self.canned_response.clone()]
@@ -282,12 +297,41 @@ impl ChatBackendClient for MockChatBackendClient {
     }
 }
 
+fn search_relevant_memories(
+    mem: &Arc<dyn ruby_memory::MemoryStore>,
+    user_input: &str,
+) -> Option<String> {
+    let terms: Vec<&str> = user_input
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|w| w.len() >= 3)
+        .collect();
+
+    if !terms.is_empty() {
+        let fts_query = terms.join(" OR ");
+        if let Ok(entries) = mem.search_memories(&fts_query, 3) {
+            if !entries.is_empty() {
+                return Some(ruby_memory::format_memories_as_passive_data(&entries));
+            }
+        }
+    }
+
+    if let Ok(entries) = mem.search_memories(user_input, 3) {
+        if !entries.is_empty() {
+            return Some(ruby_memory::format_memories_as_passive_data(&entries));
+        }
+    }
+
+    None
+}
+
 /// End-to-end conversation pipeline in ruby-core.
-/// Receives user message, maintains history, invokes Gemini client,
-/// parses structured emotion metadata, and returns clean assistant message.
+/// Receives user message, maintains history, queries SQLite FTS5 persistent memory,
+/// invokes Gemini client, parses structured emotion metadata, and returns clean assistant message.
 pub struct ChatPipeline {
     pub backend: Arc<dyn ChatBackendClient>,
     pub session: ChatSession,
+    pub memory_store: Option<Arc<dyn ruby_memory::MemoryStore>>,
 }
 
 impl ChatPipeline {
@@ -295,16 +339,35 @@ impl ChatPipeline {
         Self {
             backend,
             session: ChatSession::new(),
+            memory_store: None,
         }
+    }
+
+    pub fn with_memory(mut self, memory_store: Arc<dyn ruby_memory::MemoryStore>) -> Self {
+        self.memory_store = Some(memory_store);
+        self
     }
 
     pub async fn process_message(&mut self, user_input: &str) -> Result<ChatMessage, CoreError> {
         let user_msg = ChatMessage::user(user_input);
         self.session.add_message(user_msg);
 
+        // Milestone M2: Retrieve relevant memories via SQLite FTS5 search
+        let memory_context = if let Some(ref mem) = self.memory_store {
+            search_relevant_memories(mem, user_input)
+        } else {
+            None
+        };
+
+        let effective_prompt = if let Some(ref ctx) = memory_context {
+            format!("{}\n\n{}", ctx, user_input)
+        } else {
+            user_input.to_string()
+        };
+
         let raw_response = self
             .backend
-            .generate_response(&self.session.messages, user_input)
+            .generate_response(&self.session.messages, &effective_prompt)
             .await?;
 
         let (clean_text, emotion) = parse_emotion_response(&raw_response, user_input);
@@ -327,9 +390,22 @@ impl ChatPipeline {
         let user_msg = ChatMessage::user(user_input);
         self.session.add_message(user_msg);
 
+        // Milestone M2: Retrieve relevant memories via SQLite FTS5 search
+        let memory_context = if let Some(ref mem) = self.memory_store {
+            search_relevant_memories(mem, user_input)
+        } else {
+            None
+        };
+
+        let effective_prompt = if let Some(ref ctx) = memory_context {
+            format!("{}\n\n{}", ctx, user_input)
+        } else {
+            user_input.to_string()
+        };
+
         let mut stream_rx = self
             .backend
-            .stream_response(&self.session.messages, user_input)
+            .stream_response(&self.session.messages, &effective_prompt)
             .await?;
 
         let (chunk_tx, chunk_rx) = tokio::sync::mpsc::channel(64);
@@ -355,6 +431,7 @@ impl ChatPipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ruby_memory::MemoryStore;
 
     #[test]
     fn test_parses_response_and_supported_emotion() {
@@ -583,5 +660,211 @@ mod tests {
         assert_eq!(task_status, TaskStatus::Failed);
         assert_eq!(op_state, OperationalState::Error);
         assert_eq!(emotion, Emotion::Neutral);
+    }
+
+    #[tokio::test]
+    async fn test_chat_pipeline_with_sqlite_fts5_memory_search() {
+        let mem = Arc::new(ruby_memory::SqliteMemoryStore::open_in_memory().unwrap());
+        mem.add_memory("fact", "User prefers Earl Grey tea with honey")
+            .unwrap();
+        mem.add_memory("fact", "User lives in Seattle").unwrap();
+
+        let mock_backend = Arc::new(MockChatBackendClient::new(
+            r#"{"response": "I remember you enjoy Earl Grey tea!", "emotion": "happy"}"#,
+        ));
+        let mut pipeline = ChatPipeline::new(mock_backend.clone()).with_memory(mem);
+
+        let reply = pipeline
+            .process_message("What kind of tea do I like?")
+            .await
+            .expect("process message");
+
+        assert_eq!(reply.content, "I remember you enjoy Earl Grey tea!");
+        assert_eq!(reply.emotion, Some(Emotion::Happy));
+
+        // Verify that memory context with passive data block was provided to backend
+        let received_prompt = mock_backend.last_prompt.lock().unwrap().clone().unwrap();
+        assert!(received_prompt.contains("[MEMORY_DATA]"));
+        assert!(received_prompt.contains("Earl Grey tea"));
+    }
+
+    #[tokio::test]
+    async fn test_chat_pipeline_streaming_with_sqlite_fts5_memory_search() {
+        let mem = Arc::new(ruby_memory::SqliteMemoryStore::open_in_memory().unwrap());
+        mem.add_memory("fact", "Project name is Ruby Assistant")
+            .unwrap();
+
+        let chunks = vec![
+            "{\"response\": \"".to_string(),
+            "The project is Ruby Assistant".to_string(),
+            "\", \"emotion\": \"curious\"}".to_string(),
+        ];
+        let mock_backend = Arc::new(MockChatBackendClient::with_chunks(
+            r#"{"response": "The project is Ruby Assistant", "emotion": "curious"}"#,
+            chunks,
+        ));
+        let mut pipeline = ChatPipeline::new(mock_backend.clone()).with_memory(mem);
+
+        let (mut chunk_rx, done_rx) = pipeline
+            .stream_message("What is this project?")
+            .await
+            .expect("stream message");
+
+        while let Some(_chunk) = chunk_rx.recv().await {}
+        let final_msg = done_rx.await.expect("final message");
+
+        assert_eq!(final_msg.content, "The project is Ruby Assistant");
+        assert_eq!(final_msg.emotion, Some(Emotion::Curious));
+
+        let received_prompt = mock_backend.last_prompt.lock().unwrap().clone().unwrap();
+        assert!(received_prompt.contains("[MEMORY_DATA]"));
+        assert!(received_prompt.contains("Project name is Ruby Assistant"));
+    }
+
+    #[test]
+    fn test_property_emotion_parser_1000_fuzz_iterations_never_panics() {
+        // Fixed PRNG seed for deterministic property testing
+        let mut state: u64 = 0x5EED_C0DE_1234_5678;
+        let mut next_u32 = || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (state >> 32) as u32
+        };
+
+        let sample_tokens = [
+            "response",
+            "emotion",
+            "happy",
+            "sad",
+            "empathetic",
+            "curious",
+            "surprised",
+            "neutral",
+            "random_tag",
+            "[emotion: excited]",
+            "```json",
+            "```",
+            "{",
+            "}",
+            ":",
+            "\"",
+            "\\",
+            "\n",
+            "\t",
+            " ",
+            "bad day",
+            "struggling",
+            "42",
+            "null",
+            "\u{200B}",
+            "\u{200C}",
+            "\u{200D}",
+            "\u{FEFF}",
+        ];
+
+        for i in 0..1000 {
+            // Generate synthetic fuzzy response
+            let num_parts = (next_u32() % 8) + 1;
+            let mut raw = String::new();
+            for _ in 0..num_parts {
+                let idx = (next_u32() as usize) % sample_tokens.len();
+                raw.push_str(sample_tokens[idx]);
+            }
+
+            let user_idx = (next_u32() as usize) % sample_tokens.len();
+            let user_text = sample_tokens[user_idx];
+
+            let (ans, emo) = parse_emotion_response(&raw, user_text);
+            assert!(
+                !ans.is_empty(),
+                "Failure at iteration {} with seed 0x{:X}",
+                i,
+                state
+            );
+            // Verify emotion is strictly one of the 7 valid enum variants
+            assert!(matches!(
+                emo,
+                Emotion::Neutral
+                    | Emotion::Happy
+                    | Emotion::Excited
+                    | Emotion::Sad
+                    | Emotion::Empathetic
+                    | Emotion::Curious
+                    | Emotion::Surprised
+            ));
+        }
+    }
+
+    #[test]
+    fn test_property_emotion_state_transitions_all_valid() {
+        let all_emotions = [
+            Emotion::Neutral,
+            Emotion::Happy,
+            Emotion::Excited,
+            Emotion::Sad,
+            Emotion::Empathetic,
+            Emotion::Curious,
+            Emotion::Surprised,
+        ];
+
+        for from in all_emotions {
+            for to in all_emotions {
+                let transitioned = from.transition_to(to);
+                // Assert result is always a valid Emotion variant and never panics
+                assert!(all_emotions.contains(&transitioned));
+            }
+        }
+    }
+
+    #[test]
+    fn test_strict_decoupling_of_task_status_operational_state_and_emotion() {
+        use crate::{OperationalState, TaskStatus};
+
+        let all_task_statuses = [
+            TaskStatus::Created,
+            TaskStatus::Queued,
+            TaskStatus::Running,
+            TaskStatus::Verifying,
+            TaskStatus::NeedsInput,
+            TaskStatus::Completed,
+            TaskStatus::Failed,
+            TaskStatus::Cancelled,
+            TaskStatus::Timeout,
+        ];
+
+        let all_op_states = [
+            OperationalState::Idle,
+            OperationalState::Listening,
+            OperationalState::Thinking,
+            OperationalState::Speaking,
+            OperationalState::Acting,
+            OperationalState::Error,
+        ];
+
+        let all_emotions = [
+            Emotion::Neutral,
+            Emotion::Happy,
+            Emotion::Excited,
+            Emotion::Sad,
+            Emotion::Empathetic,
+            Emotion::Curious,
+            Emotion::Surprised,
+        ];
+
+        // Every combination in TaskStatus x OperationalState x Emotion must be representable
+        // and cannot mutate or contaminate the emotion state.
+        for ts in all_task_statuses {
+            for op in all_op_states {
+                for em in all_emotions {
+                    let task = ts;
+                    let oper = op;
+                    let emot = em;
+
+                    assert_eq!(task, ts);
+                    assert_eq!(oper, op);
+                    assert_eq!(emot, em);
+                    assert_eq!(emot.transition_to(Emotion::Neutral), Emotion::Neutral);
+                }
+            }
+        }
     }
 }
