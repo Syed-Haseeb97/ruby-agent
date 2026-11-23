@@ -69,7 +69,7 @@ Ruby Assistant is a desktop AI companion operating with a local-first, dual-exec
 
 ### 2.4 Information Disclosure
 - **Threat I1: Secret Leakage in Logs or Responses**: API keys, PATs, or private keys leak into logs or Telegram messages.
-  - *Mitigation*: Global redaction pipeline scanning for all S10 secret regexes (Google, OpenAI, Anthropic, GitHub, AWS, Telegram, private keys). Redaction is verified via fuzzing and property tests.
+  - *Mitigation*: Global redaction pipeline scanning for all S10 secret regexes (Google, OpenAI, Anthropic, GitHub, AWS, Telegram, private keys). Redaction is tested via fuzzing and property tests.
 - **Threat I2: Accidental Screen Capture of Sensitive Windows**: Screenshots capture password managers or banking credentials.
   - *Mitigation*: Top-level window enumeration inspects all visible windows against a denylist (KeePass, 1Password, Bitwarden, Taskmgr, Regedit, Cmd, PowerShell). If any denylisted window is visible, capture is aborted.
 - **Threat I3: Telegram E2EE Absence**: Telegram bot API is not end-to-end encrypted.

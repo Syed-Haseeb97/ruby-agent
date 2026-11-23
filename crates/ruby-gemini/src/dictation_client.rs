@@ -674,16 +674,25 @@ impl DictationClient for MockDictationClient {
 
 /// Strips API keys, raw audio byte streams, and transcripts from error messages and log output.
 pub fn redact_sensitive_content(input: &str, known_key: Option<&str>) -> String {
-    let filtered: String = input
-        .chars()
-        .filter(|c| !matches!(*c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}'))
-        .collect();
+    let filter_evasion = |c: char| -> bool {
+        matches!(
+            c,
+            '\u{200B}'
+            | '\u{200C}'
+            | '\u{200D}'
+            | '\u{FEFF}'
+            | '\u{2060}'
+            | '\u{00AD}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+        )
+    };
+    let filtered: String = input.chars().filter(|c| !filter_evasion(*c)).collect();
     let mut out = filtered;
     if let Some(key) = known_key {
-        let clean_key: String = key
-            .chars()
-            .filter(|c| !matches!(*c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}'))
-            .collect();
+        let clean_key: String = key.chars().filter(|c| !filter_evasion(*c)).collect();
         if !clean_key.is_empty() {
             out = out.replace(&clean_key, "[REDACTED_API_KEY]");
         }
@@ -854,6 +863,50 @@ mod tests {
         assert!(!clean.contains(&aws_key), "aws key must be redacted");
         assert!(clean.contains("[REDACTED_API_KEY]"));
         assert!(clean.contains("[REDACTED_PRIVATE_KEY]"));
+    }
+
+    #[test]
+    fn test_dictation_evasion_characters_redaction() {
+        let evasion_chars = [
+            ('\u{200B}', "U+200B Zero-Width Space"),
+            ('\u{200C}', "U+200C Zero-Width Non-Joiner"),
+            ('\u{200D}', "U+200D Zero-Width Joiner"),
+            ('\u{FEFF}', "U+FEFF Zero-Width No-Break Space / BOM"),
+            ('\u{2060}', "U+2060 Word Joiner"),
+            ('\u{00AD}', "U+00AD Soft Hyphen"),
+            ('\u{200E}', "U+200E Left-to-Right Mark"),
+            ('\u{200F}', "U+200F Right-to-Left Mark"),
+            ('\u{202A}', "U+202A Left-to-Right Embedding"),
+            ('\u{202B}', "U+202B Right-to-Left Embedding"),
+            ('\u{202C}', "U+202C Pop Directional Formatting"),
+            ('\u{202D}', "U+202D Left-to-Right Override"),
+            ('\u{202E}', "U+202E Right-to-Left Override"),
+            ('\u{2066}', "U+2066 Left-to-Right Isolate"),
+            ('\u{2067}', "U+2067 Right-to-Left Isolate"),
+            ('\u{2068}', "U+2068 First Strong Isolate"),
+            ('\u{2069}', "U+2069 Pop Directional Isolate"),
+        ];
+
+        for (ch, name) in evasion_chars {
+            let fake_prefix = format!("{}{}", "ghp_", "1234567890");
+            let fake_suffix = "abcdefghijklmno";
+            let raw_token = format!("{}{}{}", fake_prefix, ch, fake_suffix);
+            let dirty = format!("Error message with auth: {}", raw_token);
+
+            let clean = redact_sensitive_content(&dirty, None);
+            assert!(
+                !clean.contains("1234567890"),
+                "Evasion char {} failed to redact in dictation! Clean: {}",
+                name,
+                clean
+            );
+            assert!(
+                clean.contains("[REDACTED_API_KEY]"),
+                "Evasion char {} missing [REDACTED_API_KEY] in dictation! Clean: {}",
+                name,
+                clean
+            );
+        }
     }
 
     #[test]

@@ -7,7 +7,7 @@
 ---
 
 ## 1. Executive Summary & Ledger
-All 6 user-specified scenarios were executed via automated integration tests in `crates/ruby-remote/tests/e2e_scenarios.rs` using **in-process mock servers, simulated Telegram adapters, and fake execution backends**. None of these scenarios connect to real Telegram servers, real GitHub APIs, or drive a live user desktop. Each test verified the state lifecycle and wrote simulated mock scenario logs to `docs/e2e/`.
+All 6 user-specified scenarios were executed via automated integration tests in `crates/ruby-remote/tests/e2e_scenarios.rs` using **in-process mock servers, simulated Telegram adapters, and fake execution backends**. None of these scenarios connect to real Telegram servers, real GitHub APIs, or drive a live user desktop. Each test tested the state lifecycle and wrote simulated mock scenario logs to `docs/e2e/`.
 
 | Scenario ID | User Scenario | Test Function & File Location | Generated Mock Scenario Log | Classification |
 |---|---|---|---|---|
@@ -45,7 +45,7 @@ All 6 user-specified scenarios were executed via automated integration tests in 
 ### E4: Remote Security Lifecycle & Defense-in-Depth
 - Unknown user ID `999999` silently dropped; 0 outgoing messages sent.
 - Stale update (age 150s, threshold 60s) dropped without execution.
-- Offset persistence verified: stale update 101 cannot be replayed on poller restart.
+- Offset persistence tested: stale update 101 cannot be replayed on poller restart.
 - `/stop` command aborted running task and cancelled mock subprocesses immediately.
 - Mock scenario log: `docs/e2e/e4_remote_security_lifecycle.md`.
 

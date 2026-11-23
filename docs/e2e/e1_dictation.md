@@ -1,6 +1,6 @@
 # E2E Scenario E1: Dictation Flow
 
-**Level**: Mock-Level / Verified in Unit Tests (`crates/ruby-dictation/`)  
+**Level**: Mock-Level / Tested in Unit Tests (`crates/ruby-dictation/`)  
 **Components**: Global Low-level Keyboard Hook, Silero VAD, Parakeet/Whisper Engine, UIPI Check, Text Injector with Clipboard History Exclusion.
 
 ---
@@ -36,5 +36,5 @@
 
 ## Verification Evidence
 - **Automated Tests**: `crates/ruby-dictation/tests/` (15/15 passed).
-- **Elevation Check**: Verified in `test_foreground_elevation_guard`.
-- **Clipboard Restoration**: Verified in `ruby-platform::text_injection::tests`.
+- **Elevation Check**: Tested in `test_foreground_elevation_guard`.
+- **Clipboard Restoration**: Tested in `ruby-platform::text_injection::tests`.

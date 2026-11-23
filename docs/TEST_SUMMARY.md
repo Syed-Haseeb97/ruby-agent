@@ -4,9 +4,9 @@ Generated automatically by `scripts/summarize_tests.py` from raw test execution 
 
 | Target / Crate | Passed | Failed | Ignored | Total | Status |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| `ruby-actions` | 43 | 0 | 0 | 43 | PASSED |
+| `ruby-actions` | 44 | 0 | 0 | 44 | PASSED |
 | `ruby-config` | 2 | 0 | 0 | 2 | PASSED |
-| `ruby-core` | 70 | 0 | 0 | 70 | PASSED |
+| `ruby-core` | 71 | 0 | 0 | 71 | PASSED |
 | `ruby-desktop` | 17 | 0 | 0 | 17 | PASSED |
 | `ruby-dictation` | 11 | 0 | 0 | 11 | PASSED |
 | `ruby-e2e-scenarios` | 6 | 0 | 0 | 6 | PASSED |
@@ -14,7 +14,7 @@ Generated automatically by `scripts/summarize_tests.py` from raw test execution 
 | `ruby-fuzz-parsers-matrix` | 3 | 0 | 0 | 3 | PASSED |
 | `ruby-fuzz-property-tests` | 2 | 0 | 0 | 2 | PASSED |
 | `ruby-fuzz-telegram-grammar` | 2 | 0 | 0 | 2 | PASSED |
-| `ruby-gemini` | 31 | 0 | 0 | 31 | PASSED |
+| `ruby-gemini` | 32 | 0 | 0 | 32 | PASSED |
 | `ruby-mcp` | 11 | 0 | 0 | 11 | PASSED |
 | `ruby-memory` | 11 | 0 | 0 | 11 | PASSED |
 | `ruby-platform` | 18 | 0 | 0 | 18 | PASSED |
@@ -24,4 +24,4 @@ Generated automatically by `scripts/summarize_tests.py` from raw test execution 
 | `ruby-remote (mock_telegram_tests)` | 29 | 0 | 0 | 29 | PASSED |
 | `ruby-voice` | 8 | 0 | 0 | 8 | PASSED |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **GRAND TOTAL** | **311** | **0** | **0** | **311** | **ALL PASSED** |
+| **GRAND TOTAL** | **314** | **0** | **0** | **314** | **ALL PASSED** |

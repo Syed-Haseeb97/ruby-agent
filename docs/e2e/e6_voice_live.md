@@ -1,6 +1,6 @@
 # E2E Scenario E6: Voice Live Session with Policy Gating
 
-**Level**: Mock-Level / Verified in Unit Tests (`crates/ruby-voice/src/voice_live.rs`)  
+**Level**: Mock-Level / Tested in Unit Tests (`crates/ruby-voice/src/voice_live.rs`)  
 **Components**: Voice Live Session Manager, WebSocket Audio Streamer, `ruby-policy` Confirmation Manager, Ephemeral 6-digit Codes.
 
 ---

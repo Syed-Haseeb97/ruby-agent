@@ -11,6 +11,37 @@ use crate::state_machine::TaskManager;
 use crate::traits::RemoteCommandHandler;
 use crate::types::{IncomingMessage, RemoteError, TaskState};
 
+static REPO_VALIDATION_REGEX: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$").unwrap()
+});
+
+fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    if s.len() >= prefix.len() && s.is_char_boundary(prefix.len()) && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        Some(&s[prefix.len()..])
+    } else {
+        None
+    }
+}
+
+fn validate_repo_arg(repo_str: &str) -> Result<Option<String>, String> {
+    let mut cleaned = repo_str.trim();
+    for prefix in &["on my repo", "in my repo", "on repo", "in repo"] {
+        if cleaned.len() >= prefix.len() && cleaned.is_char_boundary(prefix.len()) && cleaned[..prefix.len()].eq_ignore_ascii_case(prefix) {
+            cleaned = cleaned[prefix.len()..].trim();
+        }
+    }
+    if cleaned.is_empty() {
+        Ok(None)
+    } else if REPO_VALIDATION_REGEX.is_match(cleaned) {
+        Ok(Some(cleaned.to_string()))
+    } else {
+        Err(format!(
+            "Invalid repository format '{}'. Expected owner/repo matching ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$",
+            cleaned
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyDecision {
     Allowed(LocalAction),
@@ -217,44 +248,32 @@ impl PolicyGatedCommandHandler {
             };
         }
 
-        // 8. GitHub PR Listing: "gh pr list [repo]" or "pr list [repo]" or natural query
-        if let Some(args_str) = trimmed
-            .strip_prefix("gh pr list")
-            .or_else(|| trimmed.strip_prefix("pr list"))
-            .or_else(|| trimmed.strip_prefix("check open PRs"))
-            .or_else(|| trimmed.strip_prefix("check open prs"))
+        // 8. GitHub PR Listing: "gh pr list [repo]" or "pr list [repo]" or case-insensitive "check open PRs [repo]"
+        if let Some(args_str) = strip_prefix_ci(trimmed, "gh pr list")
+            .or_else(|| strip_prefix_ci(trimmed, "pr list"))
+            .or_else(|| strip_prefix_ci(trimmed, "check open prs"))
         {
-            let cleaned = args_str
-                .trim()
-                .trim_start_matches("on my repo")
-                .trim_start_matches("in my repo")
-                .trim();
-            let repo_opt = if cleaned.is_empty() {
-                None
-            } else {
-                Some(cleaned.to_string())
+            return match validate_repo_arg(args_str) {
+                Ok(repo_opt) => PolicyDecision::Allowed(LocalAction::GhPrList {
+                    repo: repo_opt,
+                    limit: 10,
+                }),
+                Err(err_msg) => PolicyDecision::Denied(err_msg),
             };
-            return PolicyDecision::Allowed(LocalAction::GhPrList {
-                repo: repo_opt,
-                limit: 10,
-            });
         }
 
         // 9. GitHub Issue Listing: "gh issue list [repo]" or "issue list [repo]"
-        if let Some(args_str) = trimmed
-            .strip_prefix("gh issue list")
-            .or_else(|| trimmed.strip_prefix("issue list"))
+        if let Some(args_str) = strip_prefix_ci(trimmed, "gh issue list")
+            .or_else(|| strip_prefix_ci(trimmed, "issue list"))
+            .or_else(|| strip_prefix_ci(trimmed, "check open issues"))
         {
-            let repo = args_str.trim();
-            let repo_opt = if repo.is_empty() {
-                None
-            } else {
-                Some(repo.to_string())
+            return match validate_repo_arg(args_str) {
+                Ok(repo_opt) => PolicyDecision::Allowed(LocalAction::GhIssueList {
+                    repo: repo_opt,
+                    limit: 10,
+                }),
+                Err(err_msg) => PolicyDecision::Denied(err_msg),
             };
-            return PolicyDecision::Allowed(LocalAction::GhIssueList {
-                repo: repo_opt,
-                limit: 10,
-            });
         }
 
         // 10. Open file: "open <path>"
@@ -601,27 +620,33 @@ mod tests {
         let confirmation_mgr = ConfirmationManager::new();
         let handler = PolicyGatedCommandHandler::new(policy, executor, confirmation_mgr);
 
-        // 1. Natural language without explicit repo
+        // 1. Natural language without explicit repo (various cases)
         let res1 = handler.evaluate_instruction("check open PRs on my repo");
         match res1 {
             PolicyDecision::Allowed(LocalAction::GhPrList { repo, .. }) => assert_eq!(repo, None),
             other => panic!("Expected Allowed(GhPrList {{ repo: None }}), got {:?}", other),
         }
 
-        // 2. Case-insensitive prefix and "in my repo"
-        let res2 = handler.evaluate_instruction("check open prs in my repo");
-        match res2 {
+        // 2. Strict case-insensitivity tests
+        let res2_upper = handler.evaluate_instruction("CHECK OPEN PRS ON MY REPO");
+        match res2_upper {
             PolicyDecision::Allowed(LocalAction::GhPrList { repo, .. }) => assert_eq!(repo, None),
-            other => panic!("Expected Allowed(GhPrList {{ repo: None }}), got {:?}", other),
+            other => panic!("Expected Allowed(GhPrList) on uppercase, got {:?}", other),
         }
 
-        // 3. Natural language with explicit repo
-        let res3 = handler.evaluate_instruction("check open PRs my-org/custom-repo");
+        let res2_mixed = handler.evaluate_instruction("cHeCk OpEn PrS in my repo");
+        match res2_mixed {
+            PolicyDecision::Allowed(LocalAction::GhPrList { repo, .. }) => assert_eq!(repo, None),
+            other => panic!("Expected Allowed(GhPrList) on mixed case, got {:?}", other),
+        }
+
+        // 3. Valid repository format matching ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$
+        let res3 = handler.evaluate_instruction("check open PRs Syed-Haseeb97/ruby-agent.v2_core");
         match res3 {
             PolicyDecision::Allowed(LocalAction::GhPrList { repo, .. }) => {
-                assert_eq!(repo, Some("my-org/custom-repo".to_string()))
+                assert_eq!(repo, Some("Syed-Haseeb97/ruby-agent.v2_core".to_string()))
             }
-            other => panic!("Expected Allowed(GhPrList with repo), got {:?}", other),
+            other => panic!("Expected Allowed(GhPrList with valid repo), got {:?}", other),
         }
 
         // 4. CLI commands: gh pr list and pr list
@@ -631,12 +656,39 @@ mod tests {
             other => panic!("Expected Allowed(GhPrList {{ repo: None }}), got {:?}", other),
         }
 
-        let res5 = handler.evaluate_instruction("pr list org/repo");
+        let res5 = handler.evaluate_instruction("PR LIST org/repo");
         match res5 {
             PolicyDecision::Allowed(LocalAction::GhPrList { repo, .. }) => {
                 assert_eq!(repo, Some("org/repo".to_string()))
             }
             other => panic!("Expected Allowed(GhPrList with repo), got {:?}", other),
+        }
+
+        // 5. Rejection of invalid repository patterns: spaces, semicolons, trailing 'please', shell metacharacters
+        let invalid_cases = [
+            "check open prs my-org/custom-repo please",
+            "check open prs my-org/custom-repo; rm -rf /",
+            "check open prs my-org / custom-repo",
+            "check open prs my-org/custom-repo & echo hacked",
+            "check open prs my-org/custom-repo\nmalicious",
+            "check open prs invalid_repo_without_slash",
+            "check open prs org/repo/subpath",
+            "check open prs org/repo --help",
+        ];
+
+        for invalid_cmd in invalid_cases {
+            let res = handler.evaluate_instruction(invalid_cmd);
+            match res {
+                PolicyDecision::Denied(msg) => {
+                    assert!(
+                        msg.contains("Invalid repository format"),
+                        "Expected invalid repo format rejection for '{}', got: {}",
+                        invalid_cmd,
+                        msg
+                    );
+                }
+                other => panic!("Expected Denied for '{}', but got: {:?}", invalid_cmd, other),
+            }
         }
     }
 }

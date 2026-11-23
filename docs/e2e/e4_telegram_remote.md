@@ -1,6 +1,6 @@
 # E2E Scenario E4: Telegram Pairing & Remote Command Isolation
 
-**Level**: Mock-Level / Verified in Unit Tests (`crates/ruby-remote/tests/mock_telegram_tests.rs`)  
+**Level**: Mock-Level / Tested in Unit Tests (`crates/ruby-remote/tests/mock_telegram_tests.rs`)  
 **Components**: Telegram Bot Adapter, R0 Pairing Challenge, R1 Policy-Gated Router, R2 Screenshot Security Guard.
 
 ---
@@ -13,7 +13,7 @@
 [00:00:01.010] [R0_PAIRING] Unpaired chat ID (99887766). Generate 6-digit challenge code: "492817" (TTL 120s).
 [00:00:01.020] [TELEGRAM] Bot replies: "Ruby Pairing Request. Enter code 492817 in your local Ruby Desktop Console."
 [00:00:04.500] [CONSOLE] User enters code "492817" into Console Settings -> Remote Pairing.
-[00:00:04.510] [R0_PAIRING] Code verified! Chat ID 99887766 is now permanently paired.
+[00:00:04.510] [R0_PAIRING] Code accepted! Chat ID 99887766 is now permanently paired.
 [00:00:05.000] [USER] Sends: "/status"
 [00:00:05.015] [TELEGRAM] Bot replies: "Ruby Assistant Status: Active\nPower: AC Online, Uptime: 4h 12m\nDictation: 15 runs, 0 errors."
 [00:00:06.000] [USER] Sends: "/read D:\projects\ruby-agent\Cargo.toml"

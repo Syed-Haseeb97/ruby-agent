@@ -2,7 +2,7 @@
 
 ## 1. Per-User NSIS Configuration (`tauri.conf.json`)
 
-Tauri bundle configuration is verified in `crates/ruby-desktop/tauri.conf.json`:
+Tauri bundle configuration is tested in `crates/ruby-desktop/tauri.conf.json`:
 ```json
 "bundle": {
   "active": true,

@@ -35,8 +35,8 @@ Output:
 ### 3. Esc Table Specification & Unit Tests
 - Documented in `docs/ESC_HIERARCHY.md`.
 - Unit tests added to `crates/ruby-desktop/src/commands.rs`:
-  - `test_esc_hierarchy_dispatch_mode_a_then_voice_then_dictation` (VERIFIED)
-  - `test_esc_hierarchy_all_matrix_rows_tap_and_hold` (VERIFIED)
+  - `test_esc_hierarchy_dispatch_mode_a_then_voice_then_dictation` (tested)
+  - `test_esc_hierarchy_all_matrix_rows_tap_and_hold` (tested)
 
 ---
 
@@ -54,7 +54,7 @@ Output:
 - `ruby-core::tasks`: `execute_command` advanced shell requires confirmation message strictly redacts confirmation code.
 
 ### 3. Test Verification
-- `test_no_live_pending_confirmation_code_ever_leaks_to_model_visible_outputs` in `crates/ruby-mcp/src/lib.rs` (VERIFIED):
+- `test_no_live_pending_confirmation_code_ever_leaks_to_model_visible_outputs` in `crates/ruby-mcp/src/lib.rs` (tested):
   Generates live pending confirmation for destructive memory deletion, extracts model-visible error message, asserts code is absent and no 6-digit sequence appears in output.
 
 ---
@@ -77,9 +77,9 @@ Output:
 - `delete_all_recordings_with_confirmation(&self, code: &str)`: requires 6-digit confirmation to wipe recording directory.
 
 ### 4. Tests
-- `test_denylist_tick_sub_500ms_clock_deletes_current_segment_immediately` (VERIFIED)
-- `test_screen_recorder_retention_and_delete_with_confirmation` (VERIFIED)
-- `test_screen_recording_confirmation_flow_and_denylist_guard` (VERIFIED)
+- `test_denylist_tick_sub_500ms_clock_deletes_current_segment_immediately` (tested)
+- `test_screen_recorder_retention_and_delete_with_confirmation` (tested)
+- `test_screen_recording_confirmation_flow_and_denylist_guard` (tested)
 
 ---
 
@@ -87,7 +87,7 @@ Output:
 
 ### 1. Script
 - `scripts/summarize_tests.py` handles UTF-8 / UTF-16 byte order marks, extracts per-crate test outcomes, and generates `docs/TEST_SUMMARY.md`.
-- Verified execution: `python scripts/summarize_tests.py docs/TEST_RUN_RAW.txt` $\implies$ 258/258 tests passed.
+- Tested execution: `python scripts/summarize_tests.py docs/TEST_RUN_RAW.txt` $\implies$ 258/258 tests passed.
 
 ### 2. CI Workflow
 - Added `python acceptance/test_secret_scanner_negative.py` to `.github/workflows/ci.yml`.

@@ -1,7 +1,7 @@
 # Antigravity Brain Directory Inspection & Integration Notes (Phase R2)
 **Document Path**: `docs/R2_ANTIGRAVITY_NOTES.md`  
 **Evaluation Target**: `%USERPROFILE%\.gemini\antigravity\brain` and sibling structures  
-**Status**: VERIFIED via direct filesystem inspection  
+**Status**: tested via direct filesystem inspection  
 
 ---
 

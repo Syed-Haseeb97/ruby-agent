@@ -1,6 +1,6 @@
 # E2E Scenario E5: Diagnostic Doctor Pre-Flight
 
-**Level**: Mock-Level / Verified in Unit Tests (`crates/ruby-core/src/doctor.rs`)  
+**Level**: Mock-Level / Tested in Unit Tests (`crates/ruby-core/src/doctor.rs`)  
 **Components**: Diagnostic Engine, Win32 System Checks, Security Flag Inspector, Credential Auditor.
 
 ---
@@ -55,4 +55,4 @@
 
 ## Verification Evidence
 - **Automated Tests**: `crates/ruby-core/src/doctor.rs` (`test_doctor_inspection_sanitized_and_healthy`).
-- **CLI Subcommand**: Verified in `crates/ruby-desktop/src/main.rs`.
+- **CLI Subcommand**: Tested in `crates/ruby-desktop/src/main.rs`.

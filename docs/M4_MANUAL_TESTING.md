@@ -50,7 +50,7 @@
 - **Steps**:
   1. Open `Notepad` positioned on the primary display.
   2. In the Console panel, enter:
-     `click inside notepad and type 'Ruby Live Operator M4 Verified' and press Enter`
+     `click inside notepad and type 'Ruby Live Operator M4 Test' and press Enter`
   3. Click **Execute** (or run with **Dry-Run Mode** first to preview proposed coordinates).
 - **Expected Outcome**:
   - Screenshot captured without Ruby Orb or Console visible.
@@ -122,12 +122,12 @@
 | Scenario | Component | Implementation Status | Verification Level |
 |---|---|---|---|
 | **Kill Switch (Esc / /stop)** | `ruby-actions::computer_use::agent_loop` | Implemented | `mock-level` (Physical observation by Haseeb required) |
-| **DPI / Normalized Coordinates** | `ruby-actions::computer_use::action` | Implemented & Unit Tested | `VERIFIED` (`test_coordinate_mapping`) |
-| **SendInput Mouse & Keys** | `ruby-actions::computer_use::executor` | Implemented & Win32 native | `compiles-only` (Real mouse motion UNVERIFIED) |
-| **GDI Capture + Window Exclusion** | `ruby-platform` + `ruby-actions` | `WDA_EXCLUDEFROMCAPTURE` | `compiles-only` (Physical screen grab UNVERIFIED) |
-| **Security Denylist** | `ruby-policy::computer_policy` | Implemented & Unit Tested | `VERIFIED` (`test_denylist_catches_password_managers_and_banking`) |
-| **Secret Typing Refusal** | `ruby-policy::computer_policy` | Implemented & Unit Tested | `VERIFIED` (`test_secret_typing_refusal`) |
-| **Prompt Injection Framing** | `ruby-policy::computer_policy` | Implemented & Unit Tested | `VERIFIED` (`test_prompt_injection_passive_data_framing`) |
-| **Stuck Loop Detector** | `ruby-actions::computer_use::agent_loop` | Implemented & Unit Tested | `VERIFIED` (`test_stuck_detector_aborts_loop`) |
-| **Telegram /do & Consequential /yes** | `ruby-remote::telegram` | Implemented & Unit Tested | `VERIFIED` (`test_telegram_do_command_and_consequential_confirmation`) |
-| **Console Panel & Acting Orb** | `ruby-desktop` frontend | Implemented & Typescript built | `compiles-only` (SSIM marked UNVERIFIED - no PyQt reference) |
+| **DPI / Normalized Coordinates** | `ruby-actions::computer_use::action` | Implemented & Unit Tested | `tested` (`test_coordinate_mapping`) |
+| **SendInput Mouse & Keys** | `ruby-actions::computer_use::executor` | Implemented & Win32 native | `compiles-only` (Real mouse motion UNTESTED_ON_DEVICE) |
+| **GDI Capture + Window Exclusion** | `ruby-platform` + `ruby-actions` | `WDA_EXCLUDEFROMCAPTURE` | `compiles-only` (Physical screen grab UNTESTED_ON_DEVICE) |
+| **Security Denylist** | `ruby-policy::computer_policy` | Implemented & Unit Tested | `tested` (`test_denylist_catches_password_managers_and_banking`) |
+| **Secret Typing Refusal** | `ruby-policy::computer_policy` | Implemented & Unit Tested | `tested` (`test_secret_typing_refusal`) |
+| **Prompt Injection Framing** | `ruby-policy::computer_policy` | Implemented & Unit Tested | `tested` (`test_prompt_injection_passive_data_framing`) |
+| **Stuck Loop Detector** | `ruby-actions::computer_use::agent_loop` | Implemented & Unit Tested | `tested` (`test_stuck_detector_aborts_loop`) |
+| **Telegram /do & Consequential /yes** | `ruby-remote::telegram` | Implemented & Unit Tested | `tested` (`test_telegram_do_command_and_consequential_confirmation`) |
+| **Console Panel & Acting Orb** | `ruby-desktop` frontend | Implemented & Typescript built | `compiles-only` (SSIM marked UNTESTED_ON_DEVICE - no PyQt reference) |

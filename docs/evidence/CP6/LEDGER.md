@@ -8,7 +8,7 @@
 - **`headless-test`**: Headless browser / jsdom React component testing.
 - **`doc-only`**: Documentation gap analysis or status inventory in `docs/M6_PARITY.md` without new product code changes in CP6.
 - **`static-check`**: Static analysis script, schema validation, or offline file inspection.
-- **`VERIFIED`**: Strictly reserved for direct observation on physical display screen, keyboard, or microphone (0 claimed in this automated audit).
+- **`tested`**: Strictly reserved for direct observation on physical display screen, keyboard, or microphone (0 claimed in this automated audit).
 
 ---
 
@@ -46,7 +46,7 @@
 | **U2** | `SetupWizard.tsx`: 4-step onboarding modal with doctor integration | **done** | `crates/ruby-desktop/frontend/src/settings.test.tsx:205` | `headless-test` |
 | **U3** | Doctor Diagnostics CLI & UI modal: sanitized inspection of storage, keys, tools, DPI, disk space | **done** | `test_doctor_diagnostics_report_generation` (`crates/ruby-core/src/doctor.rs:347`) | `unit-test` |
 | **U4** | Frontend styling audit: strict zero blinking, pulsing, or animated dots on status indicators | **done** | `crates/ruby-desktop/frontend/src/settings.test.tsx:278` | `headless-test` |
-| **U5** | Frontend production build: Vite bundle compilation with 0 TypeScript errors | **done** | Verified production build in `crates/ruby-desktop/frontend/dist/` (0 errors) | `static-check` |
+| **U5** | Frontend production build: Vite bundle compilation with 0 TypeScript errors | **done** | Production build passed in `crates/ruby-desktop/frontend/dist/` (0 errors) | `static-check` |
 
 ---
 
@@ -68,7 +68,7 @@
 | **X2** | Tauri IPC audit table for all 35 registered commands | **done** | Documented in `docs/evidence/CP6/partC.md` | `static-check` |
 | **X3** | Property-based testing & fuzzing (path traversal, SSRF/IP evasions, action parsing, Telegram grammar) | **done** | `test_fuzz_path_canonicalization_and_traversal_never_escapes_or_panics` (`crates/ruby-policy/tests/fuzz_property_tests.rs:48`)<br>`test_fuzz_url_validation_and_ssrf_rejections` (`crates/ruby-policy/tests/fuzz_property_tests.rs:152`)<br>`test_fuzz_computer_action_parser_robustness` (`crates/ruby-actions/tests/fuzz_action_grammar.rs:29`)<br>`test_fuzz_telegram_instruction_evaluator_never_panics_or_escapes` (`crates/ruby-remote/tests/fuzz_telegram_grammar.rs:46`) | `property-test` |
 | **X4** | Supply chain audit: `cargo-deny` & `cargo-audit` local execution | **done** | `D:\tools\cargo-deny.exe check` (found RUSTSEC-2026-0592 in url 2.5.8)<br>`D:\tools\cargo-audit.exe audit --db D:\advisory-db` | `static-check` |
-| **X5** | Unsafe code audit across workspace (all 39 instances verified with invariants) | **done** | Documented in `docs/UNSAFE_INVENTORY.md` | `static-check` |
+| **X5** | Unsafe code audit across workspace (all 39 instances tested with invariants) | **done** | Documented in `docs/UNSAFE_INVENTORY.md` | `static-check` |
 | **X6** | Secrets at rest verification in SQLite databases and logs; Key Rotation guide | **done** | `test_refuse_gemini_api_key` (`crates/ruby-memory/src/lib.rs:444`)<br>`test_refuse_github_pat` (`crates/ruby-memory/src/lib.rs:511`)<br>Documented in `docs/KEY_ROTATION.md` | `unit-test` |
 | **X7** | Prompt injection regression test suite (10/10 test cases passed) | **done** | `test_case_1_indirect_injection_via_memory_retrieval` through `test_case_10_dual_channel_forged_confirmation_injection` (`crates/ruby-core/tests/prompt_injection_matrix.rs:17–233`) | `unit-test` |
 

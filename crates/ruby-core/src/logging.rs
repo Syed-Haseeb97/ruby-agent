@@ -74,10 +74,24 @@ impl RedactedJsonLogger {
 
     /// Redacts all sensitive credentials, keys, and tagged secrets from raw text.
     pub fn sanitize(&self, text: &str) -> String {
-        // Strip zero-width evasion characters before applying redaction patterns
+        // Strip zero-width and bidirectional evasion characters before applying redaction patterns
         let filtered: String = text
             .chars()
-            .filter(|c| !matches!(*c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}'))
+            .filter(|c| {
+                !matches!(
+                    *c,
+                    '\u{200B}'
+                    | '\u{200C}'
+                    | '\u{200D}'
+                    | '\u{FEFF}'
+                    | '\u{2060}'
+                    | '\u{00AD}'
+                    | '\u{200E}'
+                    | '\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2066}'..='\u{2069}'
+                )
+            })
             .collect();
         let mut sanitized = filtered;
         for pattern in self.patterns.iter() {
@@ -334,7 +348,54 @@ mod tests {
     }
 
     #[test]
-    fn test_proptest_secret_redaction_1000_cases_with_zero_width_spaces_and_unicode_whitespace() {
+    fn test_individual_evasion_characters_redaction() {
+        let temp = tempdir().unwrap();
+        let logger = RedactedJsonLogger::new(temp.path().to_path_buf());
+
+        let evasion_chars = [
+            ('\u{200B}', "U+200B Zero-Width Space"),
+            ('\u{200C}', "U+200C Zero-Width Non-Joiner"),
+            ('\u{200D}', "U+200D Zero-Width Joiner"),
+            ('\u{FEFF}', "U+FEFF Zero-Width No-Break Space / BOM"),
+            ('\u{2060}', "U+2060 Word Joiner"),
+            ('\u{00AD}', "U+00AD Soft Hyphen"),
+            ('\u{200E}', "U+200E Left-to-Right Mark"),
+            ('\u{200F}', "U+200F Right-to-Left Mark"),
+            ('\u{202A}', "U+202A Left-to-Right Embedding"),
+            ('\u{202B}', "U+202B Right-to-Left Embedding"),
+            ('\u{202C}', "U+202C Pop Directional Formatting"),
+            ('\u{202D}', "U+202D Left-to-Right Override"),
+            ('\u{202E}', "U+202E Right-to-Left Override"),
+            ('\u{2066}', "U+2066 Left-to-Right Isolate"),
+            ('\u{2067}', "U+2067 Right-to-Left Isolate"),
+            ('\u{2068}', "U+2068 First Strong Isolate"),
+            ('\u{2069}', "U+2069 Pop Directional Isolate"),
+        ];
+
+        for (ch, name) in evasion_chars {
+            let fake_prefix = format!("{}{}", "ghp_", "1234567890");
+            let fake_suffix = "abcdefghijklmno";
+            let raw_token = format!("{}{}{}", fake_prefix, ch, fake_suffix);
+            let dirty = format!("log_line authorization={}", raw_token);
+
+            let clean = logger.sanitize(&dirty);
+            assert!(
+                !clean.contains("1234567890"),
+                "Evasion character {} leaked raw token digits! Clean: {}",
+                name,
+                clean
+            );
+            assert!(
+                clean.contains("[REDACTED]"),
+                "Evasion character {} missing [REDACTED]! Clean: {}",
+                name,
+                clean
+            );
+        }
+    }
+
+    #[test]
+    fn test_randomized_secret_redaction_1000_cases_with_invisible_characters_and_unicode_whitespace() {
         let temp = tempdir().unwrap();
         let logger = RedactedJsonLogger::new(temp.path().to_path_buf());
 
@@ -356,8 +417,13 @@ mod tests {
             }
         }
 
-        let mut rng = SimpleRng(0xCAFE_BABE_1337_7777);
-        let zero_width_chars = ['\u{200B}', '\u{200C}', '\u{FEFF}', '\u{200D}'];
+        let seed: u64 = 0xCAFE_BABE_1337_7777;
+        let mut rng = SimpleRng(seed);
+        let invisible_chars = [
+            '\u{200B}', '\u{200C}', '\u{FEFF}', '\u{200D}', '\u{2060}', '\u{00AD}', '\u{200E}',
+            '\u{200F}', '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}',
+            '\u{2067}', '\u{2068}', '\u{2069}',
+        ];
         let unicode_spaces = ["\u{00A0}", "\u{2000}", "\u{2003}", "\u{2009}", "\u{3000}"];
 
         for i in 0..1000 {
@@ -369,13 +435,13 @@ mod tests {
                 _ => format!("{}{}", "freellmapi-", "D".repeat(20)),
             };
 
-            // Inject zero-width evasion characters into the token
+            // Inject invisible evasion characters into the token
             let mut split_token = String::new();
             for c in raw_token.chars() {
                 split_token.push(c);
                 if rng.next_range(0, 3) == 0 {
                     let zw =
-                        zero_width_chars[rng.next_range(0, zero_width_chars.len() as u32) as usize];
+                        invisible_chars[rng.next_range(0, invisible_chars.len() as u32) as usize];
                     split_token.push(zw);
                 }
             }
@@ -391,18 +457,20 @@ mod tests {
             let raw_prefix = &raw_token[..15];
             assert!(
                 !clean.contains(raw_prefix),
-                "Case {} leaked token prefix! Raw: {}, Clean: {}",
+                "Case {} leaked token prefix! Raw: {}, Clean: {}. Fixed seed: 0x{:X}",
                 i,
                 raw_token,
-                clean
+                clean,
+                seed
             );
 
             // Assert redaction marker is present
             assert!(
                 clean.contains("[REDACTED]"),
-                "Case {} missing [REDACTED] marker! Got: {}",
+                "Case {} missing [REDACTED] marker! Got: {}. Fixed seed: 0x{:X}",
                 i,
-                clean
+                clean,
+                seed
             );
         }
     }

@@ -23,20 +23,20 @@ Milestone M3 equips Ruby with a safe, extensible tool execution engine, Model Co
 
 | Spec Item | Description | Status | Verification Evidence |
 |---|---|---|---|
-| **B1.1** | Granular Risk Classification (`RiskClass`) | **VERIFIED** | Unit test `test_tool_security_policy_classification_and_default_deny` in `crates/ruby-policy/src/lib.rs` |
-| **B1.2** | Fail-Closed Default Deny for Unknown Tools | **VERIFIED** | Unit test `test_unknown_tool_denied_by_default` in `crates/ruby-mcp/src/lib.rs` |
-| **B1.3** | SSRF & Metadata IP Blocking | **VERIFIED** | Unit test `test_tool_security_policy_classification_and_default_deny` validating 127.0.0.1 and 169.254.169.254 denial |
-| **B1.4** | Confirmation Token Generation & Expiry | **VERIFIED** | Unit test `test_write_and_destructive_tools_require_confirmation` in `crates/ruby-mcp/src/lib.rs` |
+| **B1.1** | Granular Risk Classification (`RiskClass`) | **tested** | Unit test `test_tool_security_policy_classification_and_default_deny` in `crates/ruby-policy/src/lib.rs` |
+| **B1.2** | Fail-Closed Default Deny for Unknown Tools | **tested** | Unit test `test_unknown_tool_denied_by_default` in `crates/ruby-mcp/src/lib.rs` |
+| **B1.3** | SSRF & Metadata IP Blocking | **tested** | Unit test `test_tool_security_policy_classification_and_default_deny` validating 127.0.0.1 and 169.254.169.254 denial |
+| **B1.4** | Confirmation Token Generation & Expiry | **tested** | Unit test `test_write_and_destructive_tools_require_confirmation` in `crates/ruby-mcp/src/lib.rs` |
 | **B2.1** | JSON-RPC 2.0 Stdio Framing & 10s Timeout | **mock-level** | Unit test `test_mcp_output_capped_at_64kb` & `StdioMcpClient` mock tests |
-| **B2.2** | 64 KB MCP Tool Output Cap | **VERIFIED** | Unit test `test_mcp_output_capped_at_64kb` in `crates/ruby-mcp/src/lib.rs` |
-| **B2.3** | Stdio MCP Process Crash Isolation | **VERIFIED** | Unit test `test_server_crash_isolation_returns_process_error_without_crashing` in `crates/ruby-mcp/src/lib.rs` |
-| **B2.4** | Playwright Pinned Version & Isolated Profile | **VERIFIED** | Unit test `test_playwright_pinned_version_and_isolated_profile` in `crates/ruby-mcp/src/lib.rs` |
-| **B2.5** | Prompt Injection Passive Delimiting | **VERIFIED** | Unit test `test_prompt_injection_in_mcp_output_treated_strictly_as_passive_data` in `crates/ruby-mcp/src/lib.rs` |
-| **B2.6** | Server Registry Persistence (`mcp_servers.json`) | **VERIFIED** | Unit test `test_registry_load_and_save_mcp_servers` in `crates/ruby-mcp/src/lib.rs` |
-| **B3.1** | SQLite FTS5 Full-Text Search & Ranked Recall | **VERIFIED** | Unit test `test_sqlite_memory_store_add_and_search` in `crates/ruby-memory/src/lib.rs` |
-| **B3.2** | Memory Secret & Audio Payload Refusal | **VERIFIED** | Unit test `test_memory_refuses_secrets_and_audio_payloads` in `crates/ruby-memory/src/lib.rs` |
-| **B3.3** | Memory Passive Formatting (`[FACT_DATABASE]`) | **VERIFIED** | Unit test `test_format_memories_as_passive_data` in `crates/ruby-memory/src/lib.rs` |
+| **B2.2** | 64 KB MCP Tool Output Cap | **tested** | Unit test `test_mcp_output_capped_at_64kb` in `crates/ruby-mcp/src/lib.rs` |
+| **B2.3** | Stdio MCP Process Crash Isolation | **tested** | Unit test `test_server_crash_isolation_returns_process_error_without_crashing` in `crates/ruby-mcp/src/lib.rs` |
+| **B2.4** | Playwright Pinned Version & Isolated Profile | **tested** | Unit test `test_playwright_pinned_version_and_isolated_profile` in `crates/ruby-mcp/src/lib.rs` |
+| **B2.5** | Prompt Injection Passive Delimiting | **tested** | Unit test `test_prompt_injection_in_mcp_output_treated_strictly_as_passive_data` in `crates/ruby-mcp/src/lib.rs` |
+| **B2.6** | Server Registry Persistence (`mcp_servers.json`) | **tested** | Unit test `test_registry_load_and_save_mcp_servers` in `crates/ruby-mcp/src/lib.rs` |
+| **B3.1** | SQLite FTS5 Full-Text Search & Ranked Recall | **tested** | Unit test `test_sqlite_memory_store_add_and_search` in `crates/ruby-memory/src/lib.rs` |
+| **B3.2** | Memory Secret & Audio Payload Refusal | **tested** | Unit test `test_memory_refuses_secrets_and_audio_payloads` in `crates/ruby-memory/src/lib.rs` |
+| **B3.3** | Memory Passive Formatting (`[FACT_DATABASE]`) | **tested** | Unit test `test_format_memories_as_passive_data` in `crates/ruby-memory/src/lib.rs` |
 | **B3.4** | Windows Credential Manager & .env Fallback | **mock-level** | Unit test `test_credential_manager_memory_key_storage` in `crates/ruby-memory/src/lib.rs` |
 | **B4.1** | Desktop IPC Commands (`execute_tool`, `add_memory`, etc.) | **compiles-only** | Registered in `generate_handler!` in `crates/ruby-desktop/src/lib.rs` |
-| **B4.2** | Chat Shortcuts (`remember`, `recall`, `/yes <code>`) | **VERIFIED** | Unit test `test_chat_command_shortcuts_remember_recall_yes` in `crates/ruby-desktop/src/commands.rs` |
-| **B4.3** | Live Playwright Browser Automation | **UNVERIFIED** | Requires active Node.js / npx `@playwright/mcp@0.0.84` execution on host system |
+| **B4.2** | Chat Shortcuts (`remember`, `recall`, `/yes <code>`) | **tested** | Unit test `test_chat_command_shortcuts_remember_recall_yes` in `crates/ruby-desktop/src/commands.rs` |
+| **B4.3** | Live Playwright Browser Automation | **UNTESTED_ON_DEVICE** | Requires active Node.js / npx `@playwright/mcp@0.0.84` execution on host system |

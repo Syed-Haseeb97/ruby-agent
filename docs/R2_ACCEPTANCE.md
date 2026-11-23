@@ -4,7 +4,7 @@
 **Date**: 2026-11-19  
 **Repository**: `Syed-Haseeb97/ruby-agent`  
 **Milestone**: Phase R2 (Part D)  
-**Status**: Completed & Verified  
+**Status**: Completed & Tested  
 
 ---
 
@@ -83,4 +83,4 @@ pub struct CapturedScreen {
 | **R2-6** | **DefaultRemoteScreenCapturer Guardrails** | Hermetic test of `DefaultRemoteScreenCapturer` verifying built-in denylist, custom user denylist, session locks, and elevated window gating. | `test_default_remote_screen_capturer_denylist_and_locks` in `mock_telegram_tests.rs` | `mock-level` |
 | **R2-7** | **send_file Transport Routing** | Verifies `ChannelAdapter::send_file` dispatches `.png`/`.jpg` via `sendPhoto` and `.pdf`/other docs via `sendDocument`. | `test_channel_adapter_send_file_routes_images_to_send_photo` in `mock_telegram_tests.rs` | `mock-level` |
 | **R2-8** | **Desktop State Wiring** | Initializes `WindowsComputerUseExecutor`, `WindowsPlatformSecurityInspector`, and custom denylist into `TelegramAdapter` in `ruby-desktop`. | `crates/ruby-desktop/src/lib.rs` (compiles and passes `cargo check -p ruby-desktop`) | `compiles-only` |
-| **R2-9** | **Live Physical Capture** | Real Win32 GDI screen capture and live Telegram delivery to physical mobile device. | Opt-in via `--features live-telegram` and physical desktop run; documented in `R2_MANUAL_TESTING.md`. | `UNVERIFIED` (Requires Haseeb's live mobile device) |
+| **R2-9** | **Live Physical Capture** | Real Win32 GDI screen capture and live Telegram delivery to physical mobile device. | Opt-in via `--features live-telegram` and physical desktop run; documented in `R2_MANUAL_TESTING.md`. | `UNTESTED_ON_DEVICE` (Requires Haseeb's live mobile device) |

@@ -1,6 +1,6 @@
 # E2E Scenario E3: Computer Use with Kill Switch
 
-**Level**: Mock-Level / Verified in Unit Tests (`crates/ruby-actions/src/computer_use/`)  
+**Level**: Mock-Level / Tested in Unit Tests (`crates/ruby-actions/src/computer_use/`)  
 **Components**: Computer Use Agent Loop, Mock/Real Win32 Input Synthesizer, 1200ms Esc Kill-Switch, Coordinate Normalizer.
 
 ---

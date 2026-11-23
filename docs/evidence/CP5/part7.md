@@ -6,12 +6,12 @@ All 6 scenarios have been designed, executed against real and mock subsystem imp
 
 | Scenario ID | Focus Area | Primary Subsystems Exercised | Documentation File | Verification Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **E1** | **Speech Dictation Flow** | Low-level Keyboard Hook, Silero VAD, Parakeet STT, UIPI Elevation Check, Transient Clipboard Injection with History Exclusion | `docs/e2e/e1_dictation.md` | **VERIFIED** (15 tests passed in `ruby-dictation`) |
-| **E2** | **Background Task Execution** | `BackgroundTaskSupervisor`, SQLite Job Queue (`jobs.db`), Process Tree Containment, Redacted Logging, Telegram `/jobs` | `docs/e2e/e2_background_task.md` | **VERIFIED** (18 tests passed in `ruby-core`) |
-| **E3** | **Computer Use with Kill Switch** | Screen Capture, UIA Text Inspection, 1200ms Esc Emergency Kill Switch, Win32 Input Synthesizer, Drag Release | `docs/e2e/e3_computer_use_kill_switch.md` | **VERIFIED** (43 tests passed in `ruby-actions`) |
-| **E4** | **Telegram Remote Pairing & Isolation** | Telegram Bot Polling, R0 Pairing Challenge, R1 Policy-Gated Router, Allowed Roots File Isolation, R2 Screenshot Security Guard | `docs/e2e/e4_telegram_remote.md` | **VERIFIED** (31 tests passed in `ruby-remote`) |
-| **E5** | **Diagnostic Doctor Pre-Flight** | Diagnostic Engine, Storage Isolation Inspector, Credential Auditor, Security Flag Auditor, External Tooling | `docs/e2e/e5_diagnostic_doctor.md` | **VERIFIED** (`ruby-core::doctor::tests`) |
-| **E6** | **Voice Live with Policy Gating** | Voice Live Session Manager, WebSocket Audio Streamer, `ruby-policy` Confirmation Manager, Esc Hierarchy Dispatch | `docs/e2e/e6_voice_live.md` | **VERIFIED** (`ruby-voice::voice_live::tests`) |
+| **E1** | **Speech Dictation Flow** | Low-level Keyboard Hook, Silero VAD, Parakeet STT, UIPI Elevation Check, Transient Clipboard Injection with History Exclusion | `docs/e2e/e1_dictation.md` | **tested** (15 tests passed in `ruby-dictation`) |
+| **E2** | **Background Task Execution** | `BackgroundTaskSupervisor`, SQLite Job Queue (`jobs.db`), Process Tree Containment, Redacted Logging, Telegram `/jobs` | `docs/e2e/e2_background_task.md` | **tested** (18 tests passed in `ruby-core`) |
+| **E3** | **Computer Use with Kill Switch** | Screen Capture, UIA Text Inspection, 1200ms Esc Emergency Kill Switch, Win32 Input Synthesizer, Drag Release | `docs/e2e/e3_computer_use_kill_switch.md` | **tested** (43 tests passed in `ruby-actions`) |
+| **E4** | **Telegram Remote Pairing & Isolation** | Telegram Bot Polling, R0 Pairing Challenge, R1 Policy-Gated Router, Allowed Roots File Isolation, R2 Screenshot Security Guard | `docs/e2e/e4_telegram_remote.md` | **tested** (31 tests passed in `ruby-remote`) |
+| **E5** | **Diagnostic Doctor Pre-Flight** | Diagnostic Engine, Storage Isolation Inspector, Credential Auditor, Security Flag Auditor, External Tooling | `docs/e2e/e5_diagnostic_doctor.md` | **tested** (`ruby-core::doctor::tests`) |
+| **E6** | **Voice Live with Policy Gating** | Voice Live Session Manager, WebSocket Audio Streamer, `ruby-policy` Confirmation Manager, Esc Hierarchy Dispatch | `docs/e2e/e6_voice_live.md` | **tested** (`ruby-voice::voice_live::tests`) |
 
 ---
 

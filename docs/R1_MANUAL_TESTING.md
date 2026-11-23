@@ -218,7 +218,7 @@ Ensure your security policy has an allowed root configured (e.g. `D:\projects\ru
     Antigravity Conversation: a25bc096-6802-4e59-be65-16c5e20cd525
     Artifacts:
     • M1_DICTATION_ACCEPTANCE (updated: 2026-11-17T07:48:31.228186900Z):
-      Updated item 10 with verified commit SHA...
+      Updated item 10 with tested commit SHA...
     [Runtime Notice: Live Antigravity agent execution/thinking state is ephemeral in-process memory and cannot be derived without an active host bridge.]
     ```
 

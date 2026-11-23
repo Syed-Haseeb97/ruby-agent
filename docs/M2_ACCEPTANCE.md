@@ -22,21 +22,21 @@ Milestone M2 establishes Ruby's multi-turn conversational core, emotional expres
 
 | Spec Item | Description | Status | Verification Evidence |
 |---|---|---|---|
-| **B1.1** | `ChatSession` multi-turn history accumulation | **VERIFIED** | Unit test `chat::tests::test_chat_session_accumulates_turns` |
-| **B1.2** | Structured JSON parsing `{response, emotion}` | **VERIFIED** | Unit test `chat::tests::test_parses_response_and_supported_emotion` |
-| **B1.3** | Safe Neutral fallback on missing/malformed JSON | **VERIFIED** | Unit tests `test_invalid_emotion_falls_back_to_neutral`, `test_malformed_json_is_kept_as_plain_text` |
-| **B1.4** | Distress cue mapping to `Empathetic` | **VERIFIED** | Unit tests `test_bad_day_maps_to_empathetic`, `test_supportive_disclosures_map_to_empathetic` |
-| **B1.5** | Negative words in queries do not trigger false empathy | **VERIFIED** | Unit test `test_unrelated_negative_word_does_not_force_empathy` |
-| **B1.6** | Emotion label never spoken or typed | **VERIFIED** | Unit test `test_emotion_label_never_spoken_or_typed` |
-| **B1.7** | Primary 60s unhealthy cache & length-scaled timeout | **VERIFIED** | Unit test `chat_client::tests::test_timeout_scaling_chat` & `dictation_client::tests` |
-| **B1.8** | FreeLLMAPI third-party fallback gating | **VERIFIED** | Enforced via `allow_third_party_fallback` configuration flag |
-| **B1.9** | Centralized system prompt | **VERIFIED** | `ruby_config::load_system_prompt()` in `crates/ruby-config/src/lib.rs` |
-| **B2.1** | `TtsEngine` trait abstraction | **VERIFIED** | `EdgeTtsEngine`, `GeminiTtsEngine`, `WindowsSpeechEngine`, `MockTtsEngine` in `crates/ruby-core/src/tts.rs` |
-| **B2.2** | Automatic TTS fallback chain | **VERIFIED** | Unit test `tts::tests::test_fallback_chain_falls_back_when_primary_fails` |
-| **B2.3** | Non-blocking cancellable playback | **VERIFIED** | Unit test `tts::tests::test_playback_controller_cancel` |
-| **B2.4** | Real hardware audio emission | **UNVERIFIED** | Requires live audio output hardware observation on Windows 11 host |
-| **B3.1** | 7 emotion looks + Thinking + Error in Canvas 2D | **VERIFIED** | `LiquidOrbCanvas.tsx` with mathematical parity to `ui/liquid_blob.py` |
-| **B3.2** | Emotion drives speaking orb, returns to Neutral/Idle | **VERIFIED** | Handled in `commands::send_chat_message` lifecycle hooks |
-| **B4.1** | Editorial Console chat view | **VERIFIED** | `ConsoleView.tsx` with `#F5F3EE` paper palette and static text pills |
-| **B4.2** | Zero pulsing or blinking indicators | **VERIFIED** | Confirmed by code audit: zero `animate-pulse` or blinking timers in Console |
-| **B5.1** | End-to-end Tauri wiring (Chat -> Emotion -> TTS -> Orb) | **VERIFIED** | Handled via Tauri IPC `send_chat_message` and `cancel_speech` |
+| **B1.1** | `ChatSession` multi-turn history accumulation | **tested** | Unit test `chat::tests::test_chat_session_accumulates_turns` |
+| **B1.2** | Structured JSON parsing `{response, emotion}` | **tested** | Unit test `chat::tests::test_parses_response_and_supported_emotion` |
+| **B1.3** | Safe Neutral fallback on missing/malformed JSON | **tested** | Unit tests `test_invalid_emotion_falls_back_to_neutral`, `test_malformed_json_is_kept_as_plain_text` |
+| **B1.4** | Distress cue mapping to `Empathetic` | **tested** | Unit tests `test_bad_day_maps_to_empathetic`, `test_supportive_disclosures_map_to_empathetic` |
+| **B1.5** | Negative words in queries do not trigger false empathy | **tested** | Unit test `test_unrelated_negative_word_does_not_force_empathy` |
+| **B1.6** | Emotion label never spoken or typed | **tested** | Unit test `test_emotion_label_never_spoken_or_typed` |
+| **B1.7** | Primary 60s unhealthy cache & length-scaled timeout | **tested** | Unit test `chat_client::tests::test_timeout_scaling_chat` & `dictation_client::tests` |
+| **B1.8** | FreeLLMAPI third-party fallback gating | **tested** | Enforced via `allow_third_party_fallback` configuration flag |
+| **B1.9** | Centralized system prompt | **tested** | `ruby_config::load_system_prompt()` in `crates/ruby-config/src/lib.rs` |
+| **B2.1** | `TtsEngine` trait abstraction | **tested** | `EdgeTtsEngine`, `GeminiTtsEngine`, `WindowsSpeechEngine`, `MockTtsEngine` in `crates/ruby-core/src/tts.rs` |
+| **B2.2** | Automatic TTS fallback chain | **tested** | Unit test `tts::tests::test_fallback_chain_falls_back_when_primary_fails` |
+| **B2.3** | Non-blocking cancellable playback | **tested** | Unit test `tts::tests::test_playback_controller_cancel` |
+| **B2.4** | Real hardware audio emission | **UNTESTED_ON_DEVICE** | Requires live audio output hardware observation on Windows 11 host |
+| **B3.1** | 7 emotion looks + Thinking + Error in Canvas 2D | **tested** | `LiquidOrbCanvas.tsx` with mathematical parity to `ui/liquid_blob.py` |
+| **B3.2** | Emotion drives speaking orb, returns to Neutral/Idle | **tested** | Handled in `commands::send_chat_message` lifecycle hooks |
+| **B4.1** | Editorial Console chat view | **tested** | `ConsoleView.tsx` with `#F5F3EE` paper palette and static text pills |
+| **B4.2** | Zero pulsing or blinking indicators | **tested** | Confirmed by code audit: zero `animate-pulse` or blinking timers in Console |
+| **B5.1** | End-to-end Tauri wiring (Chat -> Emotion -> TTS -> Orb) | **tested** | Handled via Tauri IPC `send_chat_message` and `cancel_speech` |

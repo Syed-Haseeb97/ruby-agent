@@ -1,6 +1,6 @@
 # E2E Scenario E2: Background Task Execution
 
-**Level**: Mock-Level / Verified in Unit Tests (`crates/ruby-core/src/tasks.rs`)  
+**Level**: Mock-Level / Tested in Unit Tests (`crates/ruby-core/src/tasks.rs`)  
 **Components**: `BackgroundTaskSupervisor`, SQLite Job Queue (`%LOCALAPPDATA%\Ruby\jobs.db`), Redacting Logger, Desktop IPC & Telegram `/jobs`.
 
 ---
@@ -33,4 +33,4 @@
 
 ## Verification Evidence
 - **Automated Tests**: `crates/ruby-core/src/tasks.rs` (`test_supervisor_lifecycle_and_cancellation`, `test_job_concurrency_limit_and_restart_recovery`).
-- **Storage**: Verified zero secrets written to `jobs.db`.
+- **Storage**: Asserted zero secrets written to `jobs.db`.

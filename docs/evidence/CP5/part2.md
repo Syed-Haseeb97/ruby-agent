@@ -74,7 +74,7 @@
 ```
 - **Assertions**:
   - `container.innerHTML` tested with regex `/animate-pulse|animate-ping|blink/i` -> 0 matches found.
-  - Dialog and alertdialog ARIA roles verified.
+  - Dialog and alertdialog ARIA roles tested.
   - Production TypeScript & Vite build: 0 errors, 39 modules transformed.
 
 ---
@@ -82,9 +82,9 @@
 ## 5. Backend Unit Tests
 
 - `crates/ruby-desktop/src/commands.rs`:
-  - `test_save_app_config_requires_confirmation_for_dangerous_flags` (VERIFIED)
-  - `test_save_app_config_warns_on_whole_drive_root` (VERIFIED)
-  - `test_save_app_config_succeeds_with_safe_defaults` (VERIFIED)
-  - `test_get_secrets_status_never_contains_values` (VERIFIED)
+  - `test_save_app_config_requires_confirmation_for_dangerous_flags` (tested)
+  - `test_save_app_config_warns_on_whole_drive_root` (tested)
+  - `test_save_app_config_succeeds_with_safe_defaults` (tested)
+  - `test_get_secrets_status_never_contains_values` (tested)
 - `crates/ruby-core/src/doctor.rs`:
-  - `test_doctor_diagnostics_report_generation` (VERIFIED)
+  - `test_doctor_diagnostics_report_generation` (tested)

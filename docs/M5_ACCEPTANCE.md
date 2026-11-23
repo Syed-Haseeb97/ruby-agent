@@ -28,17 +28,17 @@ Milestone M5 delivers autonomous, durable background task execution (Mode B) in 
 
 | Component | Test Name | Classification | Result |
 | :--- | :--- | :--- | :--- |
-| **SqliteJobStore** | `test_sqlite_job_store_crud_and_status` | VERIFIED | PASS (ACID SQLite) |
-| **SqliteJobStore Logs** | `test_sqlite_job_store_logs` | VERIFIED | PASS (ACID SQLite) |
-| **LocalToolBackend** | `test_local_tool_backend_success` | VERIFIED | PASS (Isolated Subprocess) |
-| **GUI Isolation** | `test_local_tool_backend_gui_isolation_refusal` | VERIFIED | PASS (`GUI_ISOLATION_REQUIRED` asserted) |
-| **Shell Restriction** | `test_local_tool_backend_advanced_shell_disabled_by_default` | VERIFIED | PASS (Refuses `|`, `&&`, `;`) |
-| **Supervisor Lifecycle**| `test_background_task_supervisor_lifecycle` | VERIFIED | PASS (Queued -> Running -> Completed) |
-| **Supervisor Timeout**  | `test_background_task_supervisor_timeout` | VERIFIED | PASS (Enforces timeout cap) |
-| **Supervisor Cancel**   | `test_background_task_supervisor_cancellation` | VERIFIED | PASS (Atomic cancellation token) |
-| **Command Parser**      | `test_handle_background_command` | VERIFIED | PASS (`/jobs`, `/job`, `/cancel`, `/logs`) |
+| **SqliteJobStore** | `test_sqlite_job_store_crud_and_status` | tested | PASS (ACID SQLite) |
+| **SqliteJobStore Logs** | `test_sqlite_job_store_logs` | tested | PASS (ACID SQLite) |
+| **LocalToolBackend** | `test_local_tool_backend_success` | tested | PASS (Isolated Subprocess) |
+| **GUI Isolation** | `test_local_tool_backend_gui_isolation_refusal` | tested | PASS (`GUI_ISOLATION_REQUIRED` asserted) |
+| **Shell Restriction** | `test_local_tool_backend_advanced_shell_disabled_by_default` | tested | PASS (Refuses `|`, `&&`, `;`) |
+| **Supervisor Lifecycle**| `test_background_task_supervisor_lifecycle` | tested | PASS (Queued -> Running -> Completed) |
+| **Supervisor Timeout**  | `test_background_task_supervisor_timeout` | tested | PASS (Enforces timeout cap) |
+| **Supervisor Cancel**   | `test_background_task_supervisor_cancellation` | tested | PASS (Atomic cancellation token) |
+| **Command Parser**      | `test_handle_background_command` | tested | PASS (`/jobs`, `/job`, `/cancel`, `/logs`) |
 | **Telegram Adapter**    | `test_telegram_background_job_commands_lifecycle` | mock-level | PASS (Mock Telegram channel) |
-| **Frontend UI Build**   | `npm run build` | VERIFIED | PASS (Vite v6.4.6, 0 errors) |
+| **Frontend UI Build**   | `npm run build` | tested | PASS (Vite v6.4.6, 0 errors) |
 
 ---
 

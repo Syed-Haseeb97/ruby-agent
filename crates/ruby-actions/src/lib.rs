@@ -109,6 +109,19 @@ impl AllowlistedActionExecutor {
         cmd
     }
 
+    /// Builds a hardened `gh` command for PR listing where repo is isolated as a single argv element.
+    pub fn build_gh_pr_list_command(repo: Option<&str>, limit: usize) -> std::process::Command {
+        let cap_limit = std::cmp::min(limit, 30);
+        let mut cmd = std::process::Command::new("gh");
+        cmd.env("GH_PROMPT_DISABLED", "1")
+            .env("NO_COLOR", "1")
+            .args(["pr", "list", "--limit", &cap_limit.to_string()]);
+        if let Some(r) = repo {
+            cmd.args(["--repo", r]);
+        }
+        cmd
+    }
+
     /// Executes a command with timeout and caps output length to 64 KB.
     /// Uses Windows Job Object to guarantee the entire process tree is terminated on timeout.
     pub async fn run_command_with_timeout_and_cap(
@@ -448,14 +461,7 @@ impl ActionExecutor for AllowlistedActionExecutor {
             }
 
             LocalAction::GhPrList { repo, limit } => {
-                let cap_limit = std::cmp::min(limit, 30);
-                let mut cmd = std::process::Command::new("gh");
-                cmd.env("GH_PROMPT_DISABLED", "1")
-                    .env("NO_COLOR", "1")
-                    .args(["pr", "list", "--limit", &cap_limit.to_string()]);
-                if let Some(r) = repo {
-                    cmd.args(["--repo", &r]);
-                }
+                let cmd = Self::build_gh_pr_list_command(repo.as_deref(), limit);
                 Self::run_command_with_timeout_and_cap(cmd, "gh pr list").await
             }
 
@@ -844,5 +850,22 @@ mod tests {
             .await;
         assert!(bad.is_err());
         assert!(matches!(bad.unwrap_err(), ActionError::Disallowed(_)));
+    }
+
+    #[test]
+    fn test_gh_pr_list_command_argv_isolation() {
+        let repo_arg = "owner/repo";
+        let cmd = AllowlistedActionExecutor::build_gh_pr_list_command(Some(repo_arg), 10);
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        assert_eq!(cmd.get_program(), "gh");
+        assert_eq!(args, vec!["pr", "list", "--limit", "10", "--repo", "owner/repo"]);
+        // Verify repo is a single isolated argv element, not shell-interpolated
+        assert_eq!(args[4], "--repo");
+        assert_eq!(args[5], "owner/repo");
+
+        // Verify limit cap (max 30)
+        let cmd_capped = AllowlistedActionExecutor::build_gh_pr_list_command(None, 100);
+        let args_capped: Vec<String> = cmd_capped.get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        assert_eq!(args_capped, vec!["pr", "list", "--limit", "30"]);
     }
 }
