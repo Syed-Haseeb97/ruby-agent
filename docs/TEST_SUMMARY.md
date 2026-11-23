@@ -14,7 +14,7 @@ Generated automatically by `scripts/summarize_tests.py` from raw test execution 
 | `ruby-fuzz-parsers-matrix` | 3 | 0 | 0 | 3 | PASSED |
 | `ruby-fuzz-property-tests` | 2 | 0 | 0 | 2 | PASSED |
 | `ruby-fuzz-telegram-grammar` | 2 | 0 | 0 | 2 | PASSED |
-| `ruby-gemini` | 32 | 0 | 0 | 32 | PASSED |
+| `ruby-gemini` | 34 | 0 | 0 | 34 | PASSED |
 | `ruby-mcp` | 11 | 0 | 0 | 11 | PASSED |
 | `ruby-memory` | 11 | 0 | 0 | 11 | PASSED |
 | `ruby-platform` | 18 | 0 | 0 | 18 | PASSED |
@@ -24,4 +24,4 @@ Generated automatically by `scripts/summarize_tests.py` from raw test execution 
 | `ruby-remote (mock_telegram_tests)` | 29 | 0 | 0 | 29 | PASSED |
 | `ruby-voice` | 8 | 0 | 0 | 8 | PASSED |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **GRAND TOTAL** | **314** | **0** | **0** | **314** | **ALL PASSED** |
+| **GRAND TOTAL** | **316** | **0** | **0** | **316** | **ALL PASSED** |

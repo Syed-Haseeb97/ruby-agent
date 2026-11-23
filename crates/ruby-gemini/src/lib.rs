@@ -17,7 +17,10 @@ pub use chat_client::{
     ChatRole as GeminiChatRole, ChatTurnResponse, GeminiChatClient, MockChatClient,
 };
 pub use dictation_client::{DictationClient, GeminiDictationClient, MockDictationClient};
-pub use key_storage::{get_gemini_api_key, set_gemini_api_key};
+pub use key_storage::{
+    get_api_key_for_slot, get_dictation_api_key, get_gemini_api_key, set_api_key_for_slot,
+    set_dictation_api_key, set_gemini_api_key, KeySlot,
+};
 pub use openai_client::OpenAiCompatDictationClient;
 
 pub const MODEL_CHAT_FLASH: &str = "gemini-3.8-flash";

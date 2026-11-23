@@ -11,7 +11,7 @@ use std::time::Duration;
 use tracing::{debug, error};
 
 use crate::key_storage::{
-    get_allow_third_party_fallback, get_freellmapi_api_key, get_gemini_api_key,
+    get_allow_third_party_fallback, get_dictation_api_key, get_freellmapi_api_key,
 };
 use crate::openai_client::OpenAiCompatDictationClient;
 use crate::GeminiError;
@@ -349,10 +349,10 @@ impl DictationClient for GeminiDictationClient {
         let key = self
             .explicit_api_key
             .clone()
-            .or_else(get_gemini_api_key)
+            .or_else(get_dictation_api_key)
             .ok_or_else(|| {
                 GeminiError::Auth(
-                    "Gemini API key not found in keyring or GEMINI_API_KEY".to_string(),
+                    "Gemini API key for dictation slot not found in keyring or GEMINI_API_KEY_DICTATION / GEMINI_API_KEY".to_string(),
                 )
             })?;
 
@@ -588,34 +588,15 @@ impl DictationClient for GeminiDictationClient {
 
         // ------------------------------------------------------------------
         // Tier 3: Third-party fallback (FreeLLMAPI)
-        // Only attempted if allow_third_party_fallback is true and a key/client exists.
-        // Triggers: Google 429/RESOURCE_EXHAUSTED, 5xx, timeouts, connection errors.
+        // PER KEY POLICY (PHASE 1 ITEM 10):
+        // Dictation audio is sensitive (may contain confidential spoken text).
+        // FreeLLMAPI is text-only, optional, and strictly disallowed for raw dictation audio.
+        // No automatic fallback to the free-tier key or to FreeLLMAPI is permitted for dictation.
         // ------------------------------------------------------------------
         if self.allow_third_party_fallback {
-            if let Some(ref third_party) = self.third_party_client {
-                tracing::warn!(
-                    "All Google Gemini models failed ({:?}); attempting Tier 3 third-party fallback (FreeLLMAPI)",
-                    last_err
-                );
-                let third_res = third_party
-                    .transcribe_and_cleanup(wav_audio_bytes, target_process_name)
-                    .await;
-                if third_res.is_ok() {
-                    if let Ok(mut lock) = self.last_served_backend.lock() {
-                        *lock = third_party.last_served_backend();
-                    }
-                    if let Ok(mut lock) = self.last_served_model.lock() {
-                        *lock = third_party.last_served_backend();
-                    }
-                    return third_res;
-                } else {
-                    error!(
-                        "Third-party dictation backend (FreeLLMAPI) failed: {:?}",
-                        third_res.as_ref().err()
-                    );
-                    return third_res;
-                }
-            }
+            tracing::warn!(
+                "Third-party fallback (FreeLLMAPI) is enabled in settings, but raw dictation audio is strictly restricted to the paid Google 'dictation' slot. Refusing third-party audio transmission."
+            );
         }
 
         Err(last_err)
@@ -1648,12 +1629,11 @@ mod tests {
         );
     }
 
-    /// (d) Google daily-quota 429 -> straight to FreeLLMAPI on next request without retrying Google:
-    /// When Google returns daily quota exhaustion (429 containing "per day"), client sets a 30m lockout
-    /// on the Google API key, serves request via FreeLLMAPI, and routes subsequent requests directly
-    /// to FreeLLMAPI without touching Google.
+    /// (d) Key Policy: Google daily-quota 429 strictly refuses FreeLLMAPI fallback for dictation audio.
+    /// Dictation audio is sensitive; FreeLLMAPI is text-only and never used for dictation.
+    /// Client returns a clear error rather than routing raw audio to third parties.
     #[tokio::test]
-    async fn test_google_daily_quota_429_skips_google_and_routes_to_freellmapi() {
+    async fn test_google_daily_quota_429_refuses_freellmapi_fallback_for_dictation_audio() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
         use tokio::io::AsyncWriteExt;
@@ -1676,7 +1656,7 @@ mod tests {
                 tokio::spawn(async move {
                     let _ = read_http_request(&mut socket).await;
                     g_hits.fetch_add(1, Ordering::SeqCst);
-                    // Google returns 429 Daily Quota Exhaustion with structured QuotaFailure
+                    // Google returns 429 Daily Quota Exhaustion
                     let body = r#"{"error":{"code":429,"message":"Quota exceeded for quota metric 'Generate Content API requests per day' of service 'generativelanguage.googleapis.com'","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"description":"Quota exceeded for quota metric 'Generate Content API requests per day' of service 'generativelanguage.googleapis.com'","quotaId":"GenerateRequestsPerDayPerProject"}]}]}}"#;
                     let resp = format!(
                         "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -1728,46 +1708,28 @@ mod tests {
             Some(google_base_url),
             TimeoutConfig::default(),
             Some(third_party),
-            true, // allow_third_party_fallback = true
+            true, // allow_third_party_fallback = true in config
         );
 
         let wav = vec![0u8; 44 + 16000];
 
-        // 1. Request 1: Google returns 429 Daily Quota -> Lockout set for 30m -> Falls back to FreeLLMAPI
+        // 1. Google returns 429 Daily Quota -> Lockout set, returns clear error, does NOT call FreeLLMAPI
         let res1 = client
             .transcribe_and_cleanup(&wav, Some("notepad.exe"))
             .await;
-        assert!(res1.is_ok());
-        assert_eq!(res1.unwrap(), "FreeLLMAPI dictation result");
-        assert_eq!(
-            client.last_served_backend(),
-            Some("freellmapi:chat_audio".to_string())
+        assert!(
+            res1.is_err(),
+            "Must return error on Google quota failure rather than leaking audio to FreeLLMAPI"
         );
         assert_eq!(google_hit_count.load(Ordering::SeqCst), 1);
-        assert_eq!(proxy_hit_count.load(Ordering::SeqCst), 1);
-        assert!(
-            client.is_google_key_exhausted(),
-            "Google key must be locked out for 30m"
-        );
-
-        // 2. Request 2: Next request MUST route straight to FreeLLMAPI without calling Google!
-        let res2 = client
-            .transcribe_and_cleanup(&wav, Some("notepad.exe"))
-            .await;
-        assert!(res2.is_ok());
-        assert_eq!(res2.unwrap(), "FreeLLMAPI dictation result");
-
-        // Assert Google was NOT called on Request 2 (count stays 1)
-        assert_eq!(
-            google_hit_count.load(Ordering::SeqCst),
-            1,
-            "Google API was NOT called during 30m daily quota lockout"
-        );
-        // FreeLLMAPI served Request 2 directly (count becomes 2)
         assert_eq!(
             proxy_hit_count.load(Ordering::SeqCst),
-            2,
-            "FreeLLMAPI handled request directly"
+            0,
+            "FreeLLMAPI must NEVER be called with dictation audio"
+        );
+        assert!(
+            client.is_google_key_exhausted(),
+            "Google key must be marked exhausted"
         );
     }
 
