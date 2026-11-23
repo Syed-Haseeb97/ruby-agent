@@ -129,6 +129,56 @@ pub trait McpClient: Send + Sync {
     async fn shutdown(&mut self) -> Result<(), McpError>;
 }
 
+/// Bridge trait for policy-gated Antigravity (`agy`) CLI operations.
+#[async_trait]
+pub trait AgyBridge: Send + Sync {
+    async fn open_prs(&self, repo: &str) -> Result<String, McpError>;
+    async fn run_prompt(&self, prompt: &str, cwd: Option<&Path>) -> Result<String, McpError>;
+    async fn read_reply(&self, conversation_id: &str) -> Result<String, McpError>;
+}
+
+/// In-memory mock Antigravity bridge for testing policy-gated Antigravity tool execution.
+#[derive(Debug, Clone, Default)]
+pub struct MockAgyBridge {
+    pub pr_response: String,
+    pub prompt_response: String,
+    pub reply_response: String,
+}
+
+impl MockAgyBridge {
+    pub fn new() -> Self {
+        Self {
+            pr_response: "Mock PR #1: Feature A\nMock PR #2: Fix B".to_string(),
+            prompt_response: "Mock agy prompt completed successfully.".to_string(),
+            reply_response: "Mock conversation response from brain.".to_string(),
+        }
+    }
+}
+
+#[async_trait]
+impl AgyBridge for MockAgyBridge {
+    async fn open_prs(&self, repo: &str) -> Result<String, McpError> {
+        Ok(sanitize_as_passive_data(&format!(
+            "PRs for {repo}:\n{}",
+            self.pr_response
+        )))
+    }
+
+    async fn run_prompt(&self, prompt: &str, _cwd: Option<&Path>) -> Result<String, McpError> {
+        Ok(sanitize_as_passive_data(&format!(
+            "Executed prompt '{}': {}",
+            prompt, self.prompt_response
+        )))
+    }
+
+    async fn read_reply(&self, conversation_id: &str) -> Result<String, McpError> {
+        Ok(sanitize_as_passive_data(&format!(
+            "Conversation '{}': {}",
+            conversation_id, self.reply_response
+        )))
+    }
+}
+
 /// Standard I/O MCP Client executing line-delimited JSON-RPC 2.0.
 pub struct StdioMcpClient {
     command: String,
@@ -139,6 +189,8 @@ pub struct StdioMcpClient {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     reader: Option<BufReader<ChildStdout>>,
+    #[cfg(windows)]
+    job_tree: Option<ruby_platform::JobObjectProcessTree>,
 }
 
 impl StdioMcpClient {
@@ -157,6 +209,8 @@ impl StdioMcpClient {
             child: None,
             stdin: None,
             reader: None,
+            #[cfg(windows)]
+            job_tree: None,
         }
     }
 
@@ -190,6 +244,18 @@ impl StdioMcpClient {
         self.child = Some(child);
         self.stdin = Some(stdin);
         self.reader = Some(BufReader::new(stdout));
+
+        #[cfg(windows)]
+        {
+            if let Ok(job) = ruby_platform::JobObjectProcessTree::new() {
+                if let Some(ref c) = self.child {
+                    if let Some(raw) = c.raw_handle() {
+                        let _ = job.assign_process(raw);
+                    }
+                }
+                self.job_tree = Some(job);
+            }
+        }
 
         // Initial handshake
         let init_req = JsonRpcRequest {
@@ -260,6 +326,10 @@ impl StdioMcpClient {
 
         match tokio::time::timeout(self.timeout_duration, read_fut).await {
             Err(_) => {
+                #[cfg(windows)]
+                if let Some(ref job) = self.job_tree {
+                    let _ = job.kill_tree();
+                }
                 if let Some(ref mut c) = self.child {
                     let _ = c.kill().await;
                 }
@@ -268,6 +338,10 @@ impl StdioMcpClient {
                 return Err(McpError::Timeout(self.timeout_duration));
             }
             Ok(Err(e)) => {
+                #[cfg(windows)]
+                if let Some(ref job) = self.job_tree {
+                    let _ = job.kill_tree();
+                }
                 if let Some(ref mut c) = self.child {
                     let _ = c.kill().await;
                 }
@@ -385,6 +459,10 @@ impl McpClient for StdioMcpClient {
     }
 
     async fn shutdown(&mut self) -> Result<(), McpError> {
+        #[cfg(windows)]
+        if let Some(job) = self.job_tree.take() {
+            let _ = job.kill_tree();
+        }
         if let Some(mut child) = self.child.take() {
             self.stdin = None;
             self.reader = None;
@@ -718,6 +796,7 @@ pub struct PolicyGatedToolManager {
     registry: Arc<Mutex<McpRegistry>>,
     active_clients: ActiveMcpClients,
     memory_store: Arc<tokio::sync::Mutex<Option<Arc<dyn ruby_memory::MemoryStore>>>>,
+    agy_bridge: Arc<tokio::sync::Mutex<Option<Arc<dyn AgyBridge>>>>,
     last_activity: Arc<tokio::sync::Mutex<std::time::Instant>>,
 }
 
@@ -733,6 +812,7 @@ impl PolicyGatedToolManager {
             registry: Arc::new(Mutex::new(McpRegistry::default())),
             active_clients: Arc::new(Mutex::new(HashMap::new())),
             memory_store: Arc::new(tokio::sync::Mutex::new(None)),
+            agy_bridge: Arc::new(tokio::sync::Mutex::new(None)),
             last_activity: Arc::new(tokio::sync::Mutex::new(std::time::Instant::now())),
         }
     }
@@ -749,6 +829,7 @@ impl PolicyGatedToolManager {
             registry: Arc::new(Mutex::new(McpRegistry::default())),
             active_clients: Arc::new(Mutex::new(HashMap::new())),
             memory_store: Arc::new(tokio::sync::Mutex::new(None)),
+            agy_bridge: Arc::new(tokio::sync::Mutex::new(None)),
             last_activity: Arc::new(tokio::sync::Mutex::new(std::time::Instant::now())),
         }
     }
@@ -766,12 +847,17 @@ impl PolicyGatedToolManager {
             registry,
             active_clients: Arc::new(Mutex::new(HashMap::new())),
             memory_store: Arc::new(tokio::sync::Mutex::new(None)),
+            agy_bridge: Arc::new(tokio::sync::Mutex::new(None)),
             last_activity: Arc::new(tokio::sync::Mutex::new(std::time::Instant::now())),
         }
     }
 
     pub async fn set_memory_store(&self, store: Arc<dyn ruby_memory::MemoryStore>) {
         *self.memory_store.lock().await = Some(store);
+    }
+
+    pub async fn set_agy_bridge(&self, bridge: Arc<dyn AgyBridge>) {
+        *self.agy_bridge.lock().await = Some(bridge);
     }
 
     pub fn confirmation_manager(&self) -> Arc<UnifiedConfirmationManager> {
@@ -861,6 +947,27 @@ impl PolicyGatedToolManager {
             Err(McpError::Process(format!(
                 "Memory store is not initialized or tool '{tool_name}' is not supported"
             )))
+        } else if server.eq_ignore_ascii_case("antigravity") || server.eq_ignore_ascii_case("agy") {
+            let bridge_opt = self.agy_bridge.lock().await.clone();
+            if let Some(bridge) = bridge_opt {
+                match tool_name {
+                    "open_prs" => {
+                        let repo = args.get("repo").and_then(|v| v.as_str()).unwrap_or("");
+                        bridge.open_prs(repo).await
+                    }
+                    "read_reply" => {
+                        let conv_id = args.get("conversation_id").and_then(|v| v.as_str()).unwrap_or("");
+                        bridge.read_reply(conv_id).await
+                    }
+                    _ => Err(McpError::Process(format!(
+                        "Antigravity tool '{tool_name}' is not supported directly without confirmation"
+                    ))),
+                }
+            } else {
+                Err(McpError::Process(
+                    "Antigravity bridge is not initialized".into(),
+                ))
+            }
         } else if let Some(client_lock) = self.get_or_create_client(server).await? {
             let mut client = client_lock.lock().await;
             client.call_tool(tool_name, args).await
@@ -911,6 +1018,32 @@ impl PolicyGatedToolManager {
                 "Memory store is not initialized or tool '{}' is not supported",
                 action.tool_name
             )))
+        } else if action.server.eq_ignore_ascii_case("antigravity")
+            || action.server.eq_ignore_ascii_case("agy")
+        {
+            let bridge_opt = self.agy_bridge.lock().await.clone();
+            if let Some(bridge) = bridge_opt {
+                match action.tool_name.as_str() {
+                    "run_prompt" => {
+                        let prompt = action
+                            .arguments
+                            .get("prompt")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let cwd_str = action.arguments.get("cwd").and_then(|v| v.as_str());
+                        let cwd = cwd_str.map(Path::new);
+                        bridge.run_prompt(prompt, cwd).await
+                    }
+                    _ => Err(McpError::Process(format!(
+                        "Unsupported Antigravity tool for confirmation execution: {}",
+                        action.tool_name
+                    ))),
+                }
+            } else {
+                Err(McpError::Process(
+                    "Antigravity bridge is not initialized".into(),
+                ))
+            }
         } else if let Some(client_lock) = self.get_or_create_client(&action.server).await? {
             let mut client = client_lock.lock().await;
             client.call_tool(&action.tool_name, action.arguments).await
@@ -1288,5 +1421,78 @@ mod tests {
         // 5. Verify log-formatted strings and memory results do not contain active confirmation codes
         let sample_log = format!("Executed tool with error: {model_visible_error}");
         assert!(!sample_log.contains(&active_code));
+    }
+
+    #[tokio::test]
+    async fn test_agy_bridge_open_prs_and_read_reply_read_only() {
+        let policy = Arc::new(DefaultToolSecurityPolicy::default());
+        let sidecar = Arc::new(PlaywrightSidecarManager::new(
+            McpRegistry::default_playwright_config(),
+        ));
+        let manager = PolicyGatedToolManager::new(policy, sidecar);
+        let mock_bridge = Arc::new(MockAgyBridge::new());
+        manager.set_agy_bridge(mock_bridge).await;
+
+        // open_prs is ReadOnly -> executes without requiring confirmation
+        let pr_res = manager
+            .execute_tool(
+                "agy",
+                "open_prs",
+                serde_json::json!({ "repo": "owner/repo" }),
+            )
+            .await
+            .expect("open_prs must succeed");
+        assert!(pr_res.contains("[DATA_OUTPUT]"));
+        assert!(pr_res.contains("PRs for owner/repo"));
+
+        // read_reply is ReadOnly -> executes without requiring confirmation
+        let reply_res = manager
+            .execute_tool(
+                "antigravity",
+                "read_reply",
+                serde_json::json!({ "conversation_id": "test-conv-123" }),
+            )
+            .await
+            .expect("read_reply must succeed");
+        assert!(reply_res.contains("[DATA_OUTPUT]"));
+        assert!(reply_res.contains("Mock conversation response"));
+    }
+
+    #[tokio::test]
+    async fn test_agy_bridge_run_prompt_requires_confirmation_flow() {
+        let policy = Arc::new(DefaultToolSecurityPolicy::default());
+        let sidecar = Arc::new(PlaywrightSidecarManager::new(
+            McpRegistry::default_playwright_config(),
+        ));
+        let manager = PolicyGatedToolManager::new(policy, sidecar);
+        let mock_bridge = Arc::new(MockAgyBridge::new());
+        manager.set_agy_bridge(mock_bridge).await;
+
+        // run_prompt is Write -> must fail-closed with RequiresConfirmation
+        let run_res = manager
+            .execute_tool(
+                "agy",
+                "run_prompt",
+                serde_json::json!({ "prompt": "check code quality", "cwd": "D:\\projects" }),
+            )
+            .await;
+
+        match run_res {
+            Err(McpError::RequiresConfirmation {
+                code,
+                tool_name,
+                description,
+            }) => {
+                assert_eq!(tool_name, "run_prompt");
+                assert_eq!(code.len(), 6);
+                assert!(description.contains("run_prompt"));
+
+                // Executing with confirmation code runs the action
+                let output = manager.confirm_and_execute(&code).await.unwrap();
+                assert!(output.contains("[DATA_OUTPUT]"));
+                assert!(output.contains("Executed prompt 'check code quality'"));
+            }
+            other => panic!("Expected RequiresConfirmation, got {:?}", other),
+        }
     }
 }

@@ -252,6 +252,38 @@ impl TelegramAdapter {
         }
     }
 
+    /// Sends a proactive failure report or "I'm stuck, what now?" message to Haseeb (paired user).
+    pub async fn notify_stuck_or_failed(
+        &self,
+        context: &str,
+        details: &str,
+    ) -> Result<(), RemoteError> {
+        let paired_id = {
+            let lock = self
+                .config
+                .lock()
+                .map_err(|e| RemoteError::Io(e.to_string()))?;
+            lock.paired_user_id
+        };
+
+        if let Some(user_id) = paired_id {
+            let message = format!(
+                "⚠️ [Ruby Alert] I'm stuck or encountered a failure during {context}:\n{details}\n\nWhat would you like me to do next? (Reply with instructions or /stop to halt)"
+            );
+            self.send_redacted_reply(user_id, &message).await?;
+            self.audit_logger
+                .log_entry(user_id, None, "notify_stuck", "sent");
+            info!(
+                "Sent stuck/failure notification to paired user ID {}",
+                user_id
+            );
+            Ok(())
+        } else {
+            warn!("Cannot send stuck/failure alert: No paired Telegram user configured.");
+            Err(RemoteError::Auth("No paired user ID to notify".into()))
+        }
+    }
+
     /// Applies secret redaction and sends. If text exceeds 4000 chars, sends preview + document upload.
     async fn send_redacted_reply(&self, chat_id: i64, text: &str) -> Result<(), RemoteError> {
         let sanitized = redact_sensitive_content(text, None);

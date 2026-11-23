@@ -3419,6 +3419,7 @@ dependencies = [
  "async-trait",
  "reqwest 0.12.28",
  "ruby-memory",
+ "ruby-platform",
  "ruby-policy",
  "serde",
  "serde_json",

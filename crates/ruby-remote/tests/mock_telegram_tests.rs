@@ -2080,6 +2080,67 @@ async fn test_telegram_logs_command_redaction_and_metrics_status() {
     );
 }
 
+#[tokio::test]
+async fn test_notify_stuck_or_failed_sends_to_paired_user_and_refuses_when_unpaired() {
+    let mock = Arc::new(MockTelegramServer::start().await);
+    let client = Arc::new(TelegramClient::with_base_url(
+        "MOCK_BOT_TOKEN".to_string(),
+        mock.base_url.clone(),
+    ));
+
+    let temp = tempfile::tempdir().unwrap();
+    let audit_file = temp.path().join("audit.jsonl");
+
+    // 1. Paired state: Alert is delivered to paired_user_id
+    let config = Arc::new(std::sync::Mutex::new(RemoteConfig {
+        enabled: true,
+        keep_awake: false,
+        paired_user_id: Some(999888),
+        allowed_roots: vec![],
+        allow_screenshots: false,
+    }));
+
+    let adapter = TelegramAdapter::with_components(
+        client.clone(),
+        config.clone(),
+        PairingManager::new(),
+        TaskManager::new(),
+        ConfirmationManager::new(),
+        AuditLogger::new(audit_file.clone()),
+    );
+
+    let notify_res = adapter
+        .notify_stuck_or_failed(
+            "automated playwright test",
+            "Page load timed out after 3 retries",
+        )
+        .await;
+    assert!(notify_res.is_ok(), "Must succeed when paired user exists");
+
+    let sent = mock.sent_messages.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["chat_id"].as_i64(), Some(999888));
+    let text = sent[0]["text"].as_str().unwrap();
+    assert!(text.contains("⚠️ [Ruby Alert] I'm stuck or encountered a failure"));
+    assert!(text.contains("automated playwright test"));
+    assert!(text.contains("Page load timed out after 3 retries"));
+    assert!(text.contains("What would you like me to do next?"));
+
+    // 2. Unpaired state: Must return Auth error
+    config.lock().unwrap().paired_user_id = None;
+    let unpaired_res = adapter
+        .notify_stuck_or_failed("background worker", "Disk full")
+        .await;
+    assert!(
+        unpaired_res.is_err(),
+        "Must refuse when no paired user is configured"
+    );
+    assert!(matches!(
+        unpaired_res.unwrap_err(),
+        ruby_remote::types::RemoteError::Auth(_)
+    ));
+}
+
 // 12. Opt-in live test: sends one message to paired chat and prints reply latency
 #[cfg(feature = "live-telegram")]
 #[tokio::test]

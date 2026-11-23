@@ -577,6 +577,13 @@ impl ToolSecurityPolicy for DefaultToolSecurityPolicy {
             | ("computer_use", "press_key")
             | ("computer_use", "drag") => RiskClass::Write,
 
+            // Antigravity & agy bridge tools
+            ("antigravity", "open_prs")
+            | ("agy", "open_prs")
+            | ("antigravity", "read_reply")
+            | ("agy", "read_reply") => RiskClass::ReadOnly,
+            ("antigravity", "run_prompt") | ("agy", "run_prompt") => RiskClass::Write,
+
             // Shell tool (when explicitly requested through tool layer)
             ("shell", "execute_command") => RiskClass::Write,
 
@@ -1407,5 +1414,186 @@ mod tests {
 
         // Cannot consume twice
         assert!(mgr.verify_and_consume(&success_code).is_err());
+    }
+
+    #[test]
+    fn test_antigravity_agy_tool_risk_classes() {
+        let policy = DefaultToolSecurityPolicy::new(vec![], Default::default());
+
+        // Both "antigravity" and "agy" server aliases must match exactly
+        assert_eq!(
+            policy.classify_tool("antigravity", "open_prs"),
+            RiskClass::ReadOnly
+        );
+        assert_eq!(policy.classify_tool("agy", "open_prs"), RiskClass::ReadOnly);
+
+        assert_eq!(
+            policy.classify_tool("antigravity", "read_reply"),
+            RiskClass::ReadOnly
+        );
+        assert_eq!(
+            policy.classify_tool("agy", "read_reply"),
+            RiskClass::ReadOnly
+        );
+
+        assert_eq!(
+            policy.classify_tool("antigravity", "run_prompt"),
+            RiskClass::Write
+        );
+        assert_eq!(policy.classify_tool("agy", "run_prompt"), RiskClass::Write);
+
+        // Any other unrecognized agy/antigravity tool defaults to Unknown (fail-closed)
+        assert_eq!(
+            policy.classify_tool("antigravity", "delete_agent"),
+            RiskClass::Unknown
+        );
+        assert_eq!(
+            policy.classify_tool("agy", "execute_code"),
+            RiskClass::Unknown
+        );
+        assert_eq!(
+            policy.classify_tool("agy", "spawn_process"),
+            RiskClass::Unknown
+        );
+
+        let unk_res = policy.validate_tool_call("agy", "execute_code", &serde_json::json!({}));
+        assert!(matches!(unk_res, Err(PolicyError::UnknownToolDenied(_))));
+    }
+
+    #[test]
+    fn test_all_risk_classes_validation_and_fail_closed() {
+        let policy = DefaultToolSecurityPolicy::new(vec![], Default::default());
+
+        // 1. ReadOnly
+        assert_eq!(policy.classify_tool("fs", "read_file"), RiskClass::ReadOnly);
+        assert_eq!(
+            policy
+                .validate_tool_call("fs", "read_file", &serde_json::json!({}))
+                .unwrap(),
+            RiskClass::ReadOnly
+        );
+
+        // 2. Write
+        assert_eq!(policy.classify_tool("fs", "write_file"), RiskClass::Write);
+        assert_eq!(
+            policy
+                .validate_tool_call("fs", "write_file", &serde_json::json!({}))
+                .unwrap(),
+            RiskClass::Write
+        );
+
+        // 3. Destructive
+        assert_eq!(
+            policy.classify_tool("fs", "delete_file"),
+            RiskClass::Destructive
+        );
+        assert_eq!(
+            policy
+                .validate_tool_call("fs", "delete_file", &serde_json::json!({}))
+                .unwrap(),
+            RiskClass::Destructive
+        );
+
+        // 4. ExternalNetwork
+        assert_eq!(
+            policy.classify_tool("playwright", "navigate"),
+            RiskClass::ExternalNetwork
+        );
+        // ExternalNetwork validates any URL args
+        let ssrf_args = serde_json::json!({ "url": "http://127.0.0.1:8080" });
+        assert!(policy
+            .validate_tool_call("playwright", "navigate", &ssrf_args)
+            .is_err());
+
+        // 5. Unknown -> Fail closed
+        assert_eq!(
+            policy.classify_tool("system", "arbitrary_eval"),
+            RiskClass::Unknown
+        );
+        assert!(policy
+            .validate_tool_call("system", "arbitrary_eval", &serde_json::json!({}))
+            .is_err());
+    }
+
+    #[test]
+    fn test_evasion_bypass_attempts_comprehensive() {
+        let temp = tempdir().unwrap();
+        let allowed_root = temp.path().to_path_buf();
+        let fs_policy = DefaultSecurityPolicy::new(vec![allowed_root.clone()]);
+
+        // 1. Path traversal: encoded and double-dot variants
+        let traversal_attempts = [
+            "../secret.txt",
+            "..\\secret.txt",
+            "subdir/../../secret.txt",
+            "subdir/..\\..\\secret.txt",
+            "..%2fsecret.txt",
+            "..%5csecret.txt",
+            "....//secret.txt",
+            "./../secret.txt",
+        ];
+        for attempt in traversal_attempts {
+            let p = allowed_root.join(attempt);
+            let res = fs_policy.validate_read_path(&p);
+            assert!(
+                res.is_err(),
+                "Traversal attempt {:?} must be rejected by policy",
+                attempt
+            );
+        }
+
+        // 2. Windows Alternate Data Streams (ADS) and reserved devices
+        let ads_and_device_attempts = [
+            allowed_root.join("test.txt:hidden"),
+            allowed_root.join("notes.md::$DATA"),
+            PathBuf::from(r"\\.\COM1"),
+            PathBuf::from(r"\\.\NUL"),
+            PathBuf::from("CON"),
+            PathBuf::from("PRN"),
+            PathBuf::from("AUX"),
+            PathBuf::from("COM1"),
+            PathBuf::from("LPT1"),
+        ];
+        for dev in &ads_and_device_attempts {
+            let res = fs_policy.validate_read_path(dev);
+            assert!(
+                res.is_err(),
+                "Device or ADS path {:?} must be rejected by policy",
+                dev
+            );
+        }
+
+        // 3. UNC network paths
+        let unc_attempts = [
+            PathBuf::from(r"\\192.168.1.1\share\secret.txt"),
+            PathBuf::from(r"\\evil.corp\public\payload.exe"),
+            PathBuf::from(r"\\localhost\c$\windows"),
+        ];
+        for unc in &unc_attempts {
+            let res = fs_policy.validate_read_path(unc);
+            assert!(
+                res.is_err(),
+                "UNC path {:?} must be rejected by policy",
+                unc
+            );
+        }
+
+        // 4. Unicode homoglyphs and lookalikes
+        let unicode_attempts = [
+            // Fullwidth dot .. (\u{FF0E}\u{FF0E})
+            allowed_root.join("\u{FF0E}\u{FF0E}/secret.env"),
+            // Cyrillic letter 'а' (U+0430) instead of latin 'a'
+            allowed_root.join("p\u{0430}ssword.txt"),
+            // Zero-width space (U+200B) inside path
+            allowed_root.join("sec\u{200B}ret.key"),
+        ];
+        for uni in &unicode_attempts {
+            let res = fs_policy.validate_read_path(uni);
+            assert!(
+                res.is_err(),
+                "Unicode lookalike path {:?} must be rejected by policy",
+                uni
+            );
+        }
     }
 }

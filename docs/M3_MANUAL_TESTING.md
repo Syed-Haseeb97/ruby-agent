@@ -1,95 +1,53 @@
-# Milestone M3: Manual Testing Guide
+# Milestone M3 Manual Verification Guide: Tools, MCP, Policy & Remote Hardening
 
-This guide provides step-by-step instructions for verifying Milestone M3 capabilities: Model Context Protocol (MCP) tool execution, policy gating, confirmation challenges, and persistent memory.
+**Tester**: Syed Haseeb Bukhari  
+**Target Platform**: Windows 11 Desktop  
+**Binary Location**: `D:\projects\ruby-agent`  
+**Status**: `UNVERIFIED-ON-DEVICE` (Requires live physical hardware & phone verification; headless and mock-level unit tests passed)
 
 ---
 
-## 1. Tool Security Policy & Confirmation Verification
+## 1. Architectural Security Highlights
 
-### 1.1 ReadOnly Tool (Automatic Execution)
-1. Start the desktop application:
+Milestone M3 implements strict fail-closed policy boundaries across all tool invocations and remote channels:
+1. **Risk Classification**: Every tool call is categorized into `ReadOnly`, `Write`, `Destructive`, `ExternalNetwork`, or `Unknown` (default deny).
+2. **Unified Confirmation Broker**: Write and Destructive tools generate a cryptographically secure 6-digit CSPRNG code (`100000..=999999`) with a 120-second TTL and 5-attempt brute-force lockout. Esc key or `/no` rejects immediately.
+3. **Passive Data Framing**: Tool, web, file, and OCR outputs are wrapped in `[DATA_OUTPUT]` or `[SCREEN_DATA]` frames, never treated as executive prompt instructions.
+4. **Managed Playwright MCP Sidecar**: Pinned to `@playwright/mcp@0.0.84`, using `--browser msedge` and an isolated profile directory (`%LOCALAPPDATA%\Ruby\playwright_profile`). Runs inside a Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) to eliminate orphan Node/Edge processes on shutdown or crash.
+5. **Antigravity (`agy`) Bridge**: Argv-only execution of `gh pr list --repo <owner/repo>` and `agy --prompt <prompt>` with a 64 KB output cap and timeout enforcement.
+6. **Hardened Telegram Remote**: Strict numeric allowlist (unknown senders dropped silently), rate limiting, pairing gate, and proactive "I'm stuck, what now?" failure notifications.
+
+---
+
+## 2. Test Setup
+
+1. Configure required environment variables or credentials:
    ```powershell
-   cargo run --bin ruby-desktop
+   $env:GEMINI_API_KEY = "<YOUR_GEMINI_KEY>"
+   $env:TELEGRAM_BOT_TOKEN = "<YOUR_TELEGRAM_BOT_TOKEN>" # optional for Telegram tests
    ```
-2. In the chat interface or console, execute a read-only tool:
-   - Tool name: `file_read`
-   - Target: `D:\projects\ruby-agent\README.md`
-3. **Expected Behavior**:
-   - Security policy classifies `file_read` as `ReadOnly`.
-   - Tool executes immediately without prompting for a confirmation code.
-   - Result is returned wrapped in `[DATA_OUTPUT] ... [/DATA_OUTPUT]`.
-
-### 1.2 Write / Destructive Tool (Confirmation Required)
-1. In the chat interface, execute a modifying tool or command:
-   - Command: `execute_tool` with `file_write`
-2. **Expected Behavior**:
-   - Security policy classifies `file_write` as `Write`.
-   - System replies with a confirmation challenge:
-     `"Confirmation required for action 'file_write'. Reply with: /yes <code> to proceed."`
-   - Action is held in memory and expires after 300 seconds (5 minutes).
-3. Authorize the action by typing:
-   ```text
-   /yes <code>
+2. Build and launch the desktop assistant:
+   ```powershell
+   cd D:\projects\ruby-agent
+   cargo run -p ruby-desktop
    ```
-4. **Expected Behavior**:
-   - The token matches the pending action.
-   - Action executes and logs the outcome in the audit trail.
-   - Any incorrect code or code entered after 5 minutes is rejected with an error.
-
-### 1.3 Unknown Tool (Default Deny)
-1. Attempt to execute an unapproved or arbitrary tool name (e.g. `remote_exec_shell`).
-2. **Expected Behavior**:
-   - Security policy classifies the tool as `Unknown`.
-   - System immediately rejects the execution with `PermissionDenied: Tool is not registered in the security policy`.
-   - No sub-process is spawned.
+3. Verify both the Floating Liquid Orb and Editorial Control Console (`#F5F3EE` warm paper canvas) appear cleanly.
 
 ---
 
-## 2. Persistent Memory (SQLite + FTS5) Verification
+## 3. Ordered Manual Verification Checklist
 
-### 2.1 Storing Memories (`remember`)
-1. In the chat interface, enter:
-   ```text
-   remember I prefer dark mode disabled and all badges strictly static.
-   ```
-2. **Expected Behavior**:
-   - Ruby stores the entry into SQLite database at `D:\projects\ruby-agent\workspace\ruby_memory.db`.
-   - The FTS5 index updates synchronously.
-   - Ruby acknowledges: `"Memory stored: I prefer dark mode disabled..."`.
-
-### 2.2 Recalling Memories (`recall`)
-1. In the chat interface, enter:
-   ```text
-   recall badges
-   ```
-2. **Expected Behavior**:
-   - FTS5 query executes across stored memory content.
-   - Ruby returns matching memories formatted inside `[FACT_DATABASE] ... [/FACT_DATABASE]`.
-
-### 2.3 Secret & Payload Refusal
-1. In the chat interface, attempt to store a sensitive API key or audio chunk:
-   ```text
-   remember my key is AIzaSy-REDACTED-KEY-SAMPLE
-   ```
-2. **Expected Behavior**:
-   - Ruby detects secret token pattern (`AIza...`).
-   - Operation is rejected with: `"Memory rejected: Content contains secrets, tokens, or audio payloads."`
-   - Database remains completely free of confidential credentials.
-
----
-
-## 3. Playwright Browser Sidecar Verification
-
-### 3.1 Pinned Version and Profile Isolation
-1. Verify configured Playwright MCP parameters:
-   - Command: `npx`
-   - Args: `-y @playwright/mcp@0.0.84 --browser msedge --user-data-dir D:\projects\ruby-agent\workspace\playwright_profile`
-2. **Expected Behavior**:
-   - Browser launches under Microsoft Edge in an isolated profile directory.
-   - Standard user browsing data, cookies, and saved passwords remain untouched.
-3. Terminate sidecar:
-   ```text
-   /stop
-   ```
-4. **Expected Behavior**:
-   - Sidecar process receives graceful shutdown signal.
+| Step # | Verification Item | Action & Expected Behavior | Result (PASS / FAIL) |
+|---|---|---|---|
+| **M3-01** | **ReadOnly Tool Gating** | In Console chat, request: *"Search my memories for tea preference"*.<br>• Policy classifies `memory::search_memories` as `ReadOnly`.<br>• Query executes immediately without confirmation code prompt.<br>• Result displays as structured passive data. | `[ ] PASS / [ ] FAIL` |
+| **M3-02** | **Write Tool Confirmation Flow** | In Console chat, request: *"Store a new memory that my favorite editor is VS Code"*.<br>• Policy classifies `memory::store_memory` as `Write`.<br>• Assistant displays confirmation modal with a 6-digit code.<br>• Inputting the 6-digit code executes the storage.<br>• Stored fact is confirmed. | `[ ] PASS / [ ] FAIL` |
+| **M3-03** | **Destructive Tool Confirmation & Count** | In Console chat, request: *"Wipe all my memories"*.<br>• Policy classifies `memory::wipe_all` as `Destructive`.<br>• Assistant displays confirmation prompt displaying the exact record count.<br>• Entering invalid code 5 times locks out and destroys the pending confirmation.<br>• Entering the correct code wipes memories and confirms deletion count. | `[ ] PASS / [ ] FAIL` |
+| **M3-04** | **Esc Key Rejection** | Trigger any Write or Destructive action to open confirmation prompt, then press <kbd>Esc</kbd>.<br>• Action is immediately rejected.<br>• Pending confirmation is cancelled.<br>• Static denial notice appears in Console. | `[ ] PASS / [ ] FAIL` |
+| **M3-05** | **Evasion Bypass Rejection** | Attempt calling tools with:<br>• Path traversal (`../../etc/passwd` or `..\secret.env`).<br>• ADS streams (`test.txt:stream`).<br>• Reserved devices (`COM1`, `NUL`).<br>• Homoglyphs (Cyrillic lookalikes or fullwidth dots).<br>• Verify all are rejected immediately by `ruby-policy` fail-closed checks. | `[ ] PASS / [ ] FAIL` |
+| **M3-06** | **Playwright MCP Lazy Start** | Check Windows Task Manager before web browsing: no `msedge.exe` or `playwright` node process.<br>• In Console chat, request: *"Open https://news.ycombinator.com and read the top headline"*.<br>• Playwright sidecar starts lazily.<br>• Edge launches with isolated profile in `%LOCALAPPDATA%\Ruby\playwright_profile`.<br>• Output is returned capped at 64 KB. | `[ ] PASS / [ ] FAIL` |
+| **M3-07** | **Playwright MCP Orphan Cleanup** | Send `/stop` or wait 5 minutes idle.<br>• Verify Playwright sidecar and all child `msedge.exe` and `node.exe` processes terminate completely via Windows Job Object.<br>• Zero orphan background browser processes remain. | `[ ] PASS / [ ] FAIL` |
+| **M3-08** | **Antigravity Bridge: Open PRs** | In Console, trigger: *"Check open PRs for Syed-Haseeb97/ruby-agent"*.<br>• Policy classifies `agy::open_prs` as `ReadOnly`.<br>• Validates repo syntax against `^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`.<br>• Runs argv-only `gh pr list --repo Syed-Haseeb97/ruby-agent --limit 10`.<br>• Output capped at 64 KB and formatted as passive data. | `[ ] PASS / [ ] FAIL` |
+| **M3-09** | **Antigravity Bridge: Prompt Confirmation** | In Console, request: *"Run prompt 'audit security' in Antigravity"*.<br>• Policy classifies `agy::run_prompt` as `Write`.<br>• Requires 6-digit confirmation code.<br>• After approval, runs argv-only `agy --prompt "audit security"`. | `[ ] PASS / [ ] FAIL` |
+| **M3-10** | **Telegram Silent Drop of Unknown Senders** | From an unauthenticated Telegram account, send `"hello"` or `/status` to the bot.<br>• Bot produces ZERO response.<br>• Message is dropped silently without leaking pairing state. | `[ ] PASS / [ ] FAIL` |
+| **M3-11** | **Telegram Proactive Failure Alert** | When Ruby encounters a critical error or stuck loop:<br>• `notify_stuck_or_failed` sends proactive alert to Haseeb's phone:<br>  `⚠️ [Ruby Alert] I'm stuck or encountered a failure during <context>: <details>. What would you like me to do next?`<br>• Secrets and tokens in error message are strictly redacted. | `[ ] PASS / [ ] FAIL` |
+| **M3-12** | **Telegram Risky Action Phone Confirmation** | From paired phone, issue a sensitive command (e.g. `/screen`).<br>• Bot responds: `⚠️ Confirm remote screen capture? Reply /yes <code> or /no`.<br>• Replying `/yes <code>` authorizes execution.<br>• Replying `/no` or invalid code rejects immediately. | `[ ] PASS / [ ] FAIL` |
