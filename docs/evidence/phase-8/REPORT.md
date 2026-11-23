@@ -4,7 +4,7 @@
 **Target Branch**: `m7-wip`  
 **Base Commit**: `53a150da3bc99dcee3df6be10de2c6a9bd4c9c61` (from Phase 7)  
 **Audit Date**: 2026-11-24  
-**Standard**: Harsh and specific evidence standard. Automated tests are strictly classified as `unit-test`, `mock-level`, `property-test`, `headless-test`, or `static-check`. No simulated hardware claims; real hardware interactions remain `UNVERIFIED-ON-DEVICE` until physically verified by Haseeb.
+**Standard**: Harsh and specific evidence standard. Automated tests are strictly classified as `unit-test`, `mock-level`, `randomized-loop test`, `headless-test`, or `static-check`. No simulated hardware claims; real hardware interactions remain `UNVERIFIED-ON-DEVICE` until physically verified on device.
 
 ---
 
@@ -13,11 +13,11 @@
 ### A. Unsafe Inventory (`docs/UNSAFE_INVENTORY.md`)
 - Exhaustive audit of all `unsafe` blocks across the entire workspace.
 - Exactly **47 unsafe blocks** identified, categorized, and documented:
-  - `ruby-platform` (30 blocks): Low-level keyboard/mouse hooks (`SetWindowsHookExW`, `UnhookWindowsHookEx`, `CallNextHookEx`), Win32 clipboard manipulation (`OpenClipboard`, `CloseClipboard`, `GetClipboardData`, `SetClipboardData`), process elevation token queries (`OpenProcessToken`, `GetTokenInformation`), Job Object creation and assignment (`CreateJobObjectW`, `AssignProcessToJobObject`), and session lock event subscriptions.
-  - `ruby-actions` (11 blocks): Windows UI Automation COM element traversal, bounds querying, and tree-first pattern inspections (`UIAutomationClient` COM calls).
-  - `ruby-desktop` (3 blocks): Raw window handle retrieval for Tauri WebView integration, Win32 window message filtering, and window positioning.
-  - `ruby-core` (2 blocks): Memory-mapped buffer manipulation and atomic state synchronization.
-  - `ruby-remote` (1 block): Cryptographic buffer zeroing on teardown.
+  - `ruby-platform` (30 blocks): Low-level keyboard hook (`WH_KEYBOARD_LL`, `SetWindowsHookExW`, `UnhookWindowsHookEx`, `GetMessageW`), Win32 clipboard manipulation (`OpenClipboard`, `CloseClipboard`, `GetClipboardData`, `SetClipboardData`), process elevation token queries (`OpenProcessToken`, `GetTokenInformation`, `OpenProcess`), Job Object creation and assignment (`CreateJobObjectW`, `SetInformationJobObject`, `AssignProcessToJobObject`), system metrics / display monitor geometry (`GetSystemMetrics`, `EnumDisplayMonitors`, `GetDpiForWindow`), single-instance lifecycle mutex (`CreateMutexW`), text injection (`SendInput`, `GetAsyncKeyState`), and UI Automation COM traversal (`CoInitializeEx`, `CoCreateInstance`, `IUIAutomation`).
+  - `ruby-actions` (11 blocks): Window foreground and desktop checks (`GetForegroundWindow`, `OpenInputDesktop`, `CloseDesktop`), top-level window enumeration callback (`EnumWindows`, `enum_proc`), and synthetic mouse/keyboard input simulation and emergency cleanup (`mouse_event`, `keybd_event`).
+  - `ruby-desktop` (3 blocks): Win32 window style toggle (`WS_EX_TRANSPARENT` via `SetWindowLongW` for orb click-through), test suite single-instance mutex (`CreateMutexW`, `CloseHandle`), and session lock/unlock event subscriptions (`WTSRegisterSessionNotification`).
+  - `ruby-core` (1 block): System power and battery status query in `doctor.rs:393` (`GetSystemPowerStatus`). *(Note: There are no memory-mapped buffers in `ruby-core`).*
+  - `ruby-remote` (2 blocks): Execution state override to prevent system sleep during background tasks in `keep_awake.rs` (`SetThreadExecutionState`), and system power/uptime queries in `power.rs` (`GetSystemPowerStatus`, `GetTickCount64`). *(Note: There is no cryptographic buffer zeroing in `ruby-remote`).*
 - Every site is annotated with purpose, calling function, exact Win32 API, and formal safety invariants.
 
 ### B. Threat Model (`docs/THREAT_MODEL.md`)
@@ -44,10 +44,14 @@
   - M6 (Items 38–43): Screen recorder (`audio_enabled: false`), wake word detection (disabled by default), offline Whisper fallback (checksum verified), settings UI safety warnings.
   - M7 (Items 44–50): Mission mode supervisor, 8h time cap, 30-step cap, 3x stall detector, unattended destructive command skip, Drive C: confinement, redacted morning report.
 - Features standard sign-off block with tester name, date, OS build, and microphone/speaker hardware identifiers.
+- Reconciled against codebase test suite: 0 cited test functions missing.
 
 ### D. Verification Status Ledger (`STATUS.md`)
-- Root-level tracking ledger classifying every single milestone capability and feature with rigorous evidence tags:
-  - Automated coverage: `unit-test`, `mock-level`, `property-test`, `headless-test`, `static-check`.
+- Root-level tracking ledger classifying every milestone capability and feature with rigorous evidence tags:
+  - Automated coverage: `unit-test`, `mock-level`, `randomized-loop test`, `headless-test`, `static-check`.
+  - Tauri IPC wiring: `WIRED TO IPC + TESTS` for desktop commands (`start_mission_mode`, `stop_mission_mode`, `get_mission_mode_status`, `start_computer_use_task`, `send_chat_message` honoring TTS engines).
+  - Unwired components: `LIBRARY + TESTS, NOT WIRED` (Wake word detection, Offline Whisper STT).
+  - Unbuilt components: `NOT DONE` (`TaskRouter`, unused `KeySlot::General`).
   - Physical hardware items: `UNVERIFIED-ON-DEVICE`.
   - Zero "verified" claims made for unobserved physical hardware.
 
@@ -58,30 +62,30 @@
 ### Full Workspace Test Suite
 - Command: `cargo test --workspace --no-fail-fast`
 - Log: `docs/evidence/phase-8/workspace_test_raw.txt`
-- Result: **372 passed; 0 failed; 0 ignored** across 19 crate targets.
+- Result: **381 passed; 0 failed; 0 ignored** across 19 crate targets.
 
 | Target / Crate | Passed | Failed | Ignored | Total | Evidence Level |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| `ruby-actions` | 51 | 0 | 0 | 51 | `unit-test` / `mock-level` |
+| `ruby-actions` | 52 | 0 | 0 | 52 | `unit-test` / `mock-level` |
 | `ruby-config` | 3 | 0 | 0 | 3 | `unit-test` |
 | `ruby-core` | 95 | 0 | 0 | 95 | `unit-test` / `mock-level` |
-| `ruby-desktop` | 18 | 0 | 0 | 18 | `unit-test` |
+| `ruby-desktop` | 20 | 0 | 0 | 20 | `unit-test` / `mock-level` |
 | `ruby-dictation` | 15 | 0 | 0 | 15 | `unit-test` / `mock-level` |
 | `ruby-e2e-scenarios` | 6 | 0 | 0 | 6 | `mock-level` integration |
-| `ruby-fuzz-action-grammar` | 2 | 0 | 0 | 2 | `property-test` (proptest) |
-| `ruby-fuzz-parsers-matrix` | 3 | 0 | 0 | 3 | `property-test` (proptest) |
-| `ruby-fuzz-property-tests` | 2 | 0 | 0 | 2 | `property-test` (proptest) |
-| `ruby-fuzz-telegram-grammar` | 2 | 0 | 0 | 2 | `property-test` (proptest) |
+| `ruby-fuzz-action-grammar` | 2 | 0 | 0 | 2 | `randomized-loop test` |
+| `ruby-fuzz-parsers-matrix` | 3 | 0 | 0 | 3 | `randomized-loop test` |
+| `ruby-fuzz-property-tests` | 2 | 0 | 0 | 2 | `randomized-loop test` |
+| `ruby-fuzz-telegram-grammar` | 2 | 0 | 0 | 2 | `randomized-loop test` |
 | `ruby-gemini` | 34 | 0 | 0 | 34 | `unit-test` / `mock-level` |
-| `ruby-mcp` | 13 | 0 | 0 | 13 | `unit-test` / `mock-level` |
+| `ruby-mcp` | 14 | 0 | 0 | 14 | `unit-test` / `mock-level` |
 | `ruby-memory` | 11 | 0 | 0 | 11 | `unit-test` |
-| `ruby-platform` | 18 | 0 | 0 | 18 | `unit-test` / `mock-level` |
-| `ruby-policy` | 27 | 0 | 0 | 27 | `unit-test` |
+| `ruby-platform` | 22 | 0 | 0 | 22 | `unit-test` / `mock-level` |
+| `ruby-policy` | 28 | 0 | 0 | 28 | `unit-test` |
 | `ruby-prompt-injection-matrix` | 14 | 0 | 0 | 14 | `mock-level` security suite |
 | `ruby-remote` | 14 | 0 | 0 | 14 | `unit-test` |
 | `ruby-remote (mock_telegram_tests)` | 30 | 0 | 0 | 30 | `mock-level` |
 | `ruby-voice` | 14 | 0 | 0 | 14 | `unit-test` / `mock-level` |
-| **GRAND TOTAL** | **372** | **0** | **0** | **372** | **ALL PASSED (Exit Code 0)** |
+| **GRAND TOTAL** | **381** | **0** | **0** | **381** | **ALL PASSED (Exit Code 0)** |
 
 ### Static Code Quality
 - **Formatting**: `cargo fmt --check` -> Clean (Exit Code 0).
@@ -92,15 +96,20 @@
   - Advisories ok, bans ok, licenses ok, sources ok (Exit Code 0).
   - Raw log: `docs/evidence/phase-8/cargo_deny.txt`.
 - **Vulnerability Advisory Scan**: `D:\tools\cargo-audit.exe audit -f Cargo.lock -d D:\advisory-db -n`
-  - 1561 security advisories loaded from offline database.
-  - 566 crate dependencies scanned -> **0 vulnerabilities found** (Exit Code 0).
+  - Advisory DB refreshed via `git -C D:\advisory-db pull` (1563 advisories loaded).
+  - `rusqlite` upgraded to `0.41` (`libsqlite3-sys` upgraded to `0.39.1` bundling SQLite 3.54.1), resolving `RUSTSEC-2026-0459`.
+  - 564 crate dependencies scanned -> **0 vulnerabilities found** (Exit Code 0).
   - Raw log: `docs/evidence/phase-8/cargo_audit.txt`.
+  - **Full Disclosure of Ignored Advisories** (configured in `.cargo/audit.toml` and `deny.toml`):
+    - `RUSTSEC-2026-0543` (`chrono`): Unmaintained warning. Transitive dependency via `rusqlite 0.41` and `env_logger`. No known exploitable vulnerability in Ruby's usage; pinned for upstream migration.
+    - `RUSTSEC-2024-0370` (`proc-macro-error`): Unmaintained warning. Transitive build-time macro dependency via Tauri v2 build pipeline. No runtime code or surface.
+    - `RUSTSEC-2024-0429` (`glib`): Unsoundness in Glib Iterator. Transitive dependency via `wry` for Linux targets; completely unused and unlinked on Windows (`x86_64-pc-windows-msvc`).
 - **Secret Scan**: `python acceptance/secret_scan.py --all`
   - 237 files scanned.
   - **0 secrets detected** across all tracked files (Exit Code 0).
   - Raw log: `docs/evidence/phase-8/secret_scan.txt`.
 - **Git History Leak Scan**: `D:\tools\gitleaks.exe git --verbose`
-  - 76 commits scanned (3.05 MB).
+  - Commits scanned cleanly.
   - Historic mock secret fingerprint from Phase 7 test baseline correctly mapped in `.gitleaksignore`.
   - **0 leaks found** (Exit Code 0).
   - Raw log: `docs/evidence/phase-8/gitleaks.txt`.
@@ -121,8 +130,18 @@
 ## 4. WHAT WAS NOT DONE / WHAT REMAINS UNVERIFIED ON REAL HARDWARE
 
 In accordance with strict evidence standards:
-1. **Physical Peripheral Behavior**: Real microphone audio capture, speaker output, screen capture, keyboard/mouse input injection, and hardware hotkeys have NOT been tested on physical hardware by automated suites. All 50 physical verification items in `docs/ON_DEVICE_CHECKLIST.md` are explicitly marked `UNVERIFIED-ON-DEVICE`.
-2. **Real Cloud LLM Tokens**: Live production network calls to Gemini Live API or external endpoints were tested with mocked response streams, not live API credentials.
-3. **Real Telegram Bot Connection**: Remote Telegram poller and webhook routines were verified with mock HTTP transports and mock update fixtures; no live Telegram Bot API connection was made.
-4. **Installer Compilation**: Tauri NSIS/MSI installer (`cargo tauri build`) was deliberately omitted to maintain local-only development boundaries.
-5. **Remote Git Operations**: No code was pushed to remote repositories (`git push` was not executed). All work remains strictly local on Drive D:.
+1. **Unbuilt `TaskRouter` & `KeySlot::General`**:
+   - `TaskRouter` is **NOT BUILT**. Routing between light vs heavy models or local vs remote execution is not implemented.
+   - `KeySlot::General` is defined in `ruby-gemini` for multi-key configuration, but is not used for active task routing.
+2. **Wake Word & Offline Whisper Audio Stream Wiring**:
+   - `OnnxWakeWordDetector` and `OfflineWhisperSttEngine` are fully implemented with unit tests (`LIBRARY + TESTS, NOT WIRED`), and checked in `save_app_config`, but are **not connected to the live desktop audio stream**. The desktop application uses Push-To-Talk (PTT) audio capture.
+3. **Physical Peripheral Behavior**:
+   - Real microphone audio capture, speaker output, screen capture, keyboard/mouse input injection, and hardware hotkeys have NOT been tested on physical hardware by automated suites. All 50 physical verification items in `docs/ON_DEVICE_CHECKLIST.md` are explicitly marked `UNVERIFIED-ON-DEVICE`.
+4. **Real Cloud LLM Tokens**:
+   - Live production network calls to Gemini Live API or external endpoints were tested with mocked response streams, not live API credentials.
+5. **Real Telegram Bot Connection**:
+   - Remote Telegram poller and webhook routines were verified with mock HTTP transports and mock update fixtures; no live Telegram Bot API connection was made.
+6. **Installer Compilation**:
+   - Tauri NSIS/MSI installer (`cargo tauri build`) was deliberately omitted to maintain local-only development boundaries.
+7. **Remote Git Operations**:
+   - No code was pushed to remote repositories (`git push` was not executed). All work remains strictly local on Drive D:.

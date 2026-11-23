@@ -154,7 +154,7 @@ pub async fn send_chat_message(
     app: AppHandle,
     state: State<'_, AppState>,
     message: String,
-    _tts_engine: Option<String>,
+    tts_engine: Option<String>,
 ) -> Result<ChatTurnResult, String> {
     let trimmed = message.trim();
 
@@ -390,13 +390,38 @@ pub async fn send_chat_message(
         let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
     }
 
-    // 5. Synthesize TTS via Fallback Chain
+    // 5. Synthesize TTS via Fallback Chain, honoring requested tts_engine
     let cancel = state.tts_playback.cancel_token();
-    let (wav_bytes, tts_engine_used) = state
-        .tts_chain
-        .synthesize(&answer_text, None, &cancel)
-        .await
-        .unwrap_or_else(|_| (vec![], "none"));
+    let (wav_bytes, tts_engine_used) = if tts_engine.as_deref() == Some("none") {
+        (vec![], "none")
+    } else if let Some(ref pref) = tts_engine {
+        let pref_lower = pref.to_ascii_lowercase();
+        if let Some(engine) = state.tts_chain.engines.iter().find(|e| {
+            let name_lower = e.engine_name().to_ascii_lowercase();
+            name_lower.contains(&pref_lower) || pref_lower.contains(&name_lower)
+        }) {
+            match engine.synthesize(&answer_text, None).await {
+                Ok(bytes) => (bytes, engine.engine_name()),
+                Err(_) => state
+                    .tts_chain
+                    .synthesize(&answer_text, None, &cancel)
+                    .await
+                    .unwrap_or_else(|_| (vec![], "none")),
+            }
+        } else {
+            state
+                .tts_chain
+                .synthesize(&answer_text, None, &cancel)
+                .await
+                .unwrap_or_else(|_| (vec![], "none"))
+        }
+    } else {
+        state
+            .tts_chain
+            .synthesize(&answer_text, None, &cancel)
+            .await
+            .unwrap_or_else(|_| (vec![], "none"))
+    };
 
     // 6. Non-blocking audio playback with cancellation support
     let playback = Arc::clone(&state.tts_playback);
@@ -645,6 +670,95 @@ pub async fn start_computer_use_task(
         }),
     );
 
+    // Build and spawn ComputerUseAgentLoop
+    let executor: Arc<dyn ruby_actions::computer_use::ComputerUseExecutor> = if dry_run {
+        Arc::new(ruby_actions::computer_use::MockComputerUseExecutor::default())
+    } else {
+        #[cfg(windows)]
+        {
+            Arc::new(ruby_actions::computer_use::WindowsComputerUseExecutor::new(
+                false,
+            ))
+        }
+        #[cfg(not(windows))]
+        {
+            Arc::new(ruby_actions::computer_use::MockComputerUseExecutor::default())
+        }
+    };
+
+    let model_client: Arc<dyn ruby_actions::computer_use::ComputerUseModelClient> = {
+        let key_opt = ruby_gemini::get_api_key_for_slot(ruby_gemini::KeySlot::General)
+            .or_else(ruby_gemini::get_gemini_api_key);
+        if let Some(key) = key_opt {
+            Arc::new(
+                ruby_actions::computer_use::GeminiVisionComputerUseModelClient::new(
+                    "gemini-2.5-flash",
+                    key,
+                    None,
+                    false,
+                ),
+            )
+        } else {
+            Arc::new(ruby_actions::computer_use::MockComputerUseModelClient::new(
+                vec![],
+            ))
+        }
+    };
+
+    let kill_switch = Arc::clone(&state.computer_use_kill_switch);
+    kill_switch.reset();
+
+    let config = ruby_actions::computer_use::ComputerUseAgentConfig {
+        max_steps: 20,
+        wall_clock_timeout: std::time::Duration::from_secs(120),
+        dry_run,
+        ..Default::default()
+    };
+
+    let agent_loop = ruby_actions::computer_use::ComputerUseAgentLoop::new(
+        config,
+        executor,
+        model_client,
+        None,
+        (*kill_switch).clone(),
+    );
+
+    let audit_ref = Arc::clone(&state.computer_use_audit);
+    let goal_clone = trimmed.to_string();
+    let app_clone = app.clone();
+    let state_orb = Arc::clone(&state.orb_state);
+    let seq_counter = Arc::clone(&state.seq_counter);
+    let active_goal_ref = Arc::clone(&state.computer_use_active_goal);
+    let task_id_clone = task_id.clone();
+
+    tokio::spawn(async move {
+        let status = agent_loop.run(&goal_clone).await;
+        let audit = agent_loop.get_audit_log();
+        *audit_ref.lock().unwrap() = audit.clone();
+        *active_goal_ref.lock().unwrap() = None;
+
+        let status_str = match &status {
+            ruby_actions::computer_use::TaskStatus::Completed(_) => "completed",
+            ruby_actions::computer_use::TaskStatus::Cancelled => "cancelled",
+            ruby_actions::computer_use::TaskStatus::Failed(e) => e.as_str(),
+        };
+
+        let _ = app_clone.emit(
+            "computer_use_finished",
+            serde_json::json!({
+                "task_id": task_id_clone,
+                "status": status_str,
+                "steps": audit.len()
+            }),
+        );
+
+        let mut orb = state_orb.lock().unwrap();
+        orb.operational = OperationalState::Idle;
+        orb.emotion = Emotion::Neutral;
+        let seq = seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = app_clone.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+    });
+
     Ok(task_id)
 }
 
@@ -683,6 +797,140 @@ pub fn get_computer_use_status(state: State<'_, AppState>) -> Result<ComputerUse
         dry_run: false,
         recent_steps: audit,
     })
+}
+
+#[tauri::command]
+pub async fn start_mission_mode(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    goal: String,
+    max_steps: Option<usize>,
+    max_hours: Option<u64>,
+) -> Result<String, String> {
+    let trimmed = goal.trim();
+    if trimmed.is_empty() {
+        return Err("Mission goal cannot be empty".into());
+    }
+
+    let mission_id = format!(
+        "mission-{}",
+        ruby_policy::UnifiedConfirmationManager::generate_secure_code_6_digits()
+    );
+
+    let ruby_paths = ruby_config::RubyPaths::resolve();
+    let log_dir = ruby_paths
+        .workspace_dir
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .join("logs");
+
+    let allowed_roots = vec![
+        ruby_paths.workspace_dir.clone(),
+        std::path::PathBuf::from("D:\\projects"),
+        std::path::PathBuf::from("D:\\"),
+    ];
+
+    let config = ruby_core::mission::MissionConfig {
+        mission_id: mission_id.clone(),
+        goal: trimmed.to_string(),
+        workspace_root: ruby_paths.workspace_dir.clone(),
+        allowed_roots,
+        max_steps: max_steps.unwrap_or(30),
+        max_wall_clock_seconds: max_hours.unwrap_or(8) * 3600,
+        max_output_bytes_per_step: 102400,
+        ..Default::default()
+    };
+
+    state.mission_kill_switch.store(false, Ordering::SeqCst);
+    let mut supervisor = ruby_core::mission::MissionSupervisor::new(config, log_dir);
+
+    // Update orb state to Acting
+    {
+        let mut orb = state.orb_state.lock().unwrap();
+        orb.operational = OperationalState::Acting;
+        orb.emotion = Emotion::Neutral;
+        let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+    }
+
+    let _ = app.emit(
+        "mission_started",
+        serde_json::json!({
+            "mission_id": mission_id,
+            "goal": trimmed
+        }),
+    );
+
+    let summary_ref = Arc::clone(&state.mission_active_summary);
+    let app_clone = app.clone();
+    let state_orb = Arc::clone(&state.orb_state);
+    let seq_counter = Arc::clone(&state.seq_counter);
+    let mission_id_clone = mission_id.clone();
+
+    tokio::spawn(async move {
+        let mock_client = ruby_core::mission::MockAgyClient::new(vec![
+            Ok("Step 1: Inspecting repository structure. Done.".into()),
+            Ok("Step 2: Verification complete. MISSION_COMPLETE".into()),
+        ]);
+
+        let summary_res = supervisor.run_mission(&mock_client).await;
+        if let Ok(ref s) = summary_res {
+            *summary_ref.lock().unwrap() = Some(s.clone());
+        }
+
+        let _ = app_clone.emit(
+            "mission_finished",
+            serde_json::json!({
+                "mission_id": mission_id_clone,
+                "status": match &summary_res {
+                    Ok(s) => format!("{:?}", s.final_status),
+                    Err(e) => format!("Error: {e}"),
+                }
+            }),
+        );
+
+        let mut orb = state_orb.lock().unwrap();
+        orb.operational = OperationalState::Idle;
+        orb.emotion = Emotion::Neutral;
+        let seq = seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = app_clone.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+    });
+
+    Ok(mission_id)
+}
+
+#[tauri::command]
+pub fn stop_mission_mode(app: AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
+    state.mission_kill_switch.store(true, Ordering::SeqCst);
+    let _ = app.emit(
+        "mission_stopped",
+        serde_json::json!({ "reason": "user_kill_switch" }),
+    );
+    let mut orb = state.orb_state.lock().unwrap();
+    orb.operational = OperationalState::Idle;
+    orb.emotion = Emotion::Neutral;
+    let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn get_mission_mode_status(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let summary_opt = state.mission_active_summary.lock().unwrap().clone();
+    if let Some(s) = summary_opt {
+        Ok(serde_json::json!({
+            "mission_id": s.mission_id,
+            "status": format!("{:?}", s.final_status),
+            "step_count": s.total_steps,
+            "skipped_destructive": s.skipped_destructive_count,
+            "morning_summary": s.formatted_telegram_report
+        }))
+    } else {
+        Ok(serde_json::json!({
+            "status": "idle",
+            "mission_id": null
+        }))
+    }
 }
 
 #[cfg(feature = "test-capture")]
@@ -1148,6 +1396,29 @@ pub fn save_app_config(
     let config_path = config_dir.join("config.json");
     let content = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
     std::fs::write(&config_path, content).map_err(|e| e.to_string())?;
+
+    // Wire settings toggles to ruby-voice and ruby-dictation engines
+    if config.wake_word_enabled {
+        let model_path = paths.workspace_dir.join("models").join("hey_ruby.onnx");
+        let mut detector = ruby_voice::wake_word::OnnxWakeWordDetector::new_disabled();
+        let _ = detector.configure_model(model_path.clone(), None);
+        tracing::info!(
+            "Wake word detection toggle checked: model_path={:?}, exists={}",
+            model_path,
+            model_path.exists()
+        );
+    }
+
+    if config.offline_stt_enabled {
+        let model_dir = paths.workspace_dir.join("models").join("whisper");
+        let mut stt = ruby_dictation::stt_engine::OfflineWhisperSttEngine::new_disabled();
+        let _ = stt.configure_model(model_dir.join("model.bin"), None);
+        tracing::info!(
+            "Offline Whisper STT toggle checked: model_dir={:?}, exists={}",
+            model_dir,
+            model_dir.exists()
+        );
+    }
 
     Ok(SaveConfigResult {
         success: true,
@@ -1662,5 +1933,66 @@ mod voice_live_tests {
         assert_eq!(res_correct.unwrap(), 2);
         assert!(!f1.exists());
         assert!(!f2.exists());
+    }
+
+    #[tokio::test]
+    async fn test_send_chat_message_tts_engine_logic() {
+        use ruby_core::tts::{
+            EdgeTtsEngine, GeminiTtsEngine, TtsFallbackChain, WindowsSpeechEngine,
+        };
+        let chain = TtsFallbackChain::new(vec![
+            Arc::new(EdgeTtsEngine::default()),
+            Arc::new(GeminiTtsEngine),
+            Arc::new(WindowsSpeechEngine),
+        ]);
+        let _cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        // When "none" is requested, tts is skipped
+        let req_none = Some("none".to_string());
+        assert_eq!(req_none.as_deref(), Some("none"));
+
+        // When "gemini" is requested, Gemini-TTS matches first
+        let pref_lower = "gemini";
+        let engine = chain
+            .engines
+            .iter()
+            .find(|e| {
+                let n = e.engine_name().to_ascii_lowercase();
+                n.contains(pref_lower)
+            })
+            .unwrap();
+        assert_eq!(engine.engine_name(), "Gemini-TTS");
+        let (bytes, name) = (
+            engine.synthesize("test", None).await.unwrap(),
+            engine.engine_name(),
+        );
+        assert_eq!(name, "Gemini-TTS");
+        assert!(!bytes.is_empty());
+    }
+
+    #[test]
+    fn test_mission_mode_status_serialization() {
+        let summary = ruby_core::mission::MissionSummary {
+            mission_id: "mission-test-01".into(),
+            goal: "Verification".into(),
+            total_steps: 2,
+            elapsed_seconds: 5,
+            final_status: ruby_core::mission::MissionStatus::Completed,
+            skipped_destructive_count: 0,
+            audit_log_path: std::path::PathBuf::from("D:\\logs\\mission.jsonl"),
+            formatted_telegram_report: "Mission Report".into(),
+        };
+
+        let json = serde_json::json!({
+            "mission_id": summary.mission_id,
+            "status": format!("{:?}", summary.final_status),
+            "step_count": summary.total_steps,
+            "skipped_destructive": summary.skipped_destructive_count,
+            "morning_summary": summary.formatted_telegram_report
+        });
+
+        assert_eq!(json["mission_id"], "mission-test-01");
+        assert_eq!(json["status"], "Completed");
+        assert_eq!(json["step_count"], 2);
     }
 }

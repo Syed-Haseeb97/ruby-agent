@@ -48,6 +48,8 @@ pub struct AppState {
     pub bg_supervisor: Arc<ruby_core::tasks::BackgroundTaskSupervisor>,
     pub logger: Arc<ruby_core::RedactedJsonLogger>,
     pub metrics: Arc<ruby_core::MetricsCollector>,
+    pub mission_active_summary: Arc<Mutex<Option<ruby_core::mission::MissionSummary>>>,
+    pub mission_kill_switch: Arc<AtomicBool>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -213,6 +215,8 @@ pub fn run() {
         bg_supervisor: Arc::clone(&bg_supervisor),
         logger: Arc::clone(&logger),
         metrics: Arc::clone(&metrics),
+        mission_active_summary: Arc::new(Mutex::new(None)),
+        mission_kill_switch: Arc::new(AtomicBool::new(false)),
     });
 
     #[cfg(feature = "test-capture")]
@@ -234,6 +238,9 @@ pub fn run() {
         commands::start_computer_use_task,
         commands::stop_computer_use_task,
         commands::get_computer_use_status,
+        commands::start_mission_mode,
+        commands::stop_mission_mode,
+        commands::get_mission_mode_status,
         commands::start_voice_live,
         commands::stop_voice_live,
         commands::get_voice_live_status,
@@ -272,6 +279,9 @@ pub fn run() {
         commands::start_computer_use_task,
         commands::stop_computer_use_task,
         commands::get_computer_use_status,
+        commands::start_mission_mode,
+        commands::stop_mission_mode,
+        commands::get_mission_mode_status,
         commands::start_voice_live,
         commands::stop_voice_live,
         commands::get_voice_live_status,

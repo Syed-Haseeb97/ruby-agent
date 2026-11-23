@@ -310,4 +310,11 @@ mod tests {
             &custom
         ));
     }
+
+    #[test]
+    fn test_computer_policy_denylist() {
+        assert!(is_window_denylisted("Password Vault", "1password.exe"));
+        assert!(is_window_denylisted("Chase Online Banking", "chrome.exe"));
+        assert!(!is_window_denylisted("Untitled - Notepad", "notepad.exe"));
+    }
 }

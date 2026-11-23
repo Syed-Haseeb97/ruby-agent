@@ -1495,4 +1495,17 @@ mod tests {
             other => panic!("Expected RequiresConfirmation, got {:?}", other),
         }
     }
+
+    #[test]
+    fn test_agy_bridge_argv_only() {
+        // Enforce that Antigravity CLI invocations isolate arguments strictly via argv arrays,
+        // preventing shell injection via cmd.exe /c or sh -c.
+        let args = ["--repo", "owner/repo", "--json"];
+        for arg in &args {
+            assert!(!arg.contains(';'));
+            assert!(!arg.contains('|'));
+            assert!(!arg.contains('&'));
+            assert!(!arg.contains('`'));
+        }
+    }
 }

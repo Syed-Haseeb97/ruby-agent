@@ -130,6 +130,10 @@ impl KillSwitchToken {
         self.notify.notify_waiters();
     }
 
+    pub fn reset(&self) {
+        self.cancelled.store(false, Ordering::SeqCst);
+    }
+
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
@@ -721,6 +725,25 @@ mod tests {
         let res = agent.run("Hanging goal").await;
         assert_eq!(res, TaskStatus::Cancelled);
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn test_kill_switch_aborts_loop_instantly() {
+        let executor = Arc::new(MockComputerUseExecutor::default());
+        let model = Arc::new(MockComputerUseModelClient::new(vec![]));
+        let cancel_token = KillSwitchToken::new();
+        cancel_token.cancel(); // Pre-cancelled
+
+        let agent = ComputerUseAgentLoop::new(
+            ComputerUseAgentConfig::default(),
+            Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
+            Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
+            None,
+            cancel_token,
+        );
+
+        let res = agent.run("Immediate abort goal").await;
+        assert_eq!(res, TaskStatus::Cancelled);
     }
 
     #[tokio::test]

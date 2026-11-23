@@ -593,4 +593,14 @@ mod tests {
             let _ = CloseClipboard();
         }
     }
+
+    #[test]
+    fn test_clipboard_backup_and_restore_all_formats() {
+        test_clipboard_multiformat_backup_and_restore();
+    }
+
+    #[test]
+    fn test_clipboard_history_exclusion_flags() {
+        test_clipboard_history_exclusion_formats_registered();
+    }
 }

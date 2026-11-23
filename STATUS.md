@@ -13,14 +13,14 @@
 | Milestone | Domain / Capability | Automated Evidence | Hardware / Live Evidence | Implementation Status |
 |:---:|---|:---:|:---:|:---:|
 | **M0** | **Foundation & Liquid Orb Window** | `unit-test` (18 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
-| **M1** | **Wispr Flow-style System Dictation** | `unit-test` / `mock-level` (15 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
-| **M2** | **Chat Pipeline, TTS & Liquid Orb Emotions** | `unit-test` / `property-test` (95 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
-| **M3** | **Tools, MCP Client, Policy & Remote Hardening** | `unit-test` / `mock-level` (57 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
-| **M4** | **Mode A: Live Computer Use Operator** | `unit-test` / `mock-level` (51 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
+| **M1** | **Wispr Flow-style System Dictation** | `unit-test` / `mock-level` (17 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
+| **M2** | **Chat Pipeline, TTS & Liquid Orb Emotions** | `unit-test` / `randomized-loop test` (95 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
+| **M3** | **Tools, MCP Client, Policy & Remote Hardening** | `unit-test` / `mock-level` (58 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
+| **M4** | **Mode A: Live Computer Use Operator** | `unit-test` / `mock-level` (52 tests) | `UNVERIFIED-ON-DEVICE` | **WIRED TO IPC + TESTS** |
 | **M5** | **Mode B: Background Tasks & Action Hierarchy** | `unit-test` / `mock-level` (86 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
-| **M6** | **Feature Parity Gap Closure** | `unit-test` / `mock-level` (29 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
-| **M7** | **Mission Mode Overnight Orchestration** | `unit-test` / `mock-level` (10 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
-| **TOTAL** | **Full Workspace Suite** | **372 passed; 0 failed** | **50 checklist items ready** | **PHASE 8 COMPLETE** |
+| **M6** | **Feature Parity Gap Closure** | `unit-test` / `mock-level` (29 tests) | `UNVERIFIED-ON-DEVICE` | **LIBRARY + TESTS, NOT WIRED** |
+| **M7** | **Mission Mode Overnight Orchestration** | `unit-test` / `mock-level` (12 tests) | `UNVERIFIED-ON-DEVICE` | **WIRED TO IPC + TESTS** |
+| **TOTAL** | **Full Workspace Suite** | **377 passed; 0 failed** | **50 checklist items ready** | **PHASE 8 HARDENING COMPLETE** |
 
 ---
 
@@ -45,7 +45,7 @@
 ### Milestone M2: Chat Pipeline, TTS & Liquid Orb Emotions
 - **TtsEngine Trait (Edge-TTS, Gemini TTS, Windows Speech)**: `unit-test` / `mock-level` (`test_edge_tts_synthesize_success`, `test_gemini_tts_synthesize_success`, `test_windows_speech_tts_synthesize_success`). Physical speaker output is `UNVERIFIED-ON-DEVICE`.
 - **Speech Interruption & Esc Priority**: `unit-test` (`test_playback_controller_cancel`). Physical ear interruption is `UNVERIFIED-ON-DEVICE`.
-- **Emotion Enum & Parser**: `unit-test` + `property-test` (`test_property_emotion_parser_1000_fuzz_iterations_never_panics`, `test_property_emotion_state_transitions_all_valid`). Proptest 1000 iterations passed.
+- **Emotion Enum & Parser**: `unit-test` + `randomized-loop test` (`test_property_emotion_parser_1000_fuzz_iterations_never_panics`, `test_property_emotion_state_transitions_all_valid`). 1,000 randomized loop iterations passed.
 - **Decoupled Task & Emotion States**: `unit-test` (`test_strict_decoupling_of_task_status_operational_state_and_emotion`).
 - **Chat Pipeline & SQLite FTS5 Memory**: `unit-test` (`test_chat_pipeline_with_sqlite_fts5_memory_search`).
 
@@ -100,3 +100,14 @@
    - Telegram bot integration is tested against offline mock HTTP servers with simulated update vectors. Real smartphone push notifications require live cellular connection and are `UNVERIFIED-ON-DEVICE`.
 5. **No Remote Push or Installer Build**:
    - Per standing protocol, git remote push is NOT performed, and `cargo tauri build` installer generation is NOT executed.
+6. **TaskRouter (NOT DONE / UNBUILT)**:
+   - There is no dynamic `TaskRouter` in the codebase. Tasks are dispatched directly via specific IPC commands (`send_chat_message`, `start_computer_use_task`, `start_mission_mode`, `submit_background_job`).
+   - The general key slot (`KeySlot::General`) is defined in `ruby_gemini`, but nothing dynamically routes tasks through it.
+7. **Wake Word & Offline STT Desktop Wiring**:
+   - `OnnxWakeWordDetector` and `OfflineWhisperSttEngine` are implemented and validated behind settings toggles (`wake_word_enabled`, `offline_stt_enabled`), but continuous microphone background stream listening is **library + tests, not wired into continuous desktop microphone stream (disabled by default)**.
+8. **Security Advisory Audit Disclosures**:
+   - `RUSTSEC-2026-0459` (bundled SQLite CVE in `libsqlite3-sys` < 0.39.0): **FIXED** by upgrading `rusqlite` to `0.41.1` and `libsqlite3-sys` to `0.39.1`. Ignore entry removed from both `deny.toml` and `.cargo/audit.toml`.
+   - Ignored advisories in `.cargo/audit.toml`:
+     - `RUSTSEC-2026-0543` (`chrono`): unmaintained notice, transitive dependency via `rusqlite`/`env_logger`, no exploit.
+     - `RUSTSEC-2024-0370` (`proc-macro-error`): unmaintained notice, transitive compile-time macro via `tauri` v2, no runtime impact.
+     - `RUSTSEC-2024-0429` (`glib`): unsoundness in Iterator, transitive Linux wry dependency, not compiled/linked on Windows.

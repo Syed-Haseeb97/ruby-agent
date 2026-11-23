@@ -1,3 +1,3 @@
-      Loaded 1561 security advisories (from D:\advisory-db)
-    Scanning Cargo.lock for vulnerabilities (566 crate dependencies)
+      Loaded 1563 security advisories (from D:\advisory-db)
+    Scanning Cargo.lock for vulnerabilities (564 crate dependencies)
 EXIT_CODE=0 

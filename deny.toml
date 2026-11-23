@@ -4,9 +4,7 @@
 [advisories]
 version = 2
 unmaintained = "none"
-ignore = [
-    "RUSTSEC-2026-0459",
-]
+ignore = []
 
 [bans]
 multiple-versions = "warn"

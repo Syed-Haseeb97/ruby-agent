@@ -1,21 +1,21 @@
 warning[license-not-encountered]: license was not encountered
-   ┌─ deny.toml:31:6
+   ┌─ deny.toml:29:6
    │
-31 │     "OpenSSL",
+29 │     "OpenSSL",
    │      ━━━━━━━ unmatched license allowance
 
 warning[license-not-encountered]: license was not encountered
-   ┌─ deny.toml:29:6
+   ┌─ deny.toml:27:6
    │
-29 │     "Unicode-DFS-2016",
+27 │     "Unicode-DFS-2016",
    │      ━━━━━━━━━━━━━━━━ unmatched license allowance
 
 warning[duplicate]: found 3 duplicate entries for crate 'base64'
-   ┌─ D:\projects\ruby-agent/Cargo.lock:16:1
+   ┌─ D:\projects\ruby-agent/Cargo.lock:15:1
    │  
-16 │ ╭ base64 0.21.7 registry+https://github.com/rust-lang/crates.io-index
-17 │ │ base64 0.22.1 registry+https://github.com/rust-lang/crates.io-index
-18 │ │ base64 0.23.1 registry+https://github.com/rust-lang/crates.io-index
+15 │ ╭ base64 0.21.7 registry+https://github.com/rust-lang/crates.io-index
+16 │ │ base64 0.22.1 registry+https://github.com/rust-lang/crates.io-index
+17 │ │ base64 0.23.1 registry+https://github.com/rust-lang/crates.io-index
    │ ╰───────────────────────────────────────────────────────────────────┘ lock entries
    │  
    ├ base64 v0.21.7
@@ -110,10 +110,10 @@ warning[duplicate]: found 3 duplicate entries for crate 'base64'
          └── tauri-runtime-wry v2.12.3 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'bit-set'
-   ┌─ D:\projects\ruby-agent/Cargo.lock:20:1
+   ┌─ D:\projects\ruby-agent/Cargo.lock:19:1
    │  
-20 │ ╭ bit-set 0.8.0 registry+https://github.com/rust-lang/crates.io-index
-21 │ │ bit-set 0.11.1 registry+https://github.com/rust-lang/crates.io-index
+19 │ ╭ bit-set 0.8.0 registry+https://github.com/rust-lang/crates.io-index
+20 │ │ bit-set 0.11.1 registry+https://github.com/rust-lang/crates.io-index
    │ ╰────────────────────────────────────────────────────────────────────┘ lock entries
    │  
    ├ bit-set v0.8.0
@@ -141,10 +141,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'bit-set'
                      └── ruby-desktop v0.1.0
 
 warning[duplicate]: found 2 duplicate entries for crate 'bit-vec'
-   ┌─ D:\projects\ruby-agent/Cargo.lock:22:1
+   ┌─ D:\projects\ruby-agent/Cargo.lock:21:1
    │  
-22 │ ╭ bit-vec 0.8.0 registry+https://github.com/rust-lang/crates.io-index
-23 │ │ bit-vec 0.10.2 registry+https://github.com/rust-lang/crates.io-index
+21 │ ╭ bit-vec 0.8.0 registry+https://github.com/rust-lang/crates.io-index
+22 │ │ bit-vec 0.10.2 registry+https://github.com/rust-lang/crates.io-index
    │ ╰────────────────────────────────────────────────────────────────────┘ lock entries
    │  
    ├ bit-vec v0.8.0
@@ -174,10 +174,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'bit-vec'
                          └── ruby-desktop v0.1.0
 
 warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
-   ┌─ D:\projects\ruby-agent/Cargo.lock:24:1
+   ┌─ D:\projects\ruby-agent/Cargo.lock:23:1
    │  
-24 │ ╭ bitflags 1.3.2 registry+https://github.com/rust-lang/crates.io-index
-25 │ │ bitflags 2.13.2 registry+https://github.com/rust-lang/crates.io-index
+23 │ ╭ bitflags 1.3.2 registry+https://github.com/rust-lang/crates.io-index
+24 │ │ bitflags 2.13.2 registry+https://github.com/rust-lang/crates.io-index
    │ ╰─────────────────────────────────────────────────────────────────────┘ lock entries
    │  
    ├ bitflags v1.3.2
@@ -488,7 +488,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      │   │               └── wasm-streams v0.5.0
      │   │                   └── reqwest v0.13.5 (*)
      │   └── softbuffer v0.4.8 (*)
-     ├── rusqlite v0.32.1
+     ├── rusqlite v0.41.1
      │   ├── ruby-core v0.1.0 (*)
      │   └── ruby-memory v0.1.0
      │       ├── ruby-core v0.1.0 (*)
@@ -517,10 +517,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'bitflags'
      └── tower-http v0.6.11 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'core-foundation'
-   ┌─ D:\projects\ruby-agent/Cargo.lock:52:1
+   ┌─ D:\projects\ruby-agent/Cargo.lock:51:1
    │  
-52 │ ╭ core-foundation 0.9.4 registry+https://github.com/rust-lang/crates.io-index
-53 │ │ core-foundation 0.10.1 registry+https://github.com/rust-lang/crates.io-index
+51 │ ╭ core-foundation 0.9.4 registry+https://github.com/rust-lang/crates.io-index
+52 │ │ core-foundation 0.10.1 registry+https://github.com/rust-lang/crates.io-index
    │ ╰────────────────────────────────────────────────────────────────────────────┘ lock entries
    │  
    ├ core-foundation v0.9.4
@@ -589,10 +589,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'core-foundation'
      └── tao v0.37.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'cssparser'
-   ┌─ D:\projects\ruby-agent/Cargo.lock:66:1
+   ┌─ D:\projects\ruby-agent/Cargo.lock:65:1
    │  
-66 │ ╭ cssparser 0.37.0 registry+https://github.com/rust-lang/crates.io-index
-67 │ │ cssparser 0.38.0 registry+https://github.com/rust-lang/crates.io-index
+65 │ ╭ cssparser 0.37.0 registry+https://github.com/rust-lang/crates.io-index
+66 │ │ cssparser 0.38.0 registry+https://github.com/rust-lang/crates.io-index
    │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
    │  
    ├ cssparser v0.37.0
@@ -624,10 +624,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'cssparser'
          └── dom_query v0.29.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'dirs-sys'
-   ┌─ D:\projects\ruby-agent/Cargo.lock:81:1
+   ┌─ D:\projects\ruby-agent/Cargo.lock:80:1
    │  
-81 │ ╭ dirs-sys 0.4.1 registry+https://github.com/rust-lang/crates.io-index
-82 │ │ dirs-sys 0.5.0 registry+https://github.com/rust-lang/crates.io-index
+80 │ ╭ dirs-sys 0.4.1 registry+https://github.com/rust-lang/crates.io-index
+81 │ │ dirs-sys 0.5.0 registry+https://github.com/rust-lang/crates.io-index
    │ ╰────────────────────────────────────────────────────────────────────┘ lock entries
    │  
    ├ dirs-sys v0.4.1
@@ -673,10 +673,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'dirs-sys'
                  └── tauri v2.12.5 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'dom_query'
-   ┌─ D:\projects\ruby-agent/Cargo.lock:87:1
+   ┌─ D:\projects\ruby-agent/Cargo.lock:86:1
    │  
-87 │ ╭ dom_query 0.28.0 registry+https://github.com/rust-lang/crates.io-index
-88 │ │ dom_query 0.29.0 registry+https://github.com/rust-lang/crates.io-index
+86 │ ╭ dom_query 0.28.0 registry+https://github.com/rust-lang/crates.io-index
+87 │ │ dom_query 0.29.0 registry+https://github.com/rust-lang/crates.io-index
    │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
    │  
    ├ dom_query v0.28.0
@@ -702,10 +702,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'dom_query'
                  └── ruby-desktop v0.1.0
 
 warning[duplicate]: found 2 duplicate entries for crate 'foreign-types'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:110:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:109:1
     │  
-110 │ ╭ foreign-types 0.3.2 registry+https://github.com/rust-lang/crates.io-index
-111 │ │ foreign-types 0.5.0 registry+https://github.com/rust-lang/crates.io-index
+109 │ ╭ foreign-types 0.3.2 registry+https://github.com/rust-lang/crates.io-index
+110 │ │ foreign-types 0.5.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ foreign-types v0.3.2
@@ -744,10 +744,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'foreign-types'
                       └── ruby-desktop v0.1.0
 
 warning[duplicate]: found 2 duplicate entries for crate 'foreign-types-shared'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:113:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:112:1
     │  
-113 │ ╭ foreign-types-shared 0.1.1 registry+https://github.com/rust-lang/crates.io-index
-114 │ │ foreign-types-shared 0.3.1 registry+https://github.com/rust-lang/crates.io-index
+112 │ ╭ foreign-types-shared 0.1.1 registry+https://github.com/rust-lang/crates.io-index
+113 │ │ foreign-types-shared 0.3.1 registry+https://github.com/rust-lang/crates.io-index
     │ ╰────────────────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ foreign-types-shared v0.1.1
@@ -788,11 +788,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'foreign-types-shared'
                           └── ruby-desktop v0.1.0
 
 warning[duplicate]: found 3 duplicate entries for crate 'getrandom'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:132:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:131:1
     │  
-132 │ ╭ getrandom 0.2.17 registry+https://github.com/rust-lang/crates.io-index
-133 │ │ getrandom 0.3.4 registry+https://github.com/rust-lang/crates.io-index
-134 │ │ getrandom 0.4.3 registry+https://github.com/rust-lang/crates.io-index
+131 │ ╭ getrandom 0.2.17 registry+https://github.com/rust-lang/crates.io-index
+132 │ │ getrandom 0.3.4 registry+https://github.com/rust-lang/crates.io-index
+133 │ │ getrandom 0.4.3 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ getrandom v0.2.17
@@ -829,57 +829,8 @@ warning[duplicate]: found 3 duplicate entries for crate 'getrandom'
       ├── ruby-policy v0.1.0 (*)
       └── ruby-remote v0.1.0 (*)
     ├ getrandom v0.3.4
-      ├── tauri v2.12.5
-      │   └── ruby-desktop v0.1.0
-      └── tempfile v3.27.0
-          ├── native-tls v0.2.18
-          │   ├── hyper-tls v0.6.0
-          │   │   └── reqwest v0.12.28
-          │   │       ├── ruby-actions v0.1.0
-          │   │       │   ├── ruby-core v0.1.0
-          │   │       │   │   ├── ruby-desktop v0.1.0 (*)
-          │   │       │   │   └── ruby-remote v0.1.0
-          │   │       │   │       └── ruby-desktop v0.1.0 (*)
-          │   │       │   ├── ruby-desktop v0.1.0 (*)
-          │   │       │   └── ruby-remote v0.1.0 (*)
-          │   │       ├── ruby-gemini v0.1.0
-          │   │       │   ├── ruby-actions v0.1.0 (*)
-          │   │       │   ├── ruby-core v0.1.0 (*)
-          │   │       │   ├── ruby-desktop v0.1.0 (*)
-          │   │       │   ├── ruby-dictation v0.1.0
-          │   │       │   │   └── ruby-desktop v0.1.0 (*)
-          │   │       │   └── ruby-remote v0.1.0 (*)
-          │   │       ├── ruby-mcp v0.1.0
-          │   │       │   ├── ruby-core v0.1.0 (*)
-          │   │       │   ├── ruby-desktop v0.1.0 (*)
-          │   │       │   └── ruby-remote v0.1.0 (*)
-          │   │       └── ruby-remote v0.1.0 (*)
-          │   ├── reqwest v0.12.28 (*)
-          │   └── tokio-native-tls v0.3.1
-          │       ├── hyper-tls v0.6.0 (*)
-          │       └── reqwest v0.12.28 (*)
-          ├── (dev) ruby-actions v0.1.0 (*)
-          ├── (dev) ruby-core v0.1.0 (*)
-          ├── (dev) ruby-desktop v0.1.0 (*)
-          ├── (dev) ruby-mcp v0.1.0 (*)
-          ├── (dev) ruby-memory v0.1.0
-          │   ├── ruby-core v0.1.0 (*)
-          │   ├── ruby-desktop v0.1.0 (*)
-          │   └── ruby-mcp v0.1.0 (*)
-          ├── (dev) ruby-platform v0.1.0
-          │   ├── ruby-actions v0.1.0 (*)
-          │   ├── ruby-core v0.1.0 (*)
-          │   ├── ruby-desktop v0.1.0 (*)
-          │   ├── ruby-dictation v0.1.0 (*)
-          │   └── ruby-mcp v0.1.0 (*)
-          ├── (dev) ruby-policy v0.1.0
-          │   ├── ruby-actions v0.1.0 (*)
-          │   ├── ruby-core v0.1.0 (*)
-          │   ├── ruby-desktop v0.1.0 (*)
-          │   ├── ruby-dictation v0.1.0 (*)
-          │   ├── ruby-mcp v0.1.0 (*)
-          │   └── ruby-remote v0.1.0 (*)
-          └── (dev) ruby-remote v0.1.0 (*)
+      └── tauri v2.12.5
+          └── ruby-desktop v0.1.0
     ├ getrandom v0.4.3
       ├── jobserver v0.1.35
       │   └── cc v1.11.2
@@ -908,8 +859,8 @@ warning[duplicate]: found 3 duplicate entries for crate 'getrandom'
       │       │           │       ├── ruby-desktop v0.1.0 (*)
       │       │           │       └── ruby-remote v0.1.0 (*)
       │       │           └── ruby-remote v0.1.0 (*)
-      │       ├── (build) libsqlite3-sys v0.30.1
-      │       │   └── rusqlite v0.32.1
+      │       ├── (build) libsqlite3-sys v0.39.1
+      │       │   └── rusqlite v0.41.1
       │       │       ├── ruby-core v0.1.0 (*)
       │       │       └── ruby-memory v0.1.0 (*)
       │       ├── (build) objc2-exception-helper v0.1.1
@@ -1040,9 +991,32 @@ warning[duplicate]: found 3 duplicate entries for crate 'getrandom'
       │       │   │       └── reqwest v0.12.28 (*)
       │       │   └── openssl v0.10.82
       │       │       └── native-tls v0.2.18 (*)
+      │       ├── (build) sqlite-wasm-rs v0.6.3
+      │       │   └── rusqlite v0.41.1 (*)
       │       └── (build) vswhom-sys v0.1.3
       │           └── vswhom v0.1.0
       │               └── embed-resource v3.0.12 (*)
+      ├── tempfile v3.27.0
+      │   ├── native-tls v0.2.18 (*)
+      │   ├── (dev) ruby-actions v0.1.0 (*)
+      │   ├── (dev) ruby-core v0.1.0 (*)
+      │   ├── (dev) ruby-desktop v0.1.0 (*)
+      │   ├── (dev) ruby-mcp v0.1.0 (*)
+      │   ├── (dev) ruby-memory v0.1.0 (*)
+      │   ├── (dev) ruby-platform v0.1.0
+      │   │   ├── ruby-actions v0.1.0 (*)
+      │   │   ├── ruby-core v0.1.0 (*)
+      │   │   ├── ruby-desktop v0.1.0 (*)
+      │   │   ├── ruby-dictation v0.1.0 (*)
+      │   │   └── ruby-mcp v0.1.0 (*)
+      │   ├── (dev) ruby-policy v0.1.0
+      │   │   ├── ruby-actions v0.1.0 (*)
+      │   │   ├── ruby-core v0.1.0 (*)
+      │   │   ├── ruby-desktop v0.1.0 (*)
+      │   │   ├── ruby-dictation v0.1.0 (*)
+      │   │   ├── ruby-mcp v0.1.0 (*)
+      │   │   └── ruby-remote v0.1.0 (*)
+      │   └── (dev) ruby-remote v0.1.0 (*)
       └── uuid v1.29.2
           ├── cfb v0.14.0
           │   └── infer v0.22.0
@@ -1057,19 +1031,8 @@ warning[duplicate]: found 3 duplicate entries for crate 'getrandom'
           │           └── tauri-runtime-wry v2.12.3 (*)
           ├── ruby-core v0.1.0 (*)
           ├── ruby-desktop v0.1.0 (*)
-          ├── ruby-platform v0.1.0
-          │   ├── ruby-actions v0.1.0 (*)
-          │   ├── ruby-core v0.1.0 (*)
-          │   ├── ruby-desktop v0.1.0 (*)
-          │   ├── ruby-dictation v0.1.0 (*)
-          │   └── ruby-mcp v0.1.0 (*)
-          ├── ruby-policy v0.1.0
-          │   ├── ruby-actions v0.1.0 (*)
-          │   ├── ruby-core v0.1.0 (*)
-          │   ├── ruby-desktop v0.1.0 (*)
-          │   ├── ruby-dictation v0.1.0 (*)
-          │   ├── ruby-mcp v0.1.0 (*)
-          │   └── ruby-remote v0.1.0 (*)
+          ├── ruby-platform v0.1.0 (*)
+          ├── ruby-policy v0.1.0 (*)
           ├── ruby-remote v0.1.0 (*)
           ├── schemars v0.8.22
           │   ├── tauri-build v2.7.4 (*)
@@ -1077,12 +1040,11 @@ warning[duplicate]: found 3 duplicate entries for crate 'getrandom'
           ├── tauri-codegen v2.7.4 (*)
           └── tauri-utils v2.10.2 (*)
 
-warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:146:1
+warning[duplicate]: found 2 duplicate entries for crate 'hashbrown'
+    ┌─ D:\projects\ruby-agent/Cargo.lock:145:1
     │  
-146 │ ╭ hashbrown 0.12.3 registry+https://github.com/rust-lang/crates.io-index
-147 │ │ hashbrown 0.14.5 registry+https://github.com/rust-lang/crates.io-index
-148 │ │ hashbrown 0.17.1 registry+https://github.com/rust-lang/crates.io-index
+145 │ ╭ hashbrown 0.12.3 registry+https://github.com/rust-lang/crates.io-index
+146 │ │ hashbrown 0.17.1 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ hashbrown v0.12.3
@@ -1104,31 +1066,27 @@ warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
                   │   └── tauri-runtime-wry v2.12.3
                   │       └── tauri v2.12.5 (*)
                   └── tauri-runtime-wry v2.12.3 (*)
-    ├ hashbrown v0.14.5
-      └── hashlink v0.9.1
-          └── rusqlite v0.32.1
-              ├── ruby-core v0.1.0
-              │   ├── ruby-desktop v0.1.0
-              │   └── ruby-remote v0.1.0
-              │       └── ruby-desktop v0.1.0 (*)
-              └── ruby-memory v0.1.0
-                  ├── ruby-core v0.1.0 (*)
-                  ├── ruby-desktop v0.1.0 (*)
-                  └── ruby-mcp v0.1.0
-                      ├── ruby-core v0.1.0 (*)
-                      ├── ruby-desktop v0.1.0 (*)
-                      └── ruby-remote v0.1.0 (*)
     ├ hashbrown v0.17.1
+      ├── hashlink v0.12.2
+      │   └── rusqlite v0.41.1
+      │       ├── ruby-core v0.1.0
+      │       │   ├── ruby-desktop v0.1.0
+      │       │   └── ruby-remote v0.1.0
+      │       │       └── ruby-desktop v0.1.0 (*)
+      │       └── ruby-memory v0.1.0
+      │           ├── ruby-core v0.1.0 (*)
+      │           ├── ruby-desktop v0.1.0 (*)
+      │           └── ruby-mcp v0.1.0
+      │               ├── ruby-core v0.1.0 (*)
+      │               ├── ruby-desktop v0.1.0 (*)
+      │               └── ruby-remote v0.1.0 (*)
       └── indexmap v2.14.2
           ├── h2 v0.4.20
           │   ├── hyper v1.12.0
           │   │   ├── hyper-tls v0.6.0
           │   │   │   └── reqwest v0.12.28
           │   │   │       ├── ruby-actions v0.1.0
-          │   │   │       │   ├── ruby-core v0.1.0
-          │   │   │       │   │   ├── ruby-desktop v0.1.0
-          │   │   │       │   │   └── ruby-remote v0.1.0
-          │   │   │       │   │       └── ruby-desktop v0.1.0 (*)
+          │   │   │       │   ├── ruby-core v0.1.0 (*)
           │   │   │       │   ├── ruby-desktop v0.1.0 (*)
           │   │   │       │   └── ruby-remote v0.1.0 (*)
           │   │   │       ├── ruby-gemini v0.1.0
@@ -1138,10 +1096,7 @@ warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
           │   │   │       │   ├── ruby-dictation v0.1.0
           │   │   │       │   │   └── ruby-desktop v0.1.0 (*)
           │   │   │       │   └── ruby-remote v0.1.0 (*)
-          │   │   │       ├── ruby-mcp v0.1.0
-          │   │   │       │   ├── ruby-core v0.1.0 (*)
-          │   │   │       │   ├── ruby-desktop v0.1.0 (*)
-          │   │   │       │   └── ruby-remote v0.1.0 (*)
+          │   │   │       ├── ruby-mcp v0.1.0 (*)
           │   │   │       └── ruby-remote v0.1.0 (*)
           │   │   ├── hyper-util v0.1.21
           │   │   │   ├── hyper-tls v0.6.0 (*)
@@ -1334,10 +1289,10 @@ warning[duplicate]: found 3 duplicate entries for crate 'hashbrown'
                               └── wry v0.57.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'heck'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:150:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:148:1
     │  
-150 │ ╭ heck 0.4.1 registry+https://github.com/rust-lang/crates.io-index
-151 │ │ heck 0.5.0 registry+https://github.com/rust-lang/crates.io-index
+148 │ ╭ heck 0.4.1 registry+https://github.com/rust-lang/crates.io-index
+149 │ │ heck 0.5.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ heck v0.4.1
@@ -1549,10 +1504,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'heck'
           └── tauri v2.12.5 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'html5ever'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:153:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:151:1
     │  
-153 │ ╭ html5ever 0.39.0 registry+https://github.com/rust-lang/crates.io-index
-154 │ │ html5ever 0.40.1 registry+https://github.com/rust-lang/crates.io-index
+151 │ ╭ html5ever 0.39.0 registry+https://github.com/rust-lang/crates.io-index
+152 │ │ html5ever 0.40.1 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ html5ever v0.39.0
@@ -1580,10 +1535,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'html5ever'
                       └── ruby-desktop v0.1.0
 
 warning[duplicate]: found 2 duplicate entries for crate 'indexmap'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:176:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:174:1
     │  
-176 │ ╭ indexmap 1.9.3 registry+https://github.com/rust-lang/crates.io-index
-177 │ │ indexmap 2.14.2 registry+https://github.com/rust-lang/crates.io-index
+174 │ ╭ indexmap 1.9.3 registry+https://github.com/rust-lang/crates.io-index
+175 │ │ indexmap 2.14.2 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ indexmap v1.9.3
@@ -1819,10 +1774,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'indexmap'
                           └── wry v0.57.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'libloading'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:202:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:200:1
     │  
-202 │ ╭ libloading 0.7.4 registry+https://github.com/rust-lang/crates.io-index
-203 │ │ libloading 0.8.9 registry+https://github.com/rust-lang/crates.io-index
+200 │ ╭ libloading 0.7.4 registry+https://github.com/rust-lang/crates.io-index
+201 │ │ libloading 0.8.9 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ libloading v0.7.4
@@ -1845,10 +1800,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'libloading'
                           └── ruby-voice v0.1.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'markup5ever'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:212:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:210:1
     │  
-212 │ ╭ markup5ever 0.39.0 registry+https://github.com/rust-lang/crates.io-index
-213 │ │ markup5ever 0.40.0 registry+https://github.com/rust-lang/crates.io-index
+210 │ ╭ markup5ever 0.39.0 registry+https://github.com/rust-lang/crates.io-index
+211 │ │ markup5ever 0.40.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰────────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ markup5ever v0.39.0
@@ -1878,10 +1833,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'markup5ever'
                           └── ruby-desktop v0.1.0
 
 warning[duplicate]: found 2 duplicate entries for crate 'miniz_oxide'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:219:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:217:1
     │  
-219 │ ╭ miniz_oxide 0.8.9 registry+https://github.com/rust-lang/crates.io-index
-220 │ │ miniz_oxide 0.9.1 registry+https://github.com/rust-lang/crates.io-index
+217 │ ╭ miniz_oxide 0.8.9 registry+https://github.com/rust-lang/crates.io-index
+218 │ │ miniz_oxide 0.9.1 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ miniz_oxide v0.8.9
@@ -1949,10 +1904,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'miniz_oxide'
               └── tray-icon v0.25.1 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'ndk'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:226:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:224:1
     │  
-226 │ ╭ ndk 0.8.0 registry+https://github.com/rust-lang/crates.io-index
-227 │ │ ndk 0.9.0 registry+https://github.com/rust-lang/crates.io-index
+224 │ ╭ ndk 0.8.0 registry+https://github.com/rust-lang/crates.io-index
+225 │ │ ndk 0.9.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ ndk v0.8.0
@@ -1976,10 +1931,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'ndk'
           └── tauri-runtime-wry v2.12.3 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'ndk-sys'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:229:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:227:1
     │  
-229 │ ╭ ndk-sys 0.5.0+25.2.9519653 registry+https://github.com/rust-lang/crates.io-index
-230 │ │ ndk-sys 0.6.0+11769913 registry+https://github.com/rust-lang/crates.io-index
+227 │ ╭ ndk-sys 0.5.0+25.2.9519653 registry+https://github.com/rust-lang/crates.io-index
+228 │ │ ndk-sys 0.6.0+11769913 registry+https://github.com/rust-lang/crates.io-index
     │ ╰────────────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ ndk-sys v0.5.0+25.2.9519653
@@ -2006,10 +1961,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'ndk-sys'
       └── tao v0.37.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'phf'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:269:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:267:1
     │  
-269 │ ╭ phf 0.13.1 registry+https://github.com/rust-lang/crates.io-index
-270 │ │ phf 0.14.0 registry+https://github.com/rust-lang/crates.io-index
+267 │ ╭ phf 0.13.1 registry+https://github.com/rust-lang/crates.io-index
+268 │ │ phf 0.14.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ phf v0.13.1
@@ -2053,10 +2008,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'phf'
                   └── dom_query v0.29.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'phf_codegen'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:271:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:269:1
     │  
-271 │ ╭ phf_codegen 0.13.1 registry+https://github.com/rust-lang/crates.io-index
-272 │ │ phf_codegen 0.14.0 registry+https://github.com/rust-lang/crates.io-index
+269 │ ╭ phf_codegen 0.13.1 registry+https://github.com/rust-lang/crates.io-index
+270 │ │ phf_codegen 0.14.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰────────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ phf_codegen v0.13.1
@@ -2092,10 +2047,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'phf_codegen'
                                   └── ruby-desktop v0.1.0
 
 warning[duplicate]: found 2 duplicate entries for crate 'phf_generator'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:273:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:271:1
     │  
-273 │ ╭ phf_generator 0.13.1 registry+https://github.com/rust-lang/crates.io-index
-274 │ │ phf_generator 0.14.0 registry+https://github.com/rust-lang/crates.io-index
+271 │ ╭ phf_generator 0.13.1 registry+https://github.com/rust-lang/crates.io-index
+272 │ │ phf_generator 0.14.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ phf_generator v0.13.1
@@ -2152,10 +2107,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'phf_generator'
           └── (build) web_atoms v0.3.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'phf_macros'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:275:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:273:1
     │  
-275 │ ╭ phf_macros 0.13.1 registry+https://github.com/rust-lang/crates.io-index
-276 │ │ phf_macros 0.14.0 registry+https://github.com/rust-lang/crates.io-index
+273 │ ╭ phf_macros 0.13.1 registry+https://github.com/rust-lang/crates.io-index
+274 │ │ phf_macros 0.14.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ phf_macros v0.13.1
@@ -2201,10 +2156,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'phf_macros'
                       └── dom_query v0.29.0 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'phf_shared'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:277:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:275:1
     │  
-277 │ ╭ phf_shared 0.13.1 registry+https://github.com/rust-lang/crates.io-index
-278 │ │ phf_shared 0.14.0 registry+https://github.com/rust-lang/crates.io-index
+275 │ ╭ phf_shared 0.13.1 registry+https://github.com/rust-lang/crates.io-index
+276 │ │ phf_shared 0.14.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ phf_shared v0.13.1
@@ -2275,11 +2230,11 @@ warning[duplicate]: found 2 duplicate entries for crate 'phf_shared'
       └── string_cache_codegen v0.11.2 (*)
 
 warning[duplicate]: found 3 duplicate entries for crate 'proc-macro-crate'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:286:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:284:1
     │  
-286 │ ╭ proc-macro-crate 1.3.1 registry+https://github.com/rust-lang/crates.io-index
-287 │ │ proc-macro-crate 2.0.2 registry+https://github.com/rust-lang/crates.io-index
-288 │ │ proc-macro-crate 3.5.0 registry+https://github.com/rust-lang/crates.io-index
+284 │ ╭ proc-macro-crate 1.3.1 registry+https://github.com/rust-lang/crates.io-index
+285 │ │ proc-macro-crate 2.0.2 registry+https://github.com/rust-lang/crates.io-index
+286 │ │ proc-macro-crate 3.5.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰────────────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ proc-macro-crate v1.3.1
@@ -2391,65 +2346,16 @@ warning[duplicate]: found 3 duplicate entries for crate 'proc-macro-crate'
                       └── tauri-runtime-wry v2.12.3 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'r-efi'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:295:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:293:1
     │  
-295 │ ╭ r-efi 5.3.0 registry+https://github.com/rust-lang/crates.io-index
-296 │ │ r-efi 6.0.0 registry+https://github.com/rust-lang/crates.io-index
+293 │ ╭ r-efi 5.3.0 registry+https://github.com/rust-lang/crates.io-index
+294 │ │ r-efi 6.0.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ r-efi v5.3.0
       └── getrandom v0.3.4
-          ├── tauri v2.12.5
-          │   └── ruby-desktop v0.1.0
-          └── tempfile v3.27.0
-              ├── native-tls v0.2.18
-              │   ├── hyper-tls v0.6.0
-              │   │   └── reqwest v0.12.28
-              │   │       ├── ruby-actions v0.1.0
-              │   │       │   ├── ruby-core v0.1.0
-              │   │       │   │   ├── ruby-desktop v0.1.0 (*)
-              │   │       │   │   └── ruby-remote v0.1.0
-              │   │       │   │       └── ruby-desktop v0.1.0 (*)
-              │   │       │   ├── ruby-desktop v0.1.0 (*)
-              │   │       │   └── ruby-remote v0.1.0 (*)
-              │   │       ├── ruby-gemini v0.1.0
-              │   │       │   ├── ruby-actions v0.1.0 (*)
-              │   │       │   ├── ruby-core v0.1.0 (*)
-              │   │       │   ├── ruby-desktop v0.1.0 (*)
-              │   │       │   ├── ruby-dictation v0.1.0
-              │   │       │   │   └── ruby-desktop v0.1.0 (*)
-              │   │       │   └── ruby-remote v0.1.0 (*)
-              │   │       ├── ruby-mcp v0.1.0
-              │   │       │   ├── ruby-core v0.1.0 (*)
-              │   │       │   ├── ruby-desktop v0.1.0 (*)
-              │   │       │   └── ruby-remote v0.1.0 (*)
-              │   │       └── ruby-remote v0.1.0 (*)
-              │   ├── reqwest v0.12.28 (*)
-              │   └── tokio-native-tls v0.3.1
-              │       ├── hyper-tls v0.6.0 (*)
-              │       └── reqwest v0.12.28 (*)
-              ├── (dev) ruby-actions v0.1.0 (*)
-              ├── (dev) ruby-core v0.1.0 (*)
-              ├── (dev) ruby-desktop v0.1.0 (*)
-              ├── (dev) ruby-mcp v0.1.0 (*)
-              ├── (dev) ruby-memory v0.1.0
-              │   ├── ruby-core v0.1.0 (*)
-              │   ├── ruby-desktop v0.1.0 (*)
-              │   └── ruby-mcp v0.1.0 (*)
-              ├── (dev) ruby-platform v0.1.0
-              │   ├── ruby-actions v0.1.0 (*)
-              │   ├── ruby-core v0.1.0 (*)
-              │   ├── ruby-desktop v0.1.0 (*)
-              │   ├── ruby-dictation v0.1.0 (*)
-              │   └── ruby-mcp v0.1.0 (*)
-              ├── (dev) ruby-policy v0.1.0
-              │   ├── ruby-actions v0.1.0 (*)
-              │   ├── ruby-core v0.1.0 (*)
-              │   ├── ruby-desktop v0.1.0 (*)
-              │   ├── ruby-dictation v0.1.0 (*)
-              │   ├── ruby-mcp v0.1.0 (*)
-              │   └── ruby-remote v0.1.0 (*)
-              └── (dev) ruby-remote v0.1.0 (*)
+          └── tauri v2.12.5
+              └── ruby-desktop v0.1.0
     ├ r-efi v6.0.0
       └── getrandom v0.4.3
           ├── jobserver v0.1.35
@@ -2479,8 +2385,8 @@ warning[duplicate]: found 2 duplicate entries for crate 'r-efi'
           │       │           │       ├── ruby-desktop v0.1.0 (*)
           │       │           │       └── ruby-remote v0.1.0 (*)
           │       │           └── ruby-remote v0.1.0 (*)
-          │       ├── (build) libsqlite3-sys v0.30.1
-          │       │   └── rusqlite v0.32.1
+          │       ├── (build) libsqlite3-sys v0.39.1
+          │       │   └── rusqlite v0.41.1
           │       │       ├── ruby-core v0.1.0 (*)
           │       │       └── ruby-memory v0.1.0 (*)
           │       ├── (build) objc2-exception-helper v0.1.1
@@ -2611,9 +2517,32 @@ warning[duplicate]: found 2 duplicate entries for crate 'r-efi'
           │       │   │       └── reqwest v0.12.28 (*)
           │       │   └── openssl v0.10.82
           │       │       └── native-tls v0.2.18 (*)
+          │       ├── (build) sqlite-wasm-rs v0.6.3
+          │       │   └── rusqlite v0.41.1 (*)
           │       └── (build) vswhom-sys v0.1.3
           │           └── vswhom v0.1.0
           │               └── embed-resource v3.0.12 (*)
+          ├── tempfile v3.27.0
+          │   ├── native-tls v0.2.18 (*)
+          │   ├── (dev) ruby-actions v0.1.0 (*)
+          │   ├── (dev) ruby-core v0.1.0 (*)
+          │   ├── (dev) ruby-desktop v0.1.0 (*)
+          │   ├── (dev) ruby-mcp v0.1.0 (*)
+          │   ├── (dev) ruby-memory v0.1.0 (*)
+          │   ├── (dev) ruby-platform v0.1.0
+          │   │   ├── ruby-actions v0.1.0 (*)
+          │   │   ├── ruby-core v0.1.0 (*)
+          │   │   ├── ruby-desktop v0.1.0 (*)
+          │   │   ├── ruby-dictation v0.1.0 (*)
+          │   │   └── ruby-mcp v0.1.0 (*)
+          │   ├── (dev) ruby-policy v0.1.0
+          │   │   ├── ruby-actions v0.1.0 (*)
+          │   │   ├── ruby-core v0.1.0 (*)
+          │   │   ├── ruby-desktop v0.1.0 (*)
+          │   │   ├── ruby-dictation v0.1.0 (*)
+          │   │   ├── ruby-mcp v0.1.0 (*)
+          │   │   └── ruby-remote v0.1.0 (*)
+          │   └── (dev) ruby-remote v0.1.0 (*)
           └── uuid v1.29.2
               ├── cfb v0.14.0
               │   └── infer v0.22.0
@@ -2628,19 +2557,8 @@ warning[duplicate]: found 2 duplicate entries for crate 'r-efi'
               │           └── tauri-runtime-wry v2.12.3 (*)
               ├── ruby-core v0.1.0 (*)
               ├── ruby-desktop v0.1.0 (*)
-              ├── ruby-platform v0.1.0
-              │   ├── ruby-actions v0.1.0 (*)
-              │   ├── ruby-core v0.1.0 (*)
-              │   ├── ruby-desktop v0.1.0 (*)
-              │   ├── ruby-dictation v0.1.0 (*)
-              │   └── ruby-mcp v0.1.0 (*)
-              ├── ruby-policy v0.1.0
-              │   ├── ruby-actions v0.1.0 (*)
-              │   ├── ruby-core v0.1.0 (*)
-              │   ├── ruby-desktop v0.1.0 (*)
-              │   ├── ruby-dictation v0.1.0 (*)
-              │   ├── ruby-mcp v0.1.0 (*)
-              │   └── ruby-remote v0.1.0 (*)
+              ├── ruby-platform v0.1.0 (*)
+              ├── ruby-policy v0.1.0 (*)
               ├── ruby-remote v0.1.0 (*)
               ├── schemars v0.8.22
               │   ├── tauri-build v2.7.4 (*)
@@ -2649,10 +2567,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'r-efi'
               └── tauri-utils v2.10.2 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'redox_users'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:299:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:297:1
     │  
-299 │ ╭ redox_users 0.4.6 registry+https://github.com/rust-lang/crates.io-index
-300 │ │ redox_users 0.5.3 registry+https://github.com/rust-lang/crates.io-index
+297 │ ╭ redox_users 0.4.6 registry+https://github.com/rust-lang/crates.io-index
+298 │ │ redox_users 0.5.3 registry+https://github.com/rust-lang/crates.io-index
     │ ╰───────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ redox_users v0.4.6
@@ -2700,10 +2618,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'redox_users'
                       └── tauri v2.12.5 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'reqwest'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:304:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:302:1
     │  
-304 │ ╭ reqwest 0.12.28 registry+https://github.com/rust-lang/crates.io-index
-305 │ │ reqwest 0.13.5 registry+https://github.com/rust-lang/crates.io-index
+302 │ ╭ reqwest 0.12.28 registry+https://github.com/rust-lang/crates.io-index
+303 │ │ reqwest 0.13.5 registry+https://github.com/rust-lang/crates.io-index
     │ ╰────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ reqwest v0.12.28
@@ -2731,10 +2649,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'reqwest'
           └── ruby-desktop v0.1.0
 
 warning[duplicate]: found 2 duplicate entries for crate 'selectors'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:334:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:333:1
     │  
-334 │ ╭ selectors 0.38.0 registry+https://github.com/rust-lang/crates.io-index
-335 │ │ selectors 0.41.0 registry+https://github.com/rust-lang/crates.io-index
+333 │ ╭ selectors 0.38.0 registry+https://github.com/rust-lang/crates.io-index
+334 │ │ selectors 0.41.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰──────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ selectors v0.38.0
@@ -2762,10 +2680,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'selectors'
                       └── ruby-desktop v0.1.0
 
 warning[duplicate]: found 2 duplicate entries for crate 'serde_spanned'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:344:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:343:1
     │  
-344 │ ╭ serde_spanned 0.6.9 registry+https://github.com/rust-lang/crates.io-index
-345 │ │ serde_spanned 1.1.3 registry+https://github.com/rust-lang/crates.io-index
+343 │ ╭ serde_spanned 0.6.9 registry+https://github.com/rust-lang/crates.io-index
+344 │ │ serde_spanned 1.1.3 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ serde_spanned v0.6.9
@@ -2940,10 +2858,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'serde_spanned'
           └── tauri-winres v0.3.7 (*)
 
 warning[duplicate]: found 2 duplicate entries for crate 'servo_arc'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:351:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:350:1
     │  
-351 │ ╭ servo_arc 0.4.3 registry+https://github.com/rust-lang/crates.io-index
-352 │ │ servo_arc 0.5.0 registry+https://github.com/rust-lang/crates.io-index
+350 │ ╭ servo_arc 0.4.3 registry+https://github.com/rust-lang/crates.io-index
+351 │ │ servo_arc 0.5.0 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ servo_arc v0.4.3
@@ -2973,10 +2891,10 @@ warning[duplicate]: found 2 duplicate entries for crate 'servo_arc'
                           └── ruby-desktop v0.1.0
 
 warning[duplicate]: found 2 duplicate entries for crate 'shlex'
-    ┌─ D:\projects\ruby-agent/Cargo.lock:354:1
+    ┌─ D:\projects\ruby-agent/Cargo.lock:353:1
     │  
-354 │ ╭ shlex 1.3.0 registry+https://github.com/rust-lang/crates.io-index
-355 │ │ shlex 2.0.1 registry+https://github.com/rust-lang/crates.io-index
+353 │ ╭ shlex 1.3.0 registry+https://github.com/rust-lang/crates.io-index
+354 │ │ shlex 2.0.1 registry+https://github.com/rust-lang/crates.io-index
     │ ╰─────────────────────────────────────────────────────────────────┘ lock entries
     │  
     ├ shlex v1.3.0
@@ -3017,8 +2935,8 @@ warning[duplicate]: found 2 duplicate entries for crate 'shlex'
           │           │       ├── ruby-desktop v0.1.0 (*)
           │           │       └── ruby-remote v0.1.0 (*)
           │           └── ruby-remote v0.1.0 (*)
-          ├── (build) libsqlite3-sys v0.30.1
-          │   └── rusqlite v0.32.1
+          ├── (build) libsqlite3-sys v0.39.1
+          │   └── rusqlite v0.41.1
           │       ├── ruby-core v0.1.0 (*)
           │       └── ruby-memory v0.1.0 (*)
           ├── (build) objc2-exception-helper v0.1.1
@@ -3149,6 +3067,8 @@ warning[duplicate]: found 2 duplicate entries for crate 'shlex'
           │   │       └── reqwest v0.12.28 (*)
           │   └── openssl v0.10.82
           │       └── native-tls v0.2.18 (*)
+          ├── (build) sqlite-wasm-rs v0.6.3
+          │   └── rusqlite v0.41.1 (*)
           └── (build) vswhom-sys v0.1.3
               └── vswhom v0.1.0
                   └── embed-resource v3.0.12 (*)
@@ -3309,36 +3229,29 @@ warning[duplicate]: found 3 duplicate entries for crate 'syn'
       │               │       └── ruby-dictation v0.1.0
       │               │           └── ruby-desktop v0.1.0 (*)
       │               └── ruby-voice v0.1.0 (*)
-      ├── cssparser-macros v0.7.1
-      │   ├── cssparser v0.37.0
-      │   │   ├── dom_query v0.28.0
-      │   │   │   └── tauri-utils v2.10.2
-      │   │   │       ├── tauri v2.12.5
-      │   │   │       │   └── ruby-desktop v0.1.0 (*)
-      │   │   │       ├── tauri-build v2.7.4
-      │   │   │       │   ├── (build) ruby-desktop v0.1.0 (*)
-      │   │   │       │   └── (build) tauri v2.12.5 (*)
-      │   │   │       ├── tauri-codegen v2.7.4
-      │   │   │       │   └── tauri-macros v2.7.4
-      │   │   │       │       └── tauri v2.12.5 (*)
-      │   │   │       ├── tauri-macros v2.7.4 (*)
-      │   │   │       ├── tauri-runtime v2.12.2
-      │   │   │       │   ├── tauri v2.12.5 (*)
-      │   │   │       │   └── tauri-runtime-wry v2.12.3
-      │   │   │       │       └── tauri v2.12.5 (*)
-      │   │   │       └── tauri-runtime-wry v2.12.3 (*)
-      │   │   └── selectors v0.38.0
-      │   │       └── dom_query v0.28.0 (*)
-      │   └── cssparser v0.38.0
-      │       ├── dom_query v0.29.0
-      │       │   └── wry v0.57.2
-      │       │       └── tauri-runtime-wry v2.12.3 (*)
-      │       └── selectors v0.41.0
-      │           └── dom_query v0.29.0 (*)
       ├── derive_more-impl v2.1.1
       │   └── derive_more v2.1.1
-      │       ├── selectors v0.38.0 (*)
-      │       └── selectors v0.41.0 (*)
+      │       ├── selectors v0.38.0
+      │       │   └── dom_query v0.28.0
+      │       │       └── tauri-utils v2.10.2
+      │       │           ├── tauri v2.12.5
+      │       │           │   └── ruby-desktop v0.1.0 (*)
+      │       │           ├── tauri-build v2.7.4
+      │       │           │   ├── (build) ruby-desktop v0.1.0 (*)
+      │       │           │   └── (build) tauri v2.12.5 (*)
+      │       │           ├── tauri-codegen v2.7.4
+      │       │           │   └── tauri-macros v2.7.4
+      │       │           │       └── tauri v2.12.5 (*)
+      │       │           ├── tauri-macros v2.7.4 (*)
+      │       │           ├── tauri-runtime v2.12.2
+      │       │           │   ├── tauri v2.12.5 (*)
+      │       │           │   └── tauri-runtime-wry v2.12.3
+      │       │           │       └── tauri v2.12.5 (*)
+      │       │           └── tauri-runtime-wry v2.12.3 (*)
+      │       └── selectors v0.41.0
+      │           └── dom_query v0.29.0
+      │               └── wry v0.57.2
+      │                   └── tauri-runtime-wry v2.12.3 (*)
       ├── dlopen2_derive v0.4.3
       │   └── dlopen2 v0.8.2
       │       └── tao v0.37.2
@@ -3458,7 +3371,9 @@ warning[duplicate]: found 3 duplicate entries for crate 'syn'
       │               └── reqwest v0.12.28 (*)
       ├── phf_macros v0.13.1
       │   └── phf v0.13.1
-      │       ├── cssparser v0.37.0 (*)
+      │       ├── cssparser v0.37.0
+      │       │   ├── dom_query v0.28.0 (*)
+      │       │   └── selectors v0.38.0 (*)
       │       ├── selectors v0.38.0 (*)
       │       ├── tauri-utils v2.10.2 (*)
       │       └── web_atoms v0.2.6
@@ -3467,7 +3382,9 @@ warning[duplicate]: found 3 duplicate entries for crate 'syn'
       │                   └── dom_query v0.28.0 (*)
       ├── phf_macros v0.14.0
       │   └── phf v0.14.0
-      │       ├── cssparser v0.38.0 (*)
+      │       ├── cssparser v0.38.0
+      │       │   ├── dom_query v0.29.0 (*)
+      │       │   └── selectors v0.41.0 (*)
       │       └── web_atoms v0.3.0
       │           └── markup5ever v0.40.0
       │               └── html5ever v0.40.1
@@ -3623,25 +3540,37 @@ warning[duplicate]: found 3 duplicate entries for crate 'syn'
       │   └── ruby-voice v0.1.0
       │       ├── ruby-desktop v0.1.0 (*)
       │       └── ruby-dictation v0.1.0 (*)
+      ├── cssparser-macros v0.7.1
+      │   ├── cssparser v0.37.0
+      │   │   ├── dom_query v0.28.0
+      │   │   │   └── tauri-utils v2.10.2
+      │   │   │       ├── tauri v2.12.5
+      │   │   │       │   └── ruby-desktop v0.1.0 (*)
+      │   │   │       ├── tauri-build v2.7.4
+      │   │   │       │   ├── (build) ruby-desktop v0.1.0 (*)
+      │   │   │       │   └── (build) tauri v2.12.5 (*)
+      │   │   │       ├── tauri-codegen v2.7.4
+      │   │   │       │   └── tauri-macros v2.7.4
+      │   │   │       │       └── tauri v2.12.5 (*)
+      │   │   │       ├── tauri-macros v2.7.4 (*)
+      │   │   │       ├── tauri-runtime v2.12.2
+      │   │   │       │   ├── tauri v2.12.5 (*)
+      │   │   │       │   └── tauri-runtime-wry v2.12.3
+      │   │   │       │       └── tauri v2.12.5 (*)
+      │   │   │       └── tauri-runtime-wry v2.12.3 (*)
+      │   │   └── selectors v0.38.0
+      │   │       └── dom_query v0.28.0 (*)
+      │   └── cssparser v0.38.0
+      │       ├── dom_query v0.29.0
+      │       │   └── wry v0.57.2
+      │       │       └── tauri-runtime-wry v2.12.3 (*)
+      │       └── selectors v0.41.0
+      │           └── dom_query v0.29.0 (*)
       ├── darling_core v0.24.1
       │   ├── darling v0.24.1
       │   │   └── serde_with_macros v3.24.0
       │   │       └── serde_with v3.24.0
-      │   │           └── tauri-utils v2.10.2
-      │   │               ├── tauri v2.12.5
-      │   │               │   └── ruby-desktop v0.1.0 (*)
-      │   │               ├── tauri-build v2.7.4
-      │   │               │   ├── (build) ruby-desktop v0.1.0 (*)
-      │   │               │   └── (build) tauri v2.12.5 (*)
-      │   │               ├── tauri-codegen v2.7.4
-      │   │               │   └── tauri-macros v2.7.4
-      │   │               │       └── tauri v2.12.5 (*)
-      │   │               ├── tauri-macros v2.7.4 (*)
-      │   │               ├── tauri-runtime v2.12.2
-      │   │               │   ├── tauri v2.12.5 (*)
-      │   │               │   └── tauri-runtime-wry v2.12.3
-      │   │               │       └── tauri v2.12.5 (*)
-      │   │               └── tauri-runtime-wry v2.12.3 (*)
+      │   │           └── tauri-utils v2.10.2 (*)
       │   └── darling_macro v0.24.1
       │       └── darling v0.24.1 (*)
       ├── darling_macro v0.24.1 (*)
@@ -3675,8 +3604,7 @@ warning[duplicate]: found 3 duplicate entries for crate 'syn'
       │   │   │               │   └── reqwest v0.13.5 (*)
       │   │   │               ├── urlpattern v0.6.0
       │   │   │               │   └── tauri-utils v2.10.2 (*)
-      │   │   │               └── wry v0.57.2
-      │   │   │                   └── tauri-runtime-wry v2.12.3 (*)
+      │   │   │               └── wry v0.57.2 (*)
       │   │   └── icu_properties v2.4.0
       │   │       ├── idna_adapter v1.2.2 (*)
       │   │       └── urlpattern v0.6.0 (*)
@@ -4091,6 +4019,11 @@ warning[duplicate]: found 3 duplicate entries for crate 'syn'
       │       │           ├── tauri-build v2.7.4 (*)
       │       │           ├── tray-icon v0.25.1 (*)
       │       │           └── wry v0.57.2 (*)
+      │       ├── rsqlite-vfs v0.2.0
+      │       │   └── sqlite-wasm-rs v0.6.3
+      │       │       └── rusqlite v0.41.1
+      │       │           ├── ruby-core v0.1.0 (*)
+      │       │           └── ruby-memory v0.1.0 (*)
       │       ├── ruby-actions v0.1.0 (*)
       │       ├── ruby-config v0.1.0 (*)
       │       ├── ruby-core v0.1.0 (*)
@@ -4295,11 +4228,22 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror'
       │           ├── tray-icon v0.25.1 (*)
       │           └── wry v0.57.2
       │               └── tauri-runtime-wry v2.12.3 (*)
+      ├── rsqlite-vfs v0.2.0
+      │   └── sqlite-wasm-rs v0.6.3
+      │       └── rusqlite v0.41.1
+      │           ├── ruby-core v0.1.0
+      │           │   ├── ruby-desktop v0.1.0 (*)
+      │           │   └── ruby-remote v0.1.0
+      │           │       └── ruby-desktop v0.1.0 (*)
+      │           └── ruby-memory v0.1.0
+      │               ├── ruby-core v0.1.0 (*)
+      │               ├── ruby-desktop v0.1.0 (*)
+      │               └── ruby-mcp v0.1.0
+      │                   ├── ruby-core v0.1.0 (*)
+      │                   ├── ruby-desktop v0.1.0 (*)
+      │                   └── ruby-remote v0.1.0 (*)
       ├── ruby-actions v0.1.0
-      │   ├── ruby-core v0.1.0
-      │   │   ├── ruby-desktop v0.1.0 (*)
-      │   │   └── ruby-remote v0.1.0
-      │   │       └── ruby-desktop v0.1.0 (*)
+      │   ├── ruby-core v0.1.0 (*)
       │   ├── ruby-desktop v0.1.0 (*)
       │   └── ruby-remote v0.1.0 (*)
       ├── ruby-config v0.1.0
@@ -4317,10 +4261,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror'
       │   │   ├── ruby-core v0.1.0 (*)
       │   │   ├── ruby-desktop v0.1.0 (*)
       │   │   ├── ruby-dictation v0.1.0 (*)
-      │   │   ├── ruby-mcp v0.1.0
-      │   │   │   ├── ruby-core v0.1.0 (*)
-      │   │   │   ├── ruby-desktop v0.1.0 (*)
-      │   │   │   └── ruby-remote v0.1.0 (*)
+      │   │   ├── ruby-mcp v0.1.0 (*)
       │   │   └── ruby-remote v0.1.0 (*)
       │   └── ruby-remote v0.1.0 (*)
       ├── ruby-core v0.1.0 (*)
@@ -4328,10 +4269,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror'
       ├── ruby-dictation v0.1.0 (*)
       ├── ruby-gemini v0.1.0 (*)
       ├── ruby-mcp v0.1.0 (*)
-      ├── ruby-memory v0.1.0
-      │   ├── ruby-core v0.1.0 (*)
-      │   ├── ruby-desktop v0.1.0 (*)
-      │   └── ruby-mcp v0.1.0 (*)
+      ├── ruby-memory v0.1.0 (*)
       ├── ruby-platform v0.1.0
       │   ├── ruby-actions v0.1.0 (*)
       │   ├── ruby-core v0.1.0 (*)
@@ -4516,11 +4454,22 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror-impl'
           │           ├── tray-icon v0.25.1 (*)
           │           └── wry v0.57.2
           │               └── tauri-runtime-wry v2.12.3 (*)
+          ├── rsqlite-vfs v0.2.0
+          │   └── sqlite-wasm-rs v0.6.3
+          │       └── rusqlite v0.41.1
+          │           ├── ruby-core v0.1.0
+          │           │   ├── ruby-desktop v0.1.0 (*)
+          │           │   └── ruby-remote v0.1.0
+          │           │       └── ruby-desktop v0.1.0 (*)
+          │           └── ruby-memory v0.1.0
+          │               ├── ruby-core v0.1.0 (*)
+          │               ├── ruby-desktop v0.1.0 (*)
+          │               └── ruby-mcp v0.1.0
+          │                   ├── ruby-core v0.1.0 (*)
+          │                   ├── ruby-desktop v0.1.0 (*)
+          │                   └── ruby-remote v0.1.0 (*)
           ├── ruby-actions v0.1.0
-          │   ├── ruby-core v0.1.0
-          │   │   ├── ruby-desktop v0.1.0 (*)
-          │   │   └── ruby-remote v0.1.0
-          │   │       └── ruby-desktop v0.1.0 (*)
+          │   ├── ruby-core v0.1.0 (*)
           │   ├── ruby-desktop v0.1.0 (*)
           │   └── ruby-remote v0.1.0 (*)
           ├── ruby-config v0.1.0
@@ -4538,10 +4487,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror-impl'
           │   │   ├── ruby-core v0.1.0 (*)
           │   │   ├── ruby-desktop v0.1.0 (*)
           │   │   ├── ruby-dictation v0.1.0 (*)
-          │   │   ├── ruby-mcp v0.1.0
-          │   │   │   ├── ruby-core v0.1.0 (*)
-          │   │   │   ├── ruby-desktop v0.1.0 (*)
-          │   │   │   └── ruby-remote v0.1.0 (*)
+          │   │   ├── ruby-mcp v0.1.0 (*)
           │   │   └── ruby-remote v0.1.0 (*)
           │   └── ruby-remote v0.1.0 (*)
           ├── ruby-core v0.1.0 (*)
@@ -4549,10 +4495,7 @@ warning[duplicate]: found 2 duplicate entries for crate 'thiserror-impl'
           ├── ruby-dictation v0.1.0 (*)
           ├── ruby-gemini v0.1.0 (*)
           ├── ruby-mcp v0.1.0 (*)
-          ├── ruby-memory v0.1.0
-          │   ├── ruby-core v0.1.0 (*)
-          │   ├── ruby-desktop v0.1.0 (*)
-          │   └── ruby-mcp v0.1.0 (*)
+          ├── ruby-memory v0.1.0 (*)
           ├── ruby-platform v0.1.0
           │   ├── ruby-actions v0.1.0 (*)
           │   ├── ruby-core v0.1.0 (*)

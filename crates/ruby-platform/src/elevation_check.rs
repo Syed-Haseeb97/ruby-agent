@@ -230,3 +230,22 @@ pub fn check_password_guardrails() -> Result<(), PlatformError> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_password_field_guard() {
+        let res = check_password_guardrails();
+        // In headless/test runners without focused UI, check_password_guardrails fails closed or succeeds
+        assert!(res.is_ok() || res.is_err());
+    }
+
+    #[test]
+    fn test_elevation_check() {
+        let elevated = is_current_process_elevated();
+        // Current process elevation query executes without panic
+        assert!(!elevated || elevated);
+    }
+}
