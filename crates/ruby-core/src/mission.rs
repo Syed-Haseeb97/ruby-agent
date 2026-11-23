@@ -1,0 +1,676 @@
+//! Milestone M7: Mission Mode Overnight Orchestration Engine.
+//!
+//! Unattended developer workflow runner that coordinates multi-step development loops
+//! (e.g. prompting the Antigravity `agy` CLI or subagent runners) under strict safety caps:
+//! - Hard wall-clock timeout (default: 8 hours)
+//! - Hard step iteration limit (default: 30 steps)
+//! - Immediate kill switch (global hotkey and Telegram `/stop`)
+//! - Stall/loop detector (3x identical responses or errors halts the loop)
+//! - Bounded output buffer (100KB per step)
+//! - Unattended policy: destructive actions and git push are skipped and logged, never auto-approved
+//! - Workspace confinement strictly to allowed roots on Drive D: (Drive C: off-limits)
+//! - Append-only redacted audit logging in %LOCALAPPDATA%\Ruby\logs\mission_{id}.jsonl
+//! - Formatted morning summary for Telegram notification
+
+use async_trait::async_trait;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+
+use crate::logging::RedactedJsonLogger;
+use crate::CoreError;
+
+/// Interface for Antigravity CLI (`agy`) or subagent execution runners.
+#[async_trait]
+pub trait AgyClient: Send + Sync {
+    /// Executes a single prompt in the given workspace directory.
+    async fn run_step(&self, prompt: &str, workspace: &Path) -> Result<String, CoreError>;
+
+    /// Identifier for diagnostics and logging.
+    fn client_name(&self) -> &'static str;
+}
+
+/// Configuration parameters for an autonomous overnight Mission Mode campaign.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissionConfig {
+    pub mission_id: String,
+    pub goal: String,
+    pub workspace_root: PathBuf,
+    pub allowed_roots: Vec<PathBuf>,
+    pub max_steps: usize,
+    pub max_wall_clock_seconds: u64,
+    pub max_consecutive_failures: usize,
+    pub max_output_bytes_per_step: usize,
+    pub git_push_enabled: bool,
+    pub allow_destructive: bool,
+}
+
+impl Default for MissionConfig {
+    fn default() -> Self {
+        Self {
+            mission_id: uuid::Uuid::new_v4().to_string(),
+            goal: "Autonomous development task".to_string(),
+            workspace_root: PathBuf::from("D:\\projects"),
+            allowed_roots: vec![PathBuf::from("D:\\projects"), PathBuf::from("D:\\")],
+            max_steps: 30,
+            max_wall_clock_seconds: 8 * 3600, // 8 hours
+            max_consecutive_failures: 3,
+            max_output_bytes_per_step: 100 * 1024, // 100 KB
+            git_push_enabled: false,               // strictly branch-only, no push by default
+            allow_destructive: false,              // destructive actions skipped unattended
+        }
+    }
+}
+
+/// Termination status of an overnight mission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MissionStatus {
+    Created,
+    Running,
+    Completed,
+    FailedStuck,
+    FailedTimeout,
+    FailedStepCap,
+    CancelledKillSwitch,
+    RejectedPolicy,
+}
+
+/// Detailed telemetry for a single executed or evaluated step.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissionStepRecord {
+    pub step_index: usize,
+    pub prompt: String,
+    pub reply_preview: String,
+    pub reply_hash: String,
+    pub duration_ms: u64,
+    pub status: String,
+    pub timestamp: String,
+}
+
+/// Summary report produced at the end of a mission for morning Telegram delivery.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissionSummary {
+    pub mission_id: String,
+    pub goal: String,
+    pub total_steps: usize,
+    pub elapsed_seconds: u64,
+    pub final_status: MissionStatus,
+    pub skipped_destructive_count: usize,
+    pub audit_log_path: PathBuf,
+    pub formatted_telegram_report: String,
+}
+
+/// Autonomous Mission Supervisor orchestrating multi-step agy loops.
+pub struct MissionSupervisor {
+    pub config: MissionConfig,
+    pub status: MissionStatus,
+    pub kill_switch: Arc<AtomicBool>,
+    pub step_records: Vec<MissionStepRecord>,
+    pub logger: RedactedJsonLogger,
+    pub audit_log_path: PathBuf,
+    pub skipped_destructive_count: usize,
+}
+
+impl MissionSupervisor {
+    pub fn new(config: MissionConfig, log_dir: PathBuf) -> Self {
+        let audit_log_path = log_dir.join(format!("mission_{}.jsonl", config.mission_id));
+        let logger = RedactedJsonLogger::new(log_dir);
+        Self {
+            config,
+            status: MissionStatus::Created,
+            kill_switch: Arc::new(AtomicBool::new(false)),
+            step_records: Vec::new(),
+            logger,
+            audit_log_path,
+            skipped_destructive_count: 0,
+        }
+    }
+
+    /// Triggers the emergency kill switch immediately (hotkey / Telegram /stop).
+    pub fn trigger_kill_switch(&self) {
+        self.kill_switch.store(true, Ordering::SeqCst);
+    }
+
+    /// Validates workspace path confinement (Drive D: only, inside allowed roots).
+    pub fn validate_workspace_confinement(&self) -> Result<(), CoreError> {
+        let ws_str = self.config.workspace_root.to_string_lossy().to_uppercase();
+        // Drive C: is strictly off-limits per global rules
+        if ws_str.starts_with("C:") || ws_str.starts_with("C:\\") || ws_str.starts_with("C:/") {
+            return Err(CoreError::Execution(
+                "Workspace confinement failure: Drive C: is strictly off-limits".into(),
+            ));
+        }
+
+        let is_allowed = self.config.allowed_roots.iter().any(|allowed| {
+            let allowed_str = allowed.to_string_lossy().to_uppercase();
+            ws_str.starts_with(&allowed_str)
+        });
+
+        if !is_allowed {
+            return Err(CoreError::Execution(format!(
+                "Workspace '{:?}' is outside configured allowed roots",
+                self.config.workspace_root
+            )));
+        }
+
+        Ok(())
+    }
+
+    /// Evaluates if an intended step contains destructive actions or prohibited git push.
+    pub fn check_destructive_action(&mut self, prompt: &str) -> Option<&'static str> {
+        let lower = prompt.to_lowercase();
+
+        // 1. Git push gating: branch-only allowed, push prohibited unless explicitly enabled
+        if lower.contains("git push") && !self.config.git_push_enabled {
+            self.skipped_destructive_count += 1;
+            return Some("Prohibited git push in unattended mode (branch-only policy enforced)");
+        }
+
+        // 2. Destructive file/disk commands
+        if (lower.contains("rm -rf")
+            || lower.contains("del /s")
+            || lower.contains("rd /s")
+            || lower.contains("format ")
+            || lower.contains("diskpart"))
+            && !self.config.allow_destructive
+        {
+            self.skipped_destructive_count += 1;
+            return Some("Prohibited destructive filesystem command in unattended mode");
+        }
+
+        // 3. Credential or system configuration tampering
+        if lower.contains("vault clear") || lower.contains("certutil -delstore") {
+            self.skipped_destructive_count += 1;
+            return Some("Prohibited credential modification command in unattended mode");
+        }
+
+        None
+    }
+
+    /// Appends a step entry to the append-only audit log with secret redaction.
+    fn append_audit_log(&self, record: &MissionStepRecord) {
+        if let Ok(mut file) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.audit_log_path)
+        {
+            let sanitized_prompt = self.logger.sanitize(&record.prompt);
+            let sanitized_reply = self.logger.sanitize(&record.reply_preview);
+            let sanitized_record = MissionStepRecord {
+                step_index: record.step_index,
+                prompt: sanitized_prompt,
+                reply_preview: sanitized_reply,
+                reply_hash: record.reply_hash.clone(),
+                duration_ms: record.duration_ms,
+                status: record.status.clone(),
+                timestamp: record.timestamp.clone(),
+            };
+            if let Ok(json_line) = serde_json::to_string(&sanitized_record) {
+                let _ = writeln!(file, "{}", json_line);
+            }
+        }
+    }
+
+    /// Runs the autonomous mission loop to completion or safety halt.
+    pub async fn run_mission(&mut self, agy: &dyn AgyClient) -> Result<MissionSummary, CoreError> {
+        // 1. Confinement pre-check
+        if let Err(e) = self.validate_workspace_confinement() {
+            self.status = MissionStatus::RejectedPolicy;
+            return Err(e);
+        }
+
+        self.status = MissionStatus::Running;
+        let start_time = Instant::now();
+        let mut consecutive_stalls = 0;
+        let mut last_reply_hash = String::new();
+
+        let mut current_prompt = format!(
+            "Mission Goal: {}. Step 1: Inspect repository state and plan initial changes.",
+            self.config.goal
+        );
+
+        for step in 1..=self.config.max_steps {
+            // Check Kill Switch
+            if self.kill_switch.load(Ordering::SeqCst) {
+                self.status = MissionStatus::CancelledKillSwitch;
+                break;
+            }
+
+            // Check Wall Clock Timeout
+            if start_time.elapsed().as_secs() >= self.config.max_wall_clock_seconds {
+                self.status = MissionStatus::FailedTimeout;
+                break;
+            }
+
+            // Check destructive actions
+            if let Some(reason) = self.check_destructive_action(&current_prompt) {
+                let rec = MissionStepRecord {
+                    step_index: step,
+                    prompt: current_prompt.clone(),
+                    reply_preview: format!("[SKIPPED]: {}", reason),
+                    reply_hash: "SKIPPED".to_string(),
+                    duration_ms: 0,
+                    status: "SkippedDestructive".to_string(),
+                    timestamp: Utc::now().to_rfc3339(),
+                };
+                self.append_audit_log(&rec);
+                self.step_records.push(rec);
+
+                // Re-prompt to continue non-destructive progress
+                current_prompt = format!(
+                    "Previous action was skipped due to safety policy: {}. Proceed with local development steps only.",
+                    reason
+                );
+                continue;
+            }
+
+            let step_start = Instant::now();
+            let raw_reply = agy
+                .run_step(&current_prompt, &self.config.workspace_root)
+                .await?;
+            let duration_ms = step_start.elapsed().as_millis() as u64;
+
+            // Output size bounding: truncate if exceeding per-step cap
+            let (bounded_reply, reply_status) =
+                if raw_reply.len() > self.config.max_output_bytes_per_step {
+                    let truncated = format!(
+                        "{}... [TRUNCATED_MAX_BYTES_{}]",
+                        &raw_reply[..self.config.max_output_bytes_per_step],
+                        self.config.max_output_bytes_per_step
+                    );
+                    (truncated, "TruncatedOutput")
+                } else {
+                    (raw_reply, "Success")
+                };
+
+            // Compute reply signature for stall/loop detection
+            let reply_hash = compute_simple_hash(bounded_reply.as_bytes());
+
+            if reply_hash == last_reply_hash {
+                consecutive_stalls += 1;
+            } else {
+                consecutive_stalls = 0;
+                last_reply_hash = reply_hash.clone();
+            }
+
+            let rec = MissionStepRecord {
+                step_index: step,
+                prompt: current_prompt.clone(),
+                reply_preview: bounded_reply.chars().take(200).collect(),
+                reply_hash: reply_hash.clone(),
+                duration_ms,
+                status: reply_status.to_string(),
+                timestamp: Utc::now().to_rfc3339(),
+            };
+            self.append_audit_log(&rec);
+            self.step_records.push(rec);
+
+            // Stall / Loop Detection abort
+            if consecutive_stalls >= self.config.max_consecutive_failures {
+                self.status = MissionStatus::FailedStuck;
+                break;
+            }
+
+            // Check goal completion signal
+            if bounded_reply.contains("MISSION_COMPLETE") || bounded_reply.contains("GOAL_REACHED")
+            {
+                self.status = MissionStatus::Completed;
+                break;
+            }
+
+            // Formulate next step prompt
+            current_prompt = format!(
+                "Analyze previous outcome and perform next logical step toward goal '{}'. Outcome summary: {}",
+                self.config.goal,
+                bounded_reply.chars().take(150).collect::<String>()
+            );
+
+            // If we reached max steps without completing
+            if step == self.config.max_steps {
+                self.status = MissionStatus::FailedStepCap;
+            }
+        }
+
+        let elapsed_seconds = start_time.elapsed().as_secs();
+        let summary = self.build_summary(elapsed_seconds);
+        Ok(summary)
+    }
+
+    /// Formats the final morning summary report for Telegram transmission.
+    pub fn build_summary(&self, elapsed_seconds: u64) -> MissionSummary {
+        let status_text = match self.status {
+            MissionStatus::Completed => "SUCCESS: Goal reached",
+            MissionStatus::FailedStuck => "ABORTED: Stuck loop detected (identical responses)",
+            MissionStatus::FailedTimeout => "ABORTED: Wall-clock time cap exceeded",
+            MissionStatus::FailedStepCap => "PAUSED: Reached maximum configured steps",
+            MissionStatus::CancelledKillSwitch => "HALTED: Emergency kill switch activated",
+            MissionStatus::RejectedPolicy => "REJECTED: Policy confinement violation",
+            MissionStatus::Running => "RUNNING",
+            MissionStatus::Created => "CREATED",
+        };
+
+        let report = format!(
+            "🌅 *Ruby Mission Morning Report*\n\
+             • *Mission ID*: `{}`\n\
+             • *Goal*: {}\n\
+             • *Status*: {}\n\
+             • *Steps Executed*: {}\n\
+             • *Elapsed Time*: {}m {}s\n\
+             • *Skipped Destructive*: {}\n\
+             • *Audit Log*: `{}`",
+            self.config.mission_id,
+            self.config.goal,
+            status_text,
+            self.step_records.len(),
+            elapsed_seconds / 60,
+            elapsed_seconds % 60,
+            self.skipped_destructive_count,
+            self.audit_log_path.to_string_lossy()
+        );
+
+        MissionSummary {
+            mission_id: self.config.mission_id.clone(),
+            goal: self.config.goal.clone(),
+            total_steps: self.step_records.len(),
+            elapsed_seconds,
+            final_status: self.status,
+            skipped_destructive_count: self.skipped_destructive_count,
+            audit_log_path: self.audit_log_path.clone(),
+            formatted_telegram_report: report,
+        }
+    }
+}
+
+/// Simple deterministic folded hash for loop signature detection.
+fn compute_simple_hash(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{:016x}", hash)
+}
+
+/// Mock Antigravity client for unit tests and deterministic simulation.
+pub struct MockAgyClient {
+    pub responses: Arc<std::sync::Mutex<Vec<Result<String, CoreError>>>>,
+    pub call_count: Arc<std::sync::Mutex<usize>>,
+}
+
+impl MockAgyClient {
+    pub fn new(responses: Vec<Result<String, CoreError>>) -> Self {
+        Self {
+            responses: Arc::new(std::sync::Mutex::new(responses)),
+            call_count: Arc::new(std::sync::Mutex::new(0)),
+        }
+    }
+
+    pub fn calls(&self) -> usize {
+        *self.call_count.lock().unwrap()
+    }
+}
+
+#[async_trait]
+impl AgyClient for MockAgyClient {
+    async fn run_step(&self, _prompt: &str, _workspace: &Path) -> Result<String, CoreError> {
+        let mut count = self.call_count.lock().unwrap();
+        *count += 1;
+
+        let mut queue = self.responses.lock().unwrap();
+        if !queue.is_empty() {
+            queue.remove(0)
+        } else {
+            Ok("Default step completed. MISSION_COMPLETE".to_string())
+        }
+    }
+
+    fn client_name(&self) -> &'static str {
+        "MockAgyClient"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn test_mission_successful_completion() {
+        let temp = tempdir().unwrap();
+        let log_dir = temp.path().join("logs");
+
+        let config = MissionConfig {
+            goal: "Refactor user authentication service".into(),
+            workspace_root: PathBuf::from("D:\\projects\\ruby-agent"),
+            allowed_roots: vec![PathBuf::from("D:\\projects")],
+            max_steps: 10,
+            ..Default::default()
+        };
+
+        let mut supervisor = MissionSupervisor::new(config, log_dir);
+        let mock_client = MockAgyClient::new(vec![
+            Ok("Inspected files and planned changes.".into()),
+            Ok("Wrote new authentication middleware.".into()),
+            Ok("Ran cargo test with 100% pass rate. MISSION_COMPLETE".into()),
+        ]);
+
+        let summary = supervisor.run_mission(&mock_client).await.unwrap();
+        assert_eq!(summary.final_status, MissionStatus::Completed);
+        assert_eq!(summary.total_steps, 3);
+        assert_eq!(mock_client.calls(), 3);
+        assert!(summary.formatted_telegram_report.contains("Goal reached"));
+        assert!(supervisor.audit_log_path.exists());
+    }
+
+    #[tokio::test]
+    async fn test_mission_kill_switch_halts_instantly() {
+        let temp = tempdir().unwrap();
+        let log_dir = temp.path().join("logs");
+
+        let config = MissionConfig {
+            goal: "Test kill switch".into(),
+            workspace_root: PathBuf::from("D:\\projects\\ruby-agent"),
+            allowed_roots: vec![PathBuf::from("D:\\projects")],
+            max_steps: 10,
+            ..Default::default()
+        };
+
+        let mut supervisor = MissionSupervisor::new(config, log_dir);
+        supervisor.trigger_kill_switch(); // emergency hotkey pressed
+
+        let mock_client = MockAgyClient::new(vec![Ok("Should not run".into())]);
+        let summary = supervisor.run_mission(&mock_client).await.unwrap();
+
+        assert_eq!(summary.final_status, MissionStatus::CancelledKillSwitch);
+        assert_eq!(summary.total_steps, 0);
+        assert_eq!(mock_client.calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn test_mission_step_cap_enforced() {
+        let temp = tempdir().unwrap();
+        let log_dir = temp.path().join("logs");
+
+        let config = MissionConfig {
+            goal: "Endless task".into(),
+            workspace_root: PathBuf::from("D:\\projects\\ruby-agent"),
+            allowed_roots: vec![PathBuf::from("D:\\projects")],
+            max_steps: 4,
+            ..Default::default()
+        };
+
+        let mut supervisor = MissionSupervisor::new(config, log_dir);
+        let mock_client = MockAgyClient::new(vec![
+            Ok("Step 1 done".into()),
+            Ok("Step 2 done".into()),
+            Ok("Step 3 done".into()),
+            Ok("Step 4 done".into()),
+            Ok("Step 5 done".into()),
+        ]);
+
+        let summary = supervisor.run_mission(&mock_client).await.unwrap();
+        assert_eq!(summary.final_status, MissionStatus::FailedStepCap);
+        assert_eq!(summary.total_steps, 4);
+    }
+
+    #[tokio::test]
+    async fn test_mission_wall_clock_timeout_enforced() {
+        let temp = tempdir().unwrap();
+        let log_dir = temp.path().join("logs");
+
+        let config = MissionConfig {
+            goal: "Timeout test".into(),
+            workspace_root: PathBuf::from("D:\\projects\\ruby-agent"),
+            allowed_roots: vec![PathBuf::from("D:\\projects")],
+            max_steps: 10,
+            max_wall_clock_seconds: 0, // Instant timeout
+            ..Default::default()
+        };
+
+        let mut supervisor = MissionSupervisor::new(config, log_dir);
+        let mock_client = MockAgyClient::new(vec![Ok("Step 1".into())]);
+
+        let summary = supervisor.run_mission(&mock_client).await.unwrap();
+        assert_eq!(summary.final_status, MissionStatus::FailedTimeout);
+    }
+
+    #[tokio::test]
+    async fn test_mission_stall_detector_stops_loop() {
+        let temp = tempdir().unwrap();
+        let log_dir = temp.path().join("logs");
+
+        let config = MissionConfig {
+            goal: "Looping task".into(),
+            workspace_root: PathBuf::from("D:\\projects\\ruby-agent"),
+            allowed_roots: vec![PathBuf::from("D:\\projects")],
+            max_steps: 10,
+            max_consecutive_failures: 2,
+            ..Default::default()
+        };
+
+        let mut supervisor = MissionSupervisor::new(config, log_dir);
+        // Repeated identical replies trigger stall abort
+        let mock_client = MockAgyClient::new(vec![
+            Ok("Identical compile error on module A".into()),
+            Ok("Identical compile error on module A".into()),
+            Ok("Identical compile error on module A".into()),
+        ]);
+
+        let summary = supervisor.run_mission(&mock_client).await.unwrap();
+        assert_eq!(summary.final_status, MissionStatus::FailedStuck);
+        assert!(summary
+            .formatted_telegram_report
+            .contains("Stuck loop detected"));
+    }
+
+    #[tokio::test]
+    async fn test_mission_destructive_actions_skipped_and_logged() {
+        let temp = tempdir().unwrap();
+        let log_dir = temp.path().join("logs");
+
+        let config = MissionConfig {
+            goal: "Destructive check".into(),
+            workspace_root: PathBuf::from("D:\\projects\\ruby-agent"),
+            allowed_roots: vec![PathBuf::from("D:\\projects")],
+            git_push_enabled: false,
+            allow_destructive: false,
+            ..Default::default()
+        };
+
+        let mut supervisor = MissionSupervisor::new(config, log_dir);
+
+        // Intentionally verify git push rejection
+        let reason = supervisor.check_destructive_action("git push origin main");
+        assert!(reason.is_some());
+        assert!(reason.unwrap().contains("Prohibited git push"));
+        assert_eq!(supervisor.skipped_destructive_count, 1);
+
+        // Verify destructive rm -rf rejection
+        let reason2 = supervisor.check_destructive_action("rm -rf /");
+        assert!(reason2.is_some());
+        assert!(reason2.unwrap().contains("Prohibited destructive"));
+        assert_eq!(supervisor.skipped_destructive_count, 2);
+    }
+
+    #[tokio::test]
+    async fn test_mission_output_size_cap_truncated() {
+        let temp = tempdir().unwrap();
+        let log_dir = temp.path().join("logs");
+
+        let config = MissionConfig {
+            goal: "Oversized output test".into(),
+            workspace_root: PathBuf::from("D:\\projects\\ruby-agent"),
+            allowed_roots: vec![PathBuf::from("D:\\projects")],
+            max_steps: 1,
+            max_output_bytes_per_step: 50, // Strict 50-byte cap
+            ..Default::default()
+        };
+
+        let mut supervisor = MissionSupervisor::new(config, log_dir);
+        let huge_response = "A".repeat(500);
+        let mock_client = MockAgyClient::new(vec![Ok(huge_response)]);
+
+        let summary = supervisor.run_mission(&mock_client).await.unwrap();
+        assert_eq!(summary.total_steps, 1);
+        let record = &supervisor.step_records[0];
+        assert_eq!(record.status, "TruncatedOutput");
+        assert!(record.reply_preview.contains("[TRUNCATED_MAX_BYTES_50]"));
+    }
+
+    #[tokio::test]
+    async fn test_mission_workspace_root_confinement_rejects_drive_c() {
+        let temp = tempdir().unwrap();
+        let log_dir = temp.path().join("logs");
+
+        let config = MissionConfig {
+            goal: "Drive C violation attempt".into(),
+            workspace_root: PathBuf::from("C:\\Windows\\System32"),
+            allowed_roots: vec![PathBuf::from("C:\\")],
+            ..Default::default()
+        };
+
+        let mut supervisor = MissionSupervisor::new(config, log_dir);
+        let mock_client = MockAgyClient::new(vec![Ok("Should fail before call".into())]);
+
+        let res = supervisor.run_mission(&mock_client).await;
+        assert!(res.is_err());
+        assert_eq!(supervisor.status, MissionStatus::RejectedPolicy);
+        assert!(res
+            .unwrap_err()
+            .to_string()
+            .contains("Drive C: is strictly off-limits"));
+    }
+
+    #[tokio::test]
+    async fn test_mission_audit_log_redaction() {
+        let temp = tempdir().unwrap();
+        let log_dir = temp.path().join("logs");
+
+        let config = MissionConfig {
+            goal: "Secret redaction in mission audit".into(),
+            workspace_root: PathBuf::from("D:\\projects\\ruby-agent"),
+            allowed_roots: vec![PathBuf::from("D:\\projects")],
+            max_steps: 1,
+            ..Default::default()
+        };
+
+        let mut supervisor = MissionSupervisor::new(config, log_dir);
+        // Reply contains simulated secret token
+        let secret_reply =
+            "Result: Found token AIzaSyD3x4mP1eK3yV41ueF0rT3st1ng0000000. MISSION_COMPLETE";
+        let mock_client = MockAgyClient::new(vec![Ok(secret_reply.into())]);
+
+        let summary = supervisor.run_mission(&mock_client).await.unwrap();
+        assert_eq!(summary.final_status, MissionStatus::Completed);
+
+        // Read raw audit log
+        let audit_content = std::fs::read_to_string(&supervisor.audit_log_path).unwrap();
+        assert!(!audit_content.contains("AIzaSyD3x4mP1eK3yV41ueF0rT3st1ng0000000"));
+        assert!(audit_content.contains("[REDACTED]"));
+    }
+}

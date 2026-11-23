@@ -6,7 +6,7 @@ Generated automatically by `scripts/summarize_tests.py` from raw test execution 
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | `ruby-actions` | 51 | 0 | 0 | 51 | PASSED |
 | `ruby-config` | 3 | 0 | 0 | 3 | PASSED |
-| `ruby-core` | 86 | 0 | 0 | 86 | PASSED |
+| `ruby-core` | 95 | 0 | 0 | 95 | PASSED |
 | `ruby-desktop` | 18 | 0 | 0 | 18 | PASSED |
 | `ruby-dictation` | 15 | 0 | 0 | 15 | PASSED |
 | `ruby-e2e-scenarios` | 6 | 0 | 0 | 6 | PASSED |
@@ -24,4 +24,4 @@ Generated automatically by `scripts/summarize_tests.py` from raw test execution 
 | `ruby-remote (mock_telegram_tests)` | 30 | 0 | 0 | 30 | PASSED |
 | `ruby-voice` | 14 | 0 | 0 | 14 | PASSED |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **GRAND TOTAL** | **363** | **0** | **0** | **363** | **ALL PASSED** |
+| **GRAND TOTAL** | **372** | **0** | **0** | **372** | **ALL PASSED** |

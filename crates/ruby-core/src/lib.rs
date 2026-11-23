@@ -10,11 +10,16 @@ pub mod chat;
 pub mod doctor;
 pub mod logging;
 pub mod metrics;
+pub mod mission;
 pub mod tasks;
 pub mod tts;
 pub mod voice_live;
 
 pub use action_hierarchy::{classify_goal_tier, ActionHierarchyResolver, ActionStep, ActionTier};
+pub use mission::{
+    AgyClient, MissionConfig, MissionStatus, MissionStepRecord, MissionSummary, MissionSupervisor,
+    MockAgyClient,
+};
 
 pub use doctor::{DiagnosticItem, DiagnosticStatus, DoctorReport, RubyDoctor};
 pub use logging::{LogEntry, RedactedJsonLogger};
