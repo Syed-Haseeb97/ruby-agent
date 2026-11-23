@@ -36,6 +36,8 @@ export const OrbView: React.FC = () => {
     };
   }, []);
 
+  const isLiveActing = orbState.operational === "Acting";
+
   return (
     <div
       style={{
@@ -43,9 +45,46 @@ export const OrbView: React.FC = () => {
         height: 280,
         background: "transparent",
         overflow: "hidden",
+        position: "relative",
       }}
     >
       <LiquidOrbCanvas state={orbState} width={300} height={280} />
+      {isLiveActing && (
+        <div
+          data-testid="live-indicator"
+          style={{
+            position: "absolute",
+            top: 12,
+            right: 14,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "6px",
+            borderRadius: "9999px",
+            border: "1px solid #C8C2B5",
+            backgroundColor: "#F8E9E4",
+            padding: "2px 10px",
+            fontFamily: "Geist Mono, monospace",
+            fontSize: "11px",
+            fontWeight: 600,
+            textTransform: "uppercase",
+            letterSpacing: "0.1em",
+            color: "#B53A26",
+            userSelect: "none",
+            pointerEvents: "none",
+          }}
+        >
+          <span
+            style={{
+              width: "6px",
+              height: "6px",
+              borderRadius: "9999px",
+              backgroundColor: "#B53A26",
+              display: "inline-block",
+            }}
+          />
+          LIVE
+        </div>
+      )}
     </div>
   );
 };

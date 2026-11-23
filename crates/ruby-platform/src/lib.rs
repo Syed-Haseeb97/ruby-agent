@@ -9,6 +9,7 @@ pub mod job_object;
 pub mod keyboard_hook;
 pub mod lifecycle;
 pub mod text_injection;
+pub mod uia;
 
 pub use job_object::JobObjectProcessTree;
 pub use lifecycle::{
@@ -17,6 +18,7 @@ pub use lifecycle::{
     NamedSingleInstance, PowerSource, PowerStatus, PowerStatusProvider, SessionLockWatcher,
     SingleInstanceGuard,
 };
+pub use uia::{walk_foreground_window_uia, RawUiaElement};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

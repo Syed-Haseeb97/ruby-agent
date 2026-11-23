@@ -11,6 +11,7 @@ use tracing::{info, warn};
 
 use super::action::ComputerAction;
 use super::executor::{ComputerUseExecutor, ScreenCapture};
+use super::uia::{Observation, UiaInspector};
 use ruby_policy::computer_policy::{
     check_secret_typing, detect_consequential_intent, is_window_denylisted_with_custom,
 };
@@ -149,6 +150,12 @@ pub struct StepRecord {
     pub coordinates: Option<(u32, u32)>,
     pub target_window_title: String,
     pub status: String,
+    #[serde(default = "default_observation_mode")]
+    pub observation_mode: String,
+}
+
+fn default_observation_mode() -> String {
+    "Screenshot".to_string()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +174,32 @@ pub trait ComputerUseModelClient: Send + Sync {
         step_history: &[StepRecord],
         screen: &ScreenCapture,
     ) -> Result<ComputerAction, String>;
+
+    /// Proposes the next action based on either structured UIA or screenshot observation.
+    async fn propose_action_with_observation(
+        &self,
+        goal: &str,
+        step: usize,
+        step_history: &[StepRecord],
+        observation: &Observation,
+    ) -> Result<ComputerAction, String> {
+        match observation {
+            Observation::Screenshot(sc) => self.propose_action(goal, step, step_history, sc).await,
+            Observation::Uia(_) => {
+                let empty_screen = ScreenCapture {
+                    width: 1920,
+                    height: 1080,
+                    jpeg_bytes: Vec::new(),
+                };
+                self.propose_action(goal, step, step_history, &empty_screen)
+                    .await
+            }
+            Observation::Hybrid { screenshot, .. } => {
+                self.propose_action(goal, step, step_history, screenshot)
+                    .await
+            }
+        }
+    }
 }
 
 pub struct ComputerUseAgentConfig {
@@ -196,6 +229,7 @@ pub struct ComputerUseAgentLoop {
     pub confirmation_broker: Option<Arc<dyn ConfirmationBroker>>,
     pub cancellation_token: KillSwitchToken,
     pub security_inspector: Arc<dyn PlatformSecurityInspector>,
+    pub uia_inspector: Arc<dyn UiaInspector>,
     pub audit_log: Arc<std::sync::Mutex<Vec<StepRecord>>>,
     pub window_override: Arc<std::sync::Mutex<Option<(String, String)>>>,
 }
@@ -215,6 +249,7 @@ impl ComputerUseAgentLoop {
             confirmation_broker,
             cancellation_token,
             security_inspector: Arc::new(MockPlatformSecurityInspector::default()),
+            uia_inspector: Arc::new(super::uia::MockUiaInspector::new()),
             audit_log: Arc::new(std::sync::Mutex::new(Vec::new())),
             window_override: Arc::new(std::sync::Mutex::new(None)),
         }
@@ -231,6 +266,17 @@ impl ComputerUseAgentLoop {
         inspector: Arc<dyn PlatformSecurityInspector>,
     ) -> Self {
         self.security_inspector = inspector;
+        self
+    }
+
+    pub fn with_uia_inspector(mut self, inspector: Arc<dyn UiaInspector>) -> Self {
+        self.uia_inspector = inspector;
+        self
+    }
+
+    #[cfg(windows)]
+    pub fn with_windows_uia(mut self) -> Self {
+        self.uia_inspector = Arc::new(super::uia::WindowsUiaInspector);
         self
     }
 
@@ -395,13 +441,33 @@ impl ComputerUseAgentLoop {
                 ));
             }
 
-            // 4. Capture Desktop Screenshot
-            let screen_capture = match self.executor.capture_screen().await {
-                Ok(sc) => sc,
-                Err(e) => {
-                    warn!("Screenshot capture failed: {:?}", e);
-                    let _ = self.executor.release_all_held_inputs().await;
-                    return TaskStatus::Failed(format!("Screen capture failed: {e}"));
+            // 4. Observation: UIA First with Screenshot Fallback
+            let (observation, observation_mode) = match self
+                .uia_inspector
+                .inspect_window(&win_title, &proc_name)
+                .await
+            {
+                Ok(uia) if !uia.is_empty_or_unsupported && uia.total_nodes > 0 => {
+                    info!(
+                        "UIA tree obtained successfully ({} nodes). Using UIA-first observation.",
+                        uia.total_nodes
+                    );
+                    (Observation::Uia(uia), "Uia".to_string())
+                }
+                _ => {
+                    // Fall back to screenshot
+                    let screen_capture = match self.executor.capture_screen().await {
+                        Ok(sc) => sc,
+                        Err(e) => {
+                            warn!("Screen observation failed (UIA unsupported and screenshot failed): {:?}", e);
+                            let _ = self.executor.release_all_held_inputs().await;
+                            return TaskStatus::Failed(format!("Screen observation failed: {e}"));
+                        }
+                    };
+                    (
+                        Observation::Screenshot(screen_capture),
+                        "Screenshot".to_string(),
+                    )
                 }
             };
 
@@ -412,7 +478,7 @@ impl ComputerUseAgentLoop {
                     let _ = self.executor.release_all_held_inputs().await;
                     return TaskStatus::Cancelled;
                 }
-                res = self.model_client.propose_action(goal, step, &step_history, &screen_capture) => {
+                res = self.model_client.propose_action_with_observation(goal, step, &step_history, &observation) => {
                     match res {
                         Ok(act) => act,
                         Err(e) => {
@@ -517,6 +583,7 @@ impl ComputerUseAgentLoop {
                 coordinates: proposed_action.coordinates(),
                 target_window_title: win_title,
                 status: exec_status,
+                observation_mode,
             };
 
             step_history.push(record.clone());
@@ -1034,5 +1101,81 @@ mod tests {
         assert!(!json_str.contains(sensitive_input));
         assert!(!json_str.contains("jpeg_bytes"));
         assert!(!json_str.contains("data:image"));
+    }
+
+    #[tokio::test]
+    async fn test_uia_first_observation_avoids_screenshot_capture() {
+        let executor = Arc::new(MockComputerUseExecutor::default());
+        let model = Arc::new(MockComputerUseModelClient::new(vec![
+            ComputerAction::Click {
+                x: 150,
+                y: 125,
+                button: MouseButton::Left,
+            },
+            ComputerAction::Finish {
+                result: Some("Interacted via UIA".into()),
+            },
+        ]));
+
+        let cancel_token = KillSwitchToken::new();
+        let agent = ComputerUseAgentLoop::new(
+            ComputerUseAgentConfig::default(),
+            Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
+            Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
+            None,
+            cancel_token,
+        )
+        .with_uia_inspector(Arc::new(crate::computer_use::uia::MockUiaInspector::new()))
+        .with_window_override("Untitled - Notepad", "notepad.exe");
+
+        let res = agent.run("Edit Notepad document").await;
+        assert_eq!(
+            res,
+            TaskStatus::Completed(Some("Interacted via UIA".into()))
+        );
+
+        let logs = agent.get_audit_log();
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0].observation_mode, "Uia");
+        // Because UIA succeeded, screenshot capture was never invoked!
+        assert_eq!(*executor.capture_calls.lock().unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn test_unsupported_uia_falls_back_to_screenshot() {
+        let executor = Arc::new(MockComputerUseExecutor::default());
+        let model = Arc::new(MockComputerUseModelClient::new(vec![
+            ComputerAction::Click {
+                x: 300,
+                y: 400,
+                button: MouseButton::Left,
+            },
+            ComputerAction::Finish {
+                result: Some("Interacted via Screenshot fallback".into()),
+            },
+        ]));
+
+        let cancel_token = KillSwitchToken::new();
+        let agent = ComputerUseAgentLoop::new(
+            ComputerUseAgentConfig::default(),
+            Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
+            Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
+            None,
+            cancel_token,
+        )
+        .with_uia_inspector(Arc::new(crate::computer_use::uia::MockUiaInspector::new()))
+        .with_window_override("DirectX 3D Game", "game.exe");
+
+        let res = agent.run("Interact with custom canvas").await;
+        assert_eq!(
+            res,
+            TaskStatus::Completed(Some("Interacted via Screenshot fallback".into()))
+        );
+
+        let logs = agent.get_audit_log();
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0].observation_mode, "Screenshot");
+        // Because UIA reported unsupported across the 2 steps before Finish, screenshot capture was invoked twice
+        assert_eq!(*executor.capture_calls.lock().unwrap(), 2);
     }
 }

@@ -4,6 +4,7 @@ pub mod action;
 pub mod agent_loop;
 pub mod executor;
 pub mod gemini_vision;
+pub mod uia;
 
 pub use action::{
     map_normalized_to_physical, map_normalized_to_virtual, map_physical_to_normalized,
@@ -16,8 +17,11 @@ pub use agent_loop::{
 };
 pub use executor::{ComputerUseExecutor, HeldInputs, MockComputerUseExecutor, ScreenCapture};
 pub use gemini_vision::GeminiVisionComputerUseModelClient;
+pub use uia::{MockUiaInspector, Observation, UiaInspector, UiaNode, UiaTreeObservation};
 
 #[cfg(windows)]
 pub use agent_loop::WindowsPlatformSecurityInspector;
 #[cfg(windows)]
 pub use executor::WindowsComputerUseExecutor;
+#[cfg(windows)]
+pub use uia::WindowsUiaInspector;

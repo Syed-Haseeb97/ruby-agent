@@ -571,6 +571,7 @@ pub struct MockComputerUseExecutor {
     pub held_inputs: Arc<Mutex<HeldInputs>>,
     pub canned_capture: Arc<Mutex<Option<ScreenCapture>>>,
     pub release_calls: Arc<Mutex<usize>>,
+    pub capture_calls: Arc<Mutex<usize>>,
 }
 
 impl Default for MockComputerUseExecutor {
@@ -583,6 +584,7 @@ impl Default for MockComputerUseExecutor {
             held_inputs: Arc::new(Mutex::new(HeldInputs::default())),
             canned_capture: Arc::new(Mutex::new(None)),
             release_calls: Arc::new(Mutex::new(0)),
+            capture_calls: Arc::new(Mutex::new(0)),
         }
     }
 }
@@ -603,6 +605,7 @@ impl MockComputerUseExecutor {
 #[async_trait]
 impl ComputerUseExecutor for MockComputerUseExecutor {
     async fn capture_screen(&self) -> Result<ScreenCapture, ActionError> {
+        *self.capture_calls.lock().unwrap() += 1;
         if let Some(canned) = self.canned_capture.lock().unwrap().clone() {
             return Ok(canned);
         }

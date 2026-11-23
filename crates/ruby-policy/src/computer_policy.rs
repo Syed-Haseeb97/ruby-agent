@@ -47,6 +47,12 @@ pub const DENYLISTED_WINDOW_KEYWORDS: &[&str] = &[
     "fidelity",
     "vanguard",
     "charles schwab",
+    "stripe",
+    "revolut",
+    "wise.com",
+    "crypto.com",
+    "kraken",
+    "wire transfer",
 ];
 
 pub fn is_window_denylisted(title: &str, process_name: &str) -> bool {
@@ -167,6 +173,15 @@ mod tests {
             "chrome.exe"
         ));
         assert!(is_window_denylisted("PayPal: Summary - Edge", "msedge.exe"));
+        assert!(is_window_denylisted(
+            "Stripe Checkout - Chrome",
+            "chrome.exe"
+        ));
+        assert!(is_window_denylisted(
+            "Revolut | Personal - Chrome",
+            "chrome.exe"
+        ));
+        assert!(is_window_denylisted("Kraken Exchange", "brave.exe"));
         assert!(is_window_denylisted(
             "Windows Security",
             "securityhealthsystray.exe"

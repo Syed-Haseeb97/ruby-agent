@@ -20,6 +20,7 @@ use tracing::{info, warn};
 use super::action::ComputerAction;
 use super::agent_loop::{ComputerUseModelClient, StepRecord};
 use super::executor::ScreenCapture;
+use super::uia::Observation;
 
 pub struct GeminiVisionComputerUseModelClient {
     pub primary_model: String,
@@ -97,72 +98,27 @@ impl GeminiVisionComputerUseModelClient {
             "Could not parse ComputerAction from response: {trimmed}"
         ))
     }
-}
 
-#[async_trait]
-impl ComputerUseModelClient for GeminiVisionComputerUseModelClient {
-    async fn propose_action(
+    async fn execute_gemini_or_fallback(
         &self,
-        goal: &str,
-        step: usize,
-        step_history: &[StepRecord],
-        screen: &ScreenCapture,
+        gemini_payload: &serde_json::Value,
+        openai_messages: &[serde_json::Value],
     ) -> Result<ComputerAction, String> {
-        let b64_jpeg = BASE64.encode(&screen.jpeg_bytes);
-
-        let system_instruction = format!(
-            "You are Ruby's autonomous Computer Use agent operating on a {w}x{h} display. \
-            Goal: \"{goal}\". Current step: {step}. \
-            Return ONLY a valid single JSON action representing the next action. \
-            Supported actions: click(x, y, button), double_click(x, y), move(x, y), drag(start_x, start_y, end_x, end_y), \
-            type_text(text, press_enter), press_key(key), hotkey(keys), wait(ms), finish(result), fail(reason).",
-            w = screen.width,
-            h = screen.height,
-        );
-
-        let history_summary = if step_history.is_empty() {
-            "No previous steps taken.".to_string()
-        } else {
-            let last_3: Vec<String> = step_history
-                .iter()
-                .rev()
-                .take(3)
-                .map(|s| format!("Step {}: {} -> {}", s.step, s.action_type, s.status))
-                .collect();
-            format!("Recent steps:\n{}", last_3.join("\n"))
-        };
-
-        let payload = json!({
-            "contents": [
-                {
-                    "parts": [
-                        { "text": format!("{system_instruction}\n\n{history_summary}\n\nWhat is your next action?") },
-                        {
-                            "inline_data": {
-                                "mime_type": "image/jpeg",
-                                "data": b64_jpeg
-                            }
-                        }
-                    ]
-                }
-            ],
-            "generationConfig": {
-                "response_mime_type": "application/json"
-            }
-        });
-
-        // 1. Try Primary model (gemini-3.8-flash)
+        // 1. Try Primary model
         if let Some(key) = &self.api_key {
             let base = self
                 .base_url
                 .clone()
                 .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1beta".to_string());
-            let url = format!(
-                "{base}/models/{}:generateContent?key={key}",
-                self.primary_model
-            );
+            let url = format!("{base}/models/{}:generateContent", self.primary_model);
 
-            let primary_res = self.client.post(&url).json(&payload).send().await;
+            let primary_res = self
+                .client
+                .post(&url)
+                .header("x-goog-api-key", key)
+                .json(gemini_payload)
+                .send()
+                .await;
             match primary_res {
                 Ok(resp) if resp.status().is_success() => {
                     if let Ok(body) = resp.json::<serde_json::Value>().await {
@@ -188,13 +144,16 @@ impl ComputerUseModelClient for GeminiVisionComputerUseModelClient {
                 }
             }
 
-            // 2. Try Fallback model (gemini-3-flash-preview)
+            // 2. Try Fallback model
             info!("Falling back to secondary model: {}", self.fallback_model);
-            let fallback_url = format!(
-                "{base}/models/{}:generateContent?key={key}",
-                self.fallback_model
-            );
-            let fallback_res = self.client.post(&fallback_url).json(&payload).send().await;
+            let fallback_url = format!("{base}/models/{}:generateContent", self.fallback_model);
+            let fallback_res = self
+                .client
+                .post(&fallback_url)
+                .header("x-goog-api-key", key)
+                .json(gemini_payload)
+                .send()
+                .await;
             match fallback_res {
                 Ok(resp) if resp.status().is_success() => {
                     if let Ok(body) = resp.json::<serde_json::Value>().await {
@@ -237,15 +196,7 @@ impl ComputerUseModelClient for GeminiVisionComputerUseModelClient {
             );
             let openai_payload = json!({
                 "model": "auto",
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            { "type": "text", "text": system_instruction },
-                            { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{b64_jpeg}") } }
-                        ]
-                    }
-                ],
+                "messages": openai_messages,
                 "response_format": { "type": "json_object" }
             });
 
@@ -278,6 +229,190 @@ impl ComputerUseModelClient for GeminiVisionComputerUseModelClient {
                 "All primary and secondary Gemini models failed, and allow_third_party_fallback is false"
                     .to_string(),
             )
+        }
+    }
+}
+
+fn format_history_summary(step_history: &[StepRecord]) -> String {
+    if step_history.is_empty() {
+        "No previous steps taken.".to_string()
+    } else {
+        let last_3: Vec<String> = step_history
+            .iter()
+            .rev()
+            .take(3)
+            .map(|s| {
+                format!(
+                    "Step {}: {} [{}] -> {}",
+                    s.step, s.action_type, s.observation_mode, s.status
+                )
+            })
+            .collect();
+        format!("Recent steps:\n{}", last_3.join("\n"))
+    }
+}
+
+#[async_trait]
+impl ComputerUseModelClient for GeminiVisionComputerUseModelClient {
+    async fn propose_action(
+        &self,
+        goal: &str,
+        step: usize,
+        step_history: &[StepRecord],
+        screen: &ScreenCapture,
+    ) -> Result<ComputerAction, String> {
+        let b64_jpeg = BASE64.encode(&screen.jpeg_bytes);
+
+        let system_instruction = format!(
+            "You are Ruby's autonomous Computer Use agent operating on a {w}x{h} display. \
+            Goal: \"{goal}\". Current step: {step}. \
+            Return ONLY a valid single JSON action representing the next action. \
+            Supported actions: click(x, y, button), double_click(x, y), move(x, y), drag(start_x, start_y, end_x, end_y), \
+            type_text(text, press_enter), press_key(key), hotkey(keys), wait(ms), finish(result), fail(reason).",
+            w = screen.width,
+            h = screen.height,
+        );
+
+        let history_summary = format_history_summary(step_history);
+        let prompt_text =
+            format!("{system_instruction}\n\n{history_summary}\n\nWhat is your next action?");
+
+        let gemini_payload = json!({
+            "contents": [
+                {
+                    "parts": [
+                        { "text": prompt_text },
+                        {
+                            "inline_data": {
+                                "mime_type": "image/jpeg",
+                                "data": b64_jpeg
+                            }
+                        }
+                    ]
+                }
+            ],
+            "generationConfig": {
+                "response_mime_type": "application/json"
+            }
+        });
+
+        let openai_messages = vec![json!({
+            "role": "user",
+            "content": [
+                { "type": "text", "text": prompt_text },
+                { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{b64_jpeg}") } }
+            ]
+        })];
+
+        self.execute_gemini_or_fallback(&gemini_payload, &openai_messages)
+            .await
+    }
+
+    async fn propose_action_with_observation(
+        &self,
+        goal: &str,
+        step: usize,
+        step_history: &[StepRecord],
+        observation: &Observation,
+    ) -> Result<ComputerAction, String> {
+        match observation {
+            Observation::Screenshot(screen) => {
+                self.propose_action(goal, step, step_history, screen).await
+            }
+            Observation::Uia(uia) => {
+                let system_instruction = format!(
+                    "You are Ruby's autonomous Computer Use agent operating via Windows UI Automation.\n\
+                    Window Title: \"{win}\"\n\
+                    Process: \"{proc}\"\n\
+                    Goal: \"{goal}\". Current step: {step}.\n\n\
+                    Active Window Control Tree:\n{tree}\n\n\
+                    Return ONLY a valid single JSON action representing the next action.\n\
+                    Supported actions: click(x, y, button), double_click(x, y), move(x, y), drag(start_x, start_y, end_x, end_y), \
+                    type_text(text, press_enter), press_key(key), hotkey(keys), wait(ms), finish(result), fail(reason).",
+                    win = uia.window_title,
+                    proc = uia.process_name,
+                    tree = uia.formatted_tree,
+                );
+
+                let history_summary = format_history_summary(step_history);
+                let prompt_text = format!(
+                    "{system_instruction}\n\n{history_summary}\n\nWhat is your next action?"
+                );
+
+                let gemini_payload = json!({
+                    "contents": [
+                        {
+                            "parts": [
+                                { "text": prompt_text }
+                            ]
+                        }
+                    ],
+                    "generationConfig": {
+                        "response_mime_type": "application/json"
+                    }
+                });
+
+                let openai_messages = vec![json!({
+                    "role": "user",
+                    "content": prompt_text
+                })];
+
+                self.execute_gemini_or_fallback(&gemini_payload, &openai_messages)
+                    .await
+            }
+            Observation::Hybrid { uia, screenshot } => {
+                let b64_jpeg = BASE64.encode(&screenshot.jpeg_bytes);
+                let system_instruction = format!(
+                    "You are Ruby's autonomous Computer Use agent operating on a {w}x{h} display with UI Automation context.\n\
+                    Window Title: \"{win}\"\n\
+                    Process: \"{proc}\"\n\
+                    Goal: \"{goal}\". Current step: {step}.\n\n\
+                    Active Window Control Tree:\n{tree}\n\n\
+                    Return ONLY a valid single JSON action representing the next action.\n\
+                    Supported actions: click(x, y, button), double_click(x, y), move(x, y), drag(start_x, start_y, end_x, end_y), \
+                    type_text(text, press_enter), press_key(key), hotkey(keys), wait(ms), finish(result), fail(reason).",
+                    w = screenshot.width,
+                    h = screenshot.height,
+                    win = uia.window_title,
+                    proc = uia.process_name,
+                    tree = uia.formatted_tree,
+                );
+
+                let history_summary = format_history_summary(step_history);
+                let prompt_text = format!(
+                    "{system_instruction}\n\n{history_summary}\n\nWhat is your next action?"
+                );
+
+                let gemini_payload = json!({
+                    "contents": [
+                        {
+                            "parts": [
+                                { "text": prompt_text },
+                                {
+                                    "inline_data": {
+                                        "mime_type": "image/jpeg",
+                                        "data": b64_jpeg
+                                    }
+                                }
+                            ]
+                        }
+                    ],
+                    "generationConfig": {
+                        "response_mime_type": "application/json"
+                    }
+                });
+
+                let openai_messages = vec![json!({
+                    "role": "user",
+                    "content": [
+                        { "type": "text", "text": prompt_text },
+                        { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{b64_jpeg}") } }
+                    ]
+                })];
+
+                self.execute_gemini_or_fallback(&gemini_payload, &openai_messages)
+                    .await
+            }
         }
     }
 }
@@ -340,5 +475,72 @@ mod tests {
         assert!(res.is_err());
         let err = res.unwrap_err();
         assert!(err.contains("allow_third_party_fallback is false"));
+    }
+
+    #[tokio::test]
+    async fn test_gemini_vision_uia_observation_and_header_auth() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server_url = format!("http://127.0.0.1:{port}");
+
+        let server_task = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = socket.read(&mut buf).await.unwrap();
+            let req_str = String::from_utf8_lossy(&buf[..n]).to_string();
+
+            // Verify header authentication and no key in request line
+            assert!(req_str.contains("x-goog-api-key: test-secret-key-12345"));
+            assert!(!req_str.split("\r\n").next().unwrap().contains("?key="));
+            // Verify UIA tree text was included in payload
+            assert!(req_str.contains("Active Window Control Tree"));
+            assert!(req_str.contains("Untitled - Notepad"));
+
+            let mock_gemini_response = json!({
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                { "text": r#"{"action":"click","x":120,"y":240,"button":"Left"}"# }
+                            ]
+                        }
+                    }
+                ]
+            });
+            let body = serde_json::to_string(&mock_gemini_response).unwrap();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
+
+        let client = GeminiVisionComputerUseModelClient::new(
+            "gemini-3.8-flash",
+            "gemini-3-flash-preview",
+            Some("test-secret-key-12345".to_string()),
+            false,
+        )
+        .with_base_url(&server_url);
+
+        let uia_obs = crate::computer_use::uia::UiaTreeObservation::new(
+            "Untitled - Notepad".into(),
+            "notepad.exe".into(),
+            crate::computer_use::uia::UiaNode::new("Notepad Root", "Window"),
+        );
+        let obs = Observation::Uia(uia_obs);
+
+        let action = client
+            .propose_action_with_observation("Click file menu", 1, &[], &obs)
+            .await
+            .unwrap();
+
+        server_task.await.unwrap();
+        assert_eq!(action.action_type_str(), "click");
+        assert_eq!(action.coordinates(), Some((120, 240)));
     }
 }
