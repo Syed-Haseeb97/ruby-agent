@@ -1,41 +1,66 @@
-# Checkpoint 6 — Part C: Security Completeness, Fuzzing Matrix & Unsafe Inventory
+# Checkpoint 6 — Part C: Security Completeness, Property Tests & Unsafe Inventory
 
-**Date**: 2026-11-19  
-**Status**: COMPLETE (local-only, CI not run)
+**Date**: 2026-11-19 (Updated 2026-11-23)  
+**Status**: COMPLETE (local execution; supply-chain checks run)
 
 ---
 
-## 1. Security Tools Audit: `cargo audit` & `cargo deny`
+## 1. Security Tools Audit: `cargo-deny` & `cargo-audit`
 
-### 1.1 Command Outputs
-```bash
-cargo audit --version
-error: no such command: `audit`
+Portable prebuilt binaries were placed in `D:\tools\` (`cargo-deny.exe` v0.22.0, `cargo-audit.exe` v0.23.0) and executed against the repository.
 
-cargo deny --version
-error: no such command: `deny`
+### 1.1 `cargo-deny check` Output
+Command: `D:\tools\cargo-deny.exe check`
 ```
+warning[duplicate]: found 3 duplicate entries for crate 'base64'
+...
+error[vulnerability]: Stack overflow in `Url::origin()` on nested `blob:` URLs
+    ┌─ D:\projects\ruby-agent/Cargo.lock:438:1
+    │
+438 │ url 2.5.8 registry+https://github.com/rust-lang/crates.io-index
+    │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ security vulnerability detected
+    │
+    ├ ID: RUSTSEC-2026-0592
+    ├ Advisory: https://rustsec.org/advisories/RUSTSEC-2026-0592
+    ├ Solution: Upgrade to >=2.5.9 (try `cargo update -p url`)
+advisories FAILED, bans ok, licenses ok, sources ok
+```
+Exit code: `1`
 
-### 1.2 Offline Configuration & CI Integration
-Neither tool is installed in the local Windows offline development environment.
-Per instructions:
-1. Created offline configuration `deny.toml` (vulnerability: deny, unmaintained: warn, wildcards: deny, approved licenses list).
-2. Created offline configuration `.cargo/audit.toml` (advisories severity threshold: low, unmaintained/unsound: deny).
-3. Added both security audit steps to `.github/workflows/ci.yml` so they execute automatically in CI when remote pushes resume.
+### 1.2 `cargo-audit` Output
+Command: `D:\tools\cargo-audit.exe audit --db D:\advisory-db`
+```
+Loaded 1561 security advisories (from D:\advisory-db)
+Scanning Cargo.lock for vulnerabilities (566 crate dependencies)
+Crate:     url
+Version:   2.5.8
+Title:     Stack overflow in `Url::origin()` on nested `blob:` URLs
+Date:      2026-11-20
+ID:        RUSTSEC-2026-0592
+URL:       https://rustsec.org/advisories/RUSTSEC-2026-0592
+Solution:  Upgrade to >=2.5.9 (patched)
+Dependency tree:
+url 2.5.8
+...
+error: 1 vulnerability found!
+```
+Exit code: `1`
+
+**Supply-Chain Finding**: 1 unpatched transitive advisory detected: `RUSTSEC-2026-0592` on `url 2.5.8` (published 2026-11-20). All license checks (`licenses ok`), ban rules (`bans ok`), and source rules (`sources ok`) passed.
 
 ---
 
-## 2. Fuzzing & Property Testing Matrix for All Parsers
+## 2. In-Crate Parser Property Testing Matrix
 
-All parsers are fuzzed against pathological handcrafted inputs and pseudo-random corrupted strings (5,000 iterations each):
+All parsers are tested against pathological handcrafted inputs and pseudo-random strings (5,000 iterations each) in property test suites:
 
-| Target Parser | Implementation / Scope | Test Suite Location | Iterations & Vectors | Status |
+| Target Parser | Implementation / Scope | Test Suite Location | Iterations & Vectors | Classification |
 |---|---|---|---|---|
-| **Gemini Response Parser** | `ruby_gemini::chat_client::parse_json_emotion` | `crates/ruby-core/tests/fuzz_parsers_matrix.rs:43` | 14 pathological vectors + 5,000 random strings | VERIFIED |
-| **Emotion Parser** | `ruby_core::chat::parse_emotion_response` | `crates/ruby-core/tests/fuzz_parsers_matrix.rs:43` | XML emotion tags, markdown fences, empty tags + 5,000 random strings | VERIFIED |
-| **Vision Action Parser** | `ruby_actions::computer_use::gemini_vision::GeminiVisionComputerUseModelClient::parse_action_response` | `crates/ruby-core/tests/fuzz_parsers_matrix.rs:72` | Malformed coords, invalid keys, non-JSON markdown + 5,000 random strings | VERIFIED |
-| **MCP JSON-RPC Parser** | `ruby_mcp::JsonRpcResponse` line deserialization | `crates/ruby-core/tests/fuzz_parsers_matrix.rs:107` | Partial JSON-RPC, invalid types, oversized buffers + 5,000 random strings | VERIFIED |
-| **Telegram Update Parser** | `ruby_remote::telegram::TelegramAdapter::process_update` | `crates/ruby-remote/tests/fuzz_telegram_grammar.rs:130` | Malformed update IDs, group chat bypass, missing message fields + 5,000 random strings | VERIFIED |
+| **Gemini Response Parser** | `ruby_gemini::chat_client::parse_json_emotion` | `crates/ruby-core/tests/fuzz_parsers_matrix.rs:43` | 14 pathological vectors + 5,000 random strings | property-test |
+| **Emotion Parser** | `ruby_core::chat::parse_emotion_response` | `crates/ruby-core/tests/fuzz_parsers_matrix.rs:43` | XML emotion tags, markdown fences, empty tags + 5,000 random strings | property-test |
+| **Vision Action Parser** | `ruby_actions::computer_use::gemini_vision::GeminiVisionComputerUseModelClient::parse_action_response` | `crates/ruby-core/tests/fuzz_parsers_matrix.rs:72` | Malformed coords, invalid keys, non-JSON markdown + 5,000 random strings | property-test |
+| **MCP JSON-RPC Parser** | `ruby_mcp::JsonRpcResponse` line deserialization | `crates/ruby-core/tests/fuzz_parsers_matrix.rs:107` | Partial JSON-RPC, invalid types, oversized buffers + 5,000 random strings | property-test |
+| **Telegram Update Parser** | `ruby_remote::telegram::TelegramAdapter::process_update` | `crates/ruby-remote/tests/fuzz_telegram_grammar.rs:130` | Malformed update IDs, group chat bypass, missing message fields + 5,000 random strings | property-test |
 
 ---
 
@@ -49,9 +74,9 @@ Implementation: `crates/ruby-core/src/logging.rs:298` (`test_proptest_secret_red
   - Unicode whitespace injections (`\u{00A0}`, `\u{2000}`, `\u{2003}`, `\u{2009}`, `\u{3000}`).
   - Target classes: Google Gemini API keys (`AIza...`), GitHub PATs (`ghp_...`), OpenAI/Anthropic keys (`sk-...`), FreeLLMAPI keys (`freellmapi-...`).
 - **Assertion**:
-  - Zero raw tokens leak into sanitized output (`assert!(!clean.contains(...))`).
+  - Zero raw tokens leak into sanitized output.
   - Redaction marker `[REDACTED]` is strictly present in every output.
-- **Result**: `1 passed; 0 failed; finished in 0.04s`.
+- **Result**: `1 passed; 0 failed`.
 
 ---
 
@@ -68,7 +93,7 @@ Complete inventory written to `docs/UNSAFE_INVENTORY.md`.
 
 Every `#[tauri::command]` in `crates/ruby-desktop/src/commands.rs`:
 
-| Command Name | Arguments | Caller | State Mutated | Policy Check | Confirmation Required? | Test Verification |
+| Command Name | Arguments | Caller | State Mutated | Policy Check | Confirmation Required? | Test Coverage |
 |---|---|---|---|---|---|---|
 | `get_orb_state` | `State<AppState>` | Frontend Orb | None (Read) | None (Local query) | No | `commands::tests::test_orb_state` |
 | `set_orb_state` | `AppHandle, State<AppState>, OrbVisualState` | Frontend Orb | `AppState.orb_state` | None (UI display) | No | `commands::tests::test_orb_state` |
@@ -105,3 +130,9 @@ Every `#[tauri::command]` in `crates/ruby-desktop/src/commands.rs`:
 | `get_recent_logs` | `State<AppState>, Option<String>, usize` | Console UI | None (Read) | Global secret redaction | No | `commands::voice_live_tests::test_observability_redacted_logger_and_metrics_ipc` |
 | `get_system_metrics` | `State<AppState>` | Console UI | None (Read) | Telemetry snapshot | No | `commands::voice_live_tests::test_observability_redacted_logger_and_metrics_ipc` |
 | `delete_recordings` | `State<AppState>, Option<String>` | Console UI | Disk recordings purged | Confirmation required | Yes (6-digit CSPRNG code) | `commands::voice_live_tests::test_console_ipc_delete_recordings_requires_confirmation_then_deletes` |
+
+---
+
+## 6. What Was NOT Done
+- **No Binary LLVM Fuzzing**: Parser "fuzz" suites are in-crate property tests running deterministic/proptest loops; they are not LLVM libFuzzer/AFL coverage-guided fuzzers.
+- **Supply-Chain Failure Recorded**: `cargo-deny` and `cargo-audit` were executed locally and reported 1 advisory: `RUSTSEC-2026-0592` in `url v2.5.8`. It is not claimed that supply-chain checks are clean.

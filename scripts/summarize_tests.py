@@ -12,6 +12,30 @@ from collections import defaultdict
 from pathlib import Path
 
 def parse_cargo_test_output(raw_text: str):
+    # Check for hard failure markers
+    exit_code_match = re.search(r"PROCESS_EXIT_CODE\s*=\s*(\d+)", raw_text)
+    if exit_code_match:
+        exit_code = int(exit_code_match.group(1))
+        if exit_code != 0:
+            print(f"[FATAL] Non-zero process exit code detected: {exit_code}", file=sys.stderr)
+            sys.exit(1)
+
+    if "error[" in raw_text:
+        print("[FATAL] Compilation / compiler diagnostic 'error[' detected in raw test output!", file=sys.stderr)
+        sys.exit(1)
+
+    if "panicked" in raw_text:
+        print("[FATAL] Test panic 'panicked' detected in raw test output!", file=sys.stderr)
+        sys.exit(1)
+
+    # Check for test FAILED marker before parsing
+    if re.search(r"\bFAILED\b", raw_text):
+        # We allow checking inside stats, but if any line has '... FAILED' or 'failures:', flag it
+        failed_lines = [l for l in raw_text.splitlines() if re.search(r"\.\.\. FAILED\b", l) or "failures:" in l]
+        if failed_lines:
+            print(f"[FATAL] Test failures detected in raw test output:\n" + "\n".join(failed_lines), file=sys.stderr)
+            sys.exit(1)
+
     stats = defaultdict(lambda: {"passed": 0, "failed": 0, "ignored": 0, "tests": []})
     
     curr_crate = "unknown"
@@ -98,7 +122,9 @@ def main():
         if not sys.stdin.isatty():
             raw = sys.stdin.read()
         else:
-            default_path = Path("docs/TEST_RUN_RAW.txt")
+            default_path = Path("docs/evidence/CP6/workspace_test_raw.txt")
+            if not default_path.exists():
+                default_path = Path("docs/TEST_RUN_RAW.txt")
             if default_path.exists():
                 with open(default_path, "rb") as f:
                     data = f.read()
@@ -111,6 +137,11 @@ def main():
                 sys.exit(1)
                 
     stats = parse_cargo_test_output(raw)
+    total_failed = sum(st["failed"] for st in stats.values())
+    if total_failed > 0:
+        print(f"[FATAL] {total_failed} tests failed!", file=sys.stderr)
+        sys.exit(1)
+
     md_content = generate_markdown_summary(stats)
     
     out_path = Path("docs/TEST_SUMMARY.md")

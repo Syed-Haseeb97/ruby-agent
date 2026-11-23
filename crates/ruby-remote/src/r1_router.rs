@@ -593,4 +593,50 @@ mod tests {
         );
         assert!(final_task[0].result.as_ref().unwrap().contains("calc.exe"));
     }
+
+    #[test]
+    fn test_r1_router_pr_query_variations() {
+        let policy = Arc::new(DefaultSecurityPolicy::new(vec![]));
+        let executor = Arc::new(AllowlistedActionExecutor);
+        let confirmation_mgr = ConfirmationManager::new();
+        let handler = PolicyGatedCommandHandler::new(policy, executor, confirmation_mgr);
+
+        // 1. Natural language without explicit repo
+        let res1 = handler.evaluate_instruction("check open PRs on my repo");
+        match res1 {
+            PolicyDecision::Allowed(LocalAction::GhPrList { repo, .. }) => assert_eq!(repo, None),
+            other => panic!("Expected Allowed(GhPrList {{ repo: None }}), got {:?}", other),
+        }
+
+        // 2. Case-insensitive prefix and "in my repo"
+        let res2 = handler.evaluate_instruction("check open prs in my repo");
+        match res2 {
+            PolicyDecision::Allowed(LocalAction::GhPrList { repo, .. }) => assert_eq!(repo, None),
+            other => panic!("Expected Allowed(GhPrList {{ repo: None }}), got {:?}", other),
+        }
+
+        // 3. Natural language with explicit repo
+        let res3 = handler.evaluate_instruction("check open PRs my-org/custom-repo");
+        match res3 {
+            PolicyDecision::Allowed(LocalAction::GhPrList { repo, .. }) => {
+                assert_eq!(repo, Some("my-org/custom-repo".to_string()))
+            }
+            other => panic!("Expected Allowed(GhPrList with repo), got {:?}", other),
+        }
+
+        // 4. CLI commands: gh pr list and pr list
+        let res4 = handler.evaluate_instruction("gh pr list");
+        match res4 {
+            PolicyDecision::Allowed(LocalAction::GhPrList { repo, .. }) => assert_eq!(repo, None),
+            other => panic!("Expected Allowed(GhPrList {{ repo: None }}), got {:?}", other),
+        }
+
+        let res5 = handler.evaluate_instruction("pr list org/repo");
+        match res5 {
+            PolicyDecision::Allowed(LocalAction::GhPrList { repo, .. }) => {
+                assert_eq!(repo, Some("org/repo".to_string()))
+            }
+            other => panic!("Expected Allowed(GhPrList with repo), got {:?}", other),
+        }
+    }
 }

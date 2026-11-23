@@ -20,8 +20,8 @@ Generated automatically by `scripts/summarize_tests.py` from raw test execution 
 | `ruby-platform` | 18 | 0 | 0 | 18 | PASSED |
 | `ruby-policy` | 24 | 0 | 0 | 24 | PASSED |
 | `ruby-prompt-injection-matrix` | 10 | 0 | 0 | 10 | PASSED |
-| `ruby-remote` | 10 | 0 | 0 | 10 | PASSED |
+| `ruby-remote` | 11 | 0 | 0 | 11 | PASSED |
 | `ruby-remote (mock_telegram_tests)` | 29 | 0 | 0 | 29 | PASSED |
 | `ruby-voice` | 8 | 0 | 0 | 8 | PASSED |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **GRAND TOTAL** | **310** | **0** | **0** | **310** | **ALL PASSED** |
+| **GRAND TOTAL** | **311** | **0** | **0** | **311** | **ALL PASSED** |
