@@ -348,6 +348,18 @@ pub fn run() {
             let cu_active_goal = Arc::clone(&cu_active_goal_setup);
             let vl_manager = Arc::clone(&vl_manager_setup);
             let bg_supervisor_thread = Arc::clone(&bg_supervisor_setup);
+
+            let handle_for_bg = app_handle.clone();
+            bg_supervisor_setup.set_event_callback(Arc::new(move |id, status, output| {
+                let _ = handle_for_bg.emit(
+                    "background_task_event",
+                    serde_json::json!({
+                        "id": id.to_string(),
+                        "status": format!("{:?}", status),
+                        "output": output,
+                    }),
+                );
+            }));
             let seq_counter_cb = Arc::clone(&seq_counter_setup);
             let orb_state_cb = Arc::clone(&orb_state_setup);
             let seq_counter_thread = Arc::clone(&seq_counter_setup);

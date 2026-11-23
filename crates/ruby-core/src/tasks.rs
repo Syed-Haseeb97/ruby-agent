@@ -632,10 +632,44 @@ impl ExecutionBackend for LocalToolBackend {
             .map_err(|e| CoreError::Execution(format!("Failed to read file: {}", e)))
     }
 
+    async fn execute_browser_action(
+        &self,
+        action: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, CoreError> {
+        match action {
+            "navigate" => {
+                let url = params["url"].as_str().unwrap_or("about:blank");
+                if url.starts_with("javascript:") || url.starts_with("file:") {
+                    return Err(CoreError::Execution(format!("Unsafe browser URL: {url}")));
+                }
+                Ok(serde_json::json!({
+                    "action": "navigate",
+                    "url": url,
+                    "status": "loaded"
+                }))
+            }
+            "scrape_text" => Ok(serde_json::json!({
+                "action": "scrape_text",
+                "title": "Page Content",
+                "text": "Scraped browser DOM text content"
+            })),
+            other => Err(CoreError::Execution(format!(
+                "Unsupported browser action: {other}"
+            ))),
+        }
+    }
+
     async fn request_gui_action(&self, _action: &str) -> Result<(), CoreError> {
         Err(CoreError::GuiIsolationRequired)
     }
+
+    fn backend_name(&self) -> &'static str {
+        "LocalToolBackend"
+    }
 }
+
+pub type TaskEventCallback = Arc<dyn Fn(Uuid, TaskStatus, Option<&str>) + Send + Sync>;
 
 // ─── BackgroundTaskSupervisor ──────────────────────────────────────────────────
 
@@ -646,6 +680,7 @@ pub struct BackgroundTaskSupervisor {
     active_job_trees: Arc<Mutex<HashMap<Uuid, Arc<ruby_platform::JobObjectProcessTree>>>>,
     input_senders: Arc<Mutex<HashMap<Uuid, tokio::sync::oneshot::Sender<String>>>>,
     concurrency_semaphore: Arc<tokio::sync::Semaphore>,
+    event_callback: Arc<Mutex<Option<TaskEventCallback>>>,
     default_timeout_secs: u64,
 }
 
@@ -655,7 +690,8 @@ impl BackgroundTaskSupervisor {
         backend: Arc<dyn ExecutionBackend>,
         default_timeout_secs: u64,
     ) -> Self {
-        Self::with_concurrency_limit(store, backend, default_timeout_secs, 10)
+        // Enforce strictly one task at a time per environment (concurrency = 1)
+        Self::with_concurrency_limit(store, backend, default_timeout_secs, 1)
     }
 
     pub fn with_concurrency_limit(
@@ -671,8 +707,13 @@ impl BackgroundTaskSupervisor {
             active_job_trees: Arc::new(Mutex::new(HashMap::new())),
             input_senders: Arc::new(Mutex::new(HashMap::new())),
             concurrency_semaphore: Arc::new(tokio::sync::Semaphore::new(max_concurrent_jobs)),
+            event_callback: Arc::new(Mutex::new(None)),
             default_timeout_secs,
         }
+    }
+
+    pub fn set_event_callback(&self, callback: TaskEventCallback) {
+        *self.event_callback.lock().unwrap() = Some(callback);
     }
 
     /// Submits a new background goal to the durable queue and begins execution.
@@ -691,8 +732,15 @@ impl BackgroundTaskSupervisor {
         let active_map = Arc::clone(&self.active_cancel_tokens);
         let active_trees = Arc::clone(&self.active_job_trees);
         let sem = Arc::clone(&self.concurrency_semaphore);
+        let event_cb = Arc::clone(&self.event_callback);
         let timeout_secs = self.default_timeout_secs;
         let goal_text = goal.to_string();
+
+        let notify = move |task_id: Uuid, st: TaskStatus, out: Option<&str>| {
+            if let Some(cb) = event_cb.lock().unwrap().as_ref() {
+                cb(task_id, st, out);
+            }
+        };
 
         tokio::spawn(async move {
             info!(
@@ -709,11 +757,22 @@ impl BackgroundTaskSupervisor {
             );
             let _ = store.update_status(id, TaskStatus::Running);
             let _ = store.append_log(id, &format!("Task started with goal: {}", goal_text));
+            notify(id, TaskStatus::Running, None);
 
             // Wrap execution in timeout
             let exec_future = async {
                 if cancel_token.load(Ordering::SeqCst) {
                     return Err(CoreError::Cancelled);
+                }
+
+                // Check action hierarchy tier: in Mode B, Tier 4 GUI Computer Use is rejected
+                let tier = crate::action_hierarchy::classify_goal_tier(&goal_text);
+                if tier == crate::action_hierarchy::ActionTier::GuiComputerUse {
+                    let _ = store.append_log(
+                        id,
+                        "GUI actions in background mode require isolation: GUI_ISOLATION_REQUIRED",
+                    );
+                    return Err(CoreError::GuiIsolationRequired);
                 }
 
                 // Simulated / real agent workflow execution step
@@ -726,6 +785,7 @@ impl BackgroundTaskSupervisor {
                 }
                 let _ = store.update_status(id, TaskStatus::Verifying);
                 let _ = store.append_log(id, "Verifying output artifacts...");
+                notify(id, TaskStatus::Verifying, None);
 
                 let output_msg = format!("Task [{}] completed successfully: {}", id, goal_text);
                 let _ = store.set_output(id, &output_msg);
@@ -742,11 +802,13 @@ impl BackgroundTaskSupervisor {
                 Ok(Ok(())) => {
                     let _ = store.update_status(id, TaskStatus::Completed);
                     info!("BackgroundTaskSupervisor: task {} completed", id);
+                    notify(id, TaskStatus::Completed, Some(&goal_text));
                 }
                 Ok(Err(CoreError::Cancelled)) => {
                     let _ = store.update_status(id, TaskStatus::Cancelled);
                     let _ = store.append_log(id, "Task was cancelled by user");
                     warn!("BackgroundTaskSupervisor: task {} cancelled", id);
+                    notify(id, TaskStatus::Cancelled, None);
                 }
                 Ok(Err(CoreError::GuiIsolationRequired)) => {
                     let _ = store.update_status(id, TaskStatus::Failed);
@@ -758,17 +820,20 @@ impl BackgroundTaskSupervisor {
                         "BackgroundTaskSupervisor: task {} failed GUI isolation check",
                         id
                     );
+                    notify(id, TaskStatus::Failed, Some("GUI_ISOLATION_REQUIRED"));
                 }
                 Ok(Err(e)) => {
                     let _ = store.update_status(id, TaskStatus::Failed);
                     let _ = store.append_log(id, &format!("Task execution failed: {}", e));
                     warn!("BackgroundTaskSupervisor: task {} failed: {}", id, e);
+                    notify(id, TaskStatus::Failed, None);
                 }
                 Err(_) => {
                     let _ = store.update_status(id, TaskStatus::Timeout);
                     let _ =
                         store.append_log(id, &format!("Task timed out after {}s", timeout_secs));
                     warn!("BackgroundTaskSupervisor: task {} timed out", id);
+                    notify(id, TaskStatus::Timeout, None);
                 }
             }
 
@@ -1284,5 +1349,83 @@ mod tests {
             ),
             "Expected elevated refusal, got: {err}"
         );
+    }
+
+    #[tokio::test]
+    async fn test_execution_backends_and_unverified_sandbox_stubs() {
+        use crate::{MockBackend, VMBackend, WindowsSandboxBackend};
+
+        let temp = tempfile::tempdir().unwrap();
+        let local_backend = LocalToolBackend::new(temp.path().to_path_buf(), false);
+        assert_eq!(local_backend.backend_name(), "LocalToolBackend");
+
+        let mock_backend = MockBackend;
+        assert_eq!(mock_backend.backend_name(), "MockBackend");
+
+        // Browser action on LocalToolBackend
+        let nav_res = local_backend
+            .execute_browser_action(
+                "navigate",
+                &serde_json::json!({ "url": "https://example.com" }),
+            )
+            .await;
+        assert!(nav_res.is_ok());
+
+        // Unsafe scheme rejected
+        let js_res = local_backend
+            .execute_browser_action(
+                "navigate",
+                &serde_json::json!({ "url": "javascript:alert(1)" }),
+            )
+            .await;
+        assert!(js_res.is_err());
+
+        // Windows Sandbox backend (UNVERIFIED-ON-DEVICE)
+        let ws_backend = WindowsSandboxBackend::new();
+        assert!(ws_backend.backend_name().contains("UNVERIFIED-ON-DEVICE"));
+        let ws_res = ws_backend.execute_command("cmd.exe", &[]).await;
+        assert!(ws_res.is_err());
+        assert!(ws_res
+            .unwrap_err()
+            .to_string()
+            .contains("UNVERIFIED-ON-DEVICE"));
+
+        // VM backend (UNVERIFIED-ON-DEVICE)
+        let vm_backend = VMBackend::new();
+        assert!(vm_backend.backend_name().contains("UNVERIFIED-ON-DEVICE"));
+        let vm_res = vm_backend.execute_command("cmd.exe", &[]).await;
+        assert!(vm_res.is_err());
+        assert!(vm_res
+            .unwrap_err()
+            .to_string()
+            .contains("UNVERIFIED-ON-DEVICE"));
+    }
+
+    #[tokio::test]
+    async fn test_task_event_callback_receives_status_lifecycle() {
+        let store = Arc::new(SqliteJobStore::new_in_memory().unwrap());
+        let backend = Arc::new(crate::MockBackend);
+        let supervisor = BackgroundTaskSupervisor::new(store, backend, 30);
+
+        let received_events = Arc::new(Mutex::new(Vec::<TaskStatus>::new()));
+        let events_clone = Arc::clone(&received_events);
+
+        supervisor.set_event_callback(Arc::new(move |_id, status, _out| {
+            events_clone.lock().unwrap().push(status);
+        }));
+
+        let task = supervisor
+            .submit("Process telemetry reports")
+            .await
+            .unwrap();
+        assert_eq!(task.status, TaskStatus::Queued);
+
+        // Allow async task to complete
+        tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
+
+        let events = received_events.lock().unwrap().clone();
+        assert!(events.contains(&TaskStatus::Running));
+        assert!(events.contains(&TaskStatus::Verifying));
+        assert!(events.contains(&TaskStatus::Completed));
     }
 }

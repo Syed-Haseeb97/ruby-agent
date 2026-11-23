@@ -5,6 +5,7 @@
 //! Enforces: GUI requests in background mode return `GUI_ISOLATION_REQUIRED`.
 //! Task states are kept strictly separate from the Orb emotion enum.
 
+pub mod action_hierarchy;
 pub mod chat;
 pub mod doctor;
 pub mod logging;
@@ -12,6 +13,8 @@ pub mod metrics;
 pub mod tasks;
 pub mod tts;
 pub mod voice_live;
+
+pub use action_hierarchy::{classify_goal_tier, ActionHierarchyResolver, ActionStep, ActionTier};
 
 pub use doctor::{DiagnosticItem, DiagnosticStatus, DoctorReport, RubyDoctor};
 pub use logging::{LogEntry, RedactedJsonLogger};
@@ -121,9 +124,21 @@ pub trait ExecutionBackend: Send + Sync {
     async fn execute_command(&self, cmd: &str, args: &[String]) -> Result<String, CoreError>;
     async fn write_file(&self, path: &str, contents: &[u8]) -> Result<(), CoreError>;
     async fn read_file(&self, path: &str) -> Result<Vec<u8>, CoreError>;
+    async fn execute_browser_action(
+        &self,
+        action: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, CoreError> {
+        let _ = (action, params);
+        Err(CoreError::Execution(format!(
+            "Browser action '{}' not supported on this backend",
+            action
+        )))
+    }
     async fn request_gui_action(&self, _action: &str) -> Result<(), CoreError> {
         Err(CoreError::GuiIsolationRequired)
     }
+    fn backend_name(&self) -> &'static str;
 }
 
 /// Mock backend for offline CI tests.
@@ -141,6 +156,103 @@ impl ExecutionBackend for MockBackend {
 
     async fn read_file(&self, _path: &str) -> Result<Vec<u8>, CoreError> {
         Ok(b"Mock file contents".to_vec())
+    }
+
+    async fn execute_browser_action(
+        &self,
+        action: &str,
+        _params: &serde_json::Value,
+    ) -> Result<serde_json::Value, CoreError> {
+        Ok(serde_json::json!({
+            "status": "mock_success",
+            "action": action,
+            "title": "Mock Page Title",
+            "content": "Mock browser content for offline testing"
+        }))
+    }
+
+    fn backend_name(&self) -> &'static str {
+        "MockBackend"
+    }
+}
+
+/// Future Windows Sandbox execution backend.
+/// Labeled UNVERIFIED-ON-DEVICE: enforces that real container isolation
+/// is never claimed until verified on physical Windows 11 hardware with Windows Sandbox enabled.
+#[derive(Default)]
+pub struct WindowsSandboxBackend {
+    pub enabled: bool,
+}
+
+impl WindowsSandboxBackend {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[async_trait]
+impl ExecutionBackend for WindowsSandboxBackend {
+    async fn execute_command(&self, _cmd: &str, _args: &[String]) -> Result<String, CoreError> {
+        Err(CoreError::Execution(
+            "WindowsSandboxBackend: Windows Sandbox feature is not enabled or provisioned (UNVERIFIED-ON-DEVICE)".to_string(),
+        ))
+    }
+
+    async fn write_file(&self, _path: &str, _contents: &[u8]) -> Result<(), CoreError> {
+        Err(CoreError::Execution(
+            "WindowsSandboxBackend: Container filesystem not mapped (UNVERIFIED-ON-DEVICE)"
+                .to_string(),
+        ))
+    }
+
+    async fn read_file(&self, _path: &str) -> Result<Vec<u8>, CoreError> {
+        Err(CoreError::Execution(
+            "WindowsSandboxBackend: Container filesystem not mapped (UNVERIFIED-ON-DEVICE)"
+                .to_string(),
+        ))
+    }
+
+    fn backend_name(&self) -> &'static str {
+        "WindowsSandboxBackend (UNVERIFIED-ON-DEVICE)"
+    }
+}
+
+/// Future Hyper-V / MicroVM execution backend.
+/// Labeled UNVERIFIED-ON-DEVICE: stubbed behind the common ExecutionBackend trait.
+#[derive(Default)]
+pub struct VMBackend {
+    pub vm_id: Option<String>,
+}
+
+impl VMBackend {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[async_trait]
+impl ExecutionBackend for VMBackend {
+    async fn execute_command(&self, _cmd: &str, _args: &[String]) -> Result<String, CoreError> {
+        Err(CoreError::Execution(
+            "VMBackend: Virtual Machine isolation instance not provisioned (UNVERIFIED-ON-DEVICE)"
+                .to_string(),
+        ))
+    }
+
+    async fn write_file(&self, _path: &str, _contents: &[u8]) -> Result<(), CoreError> {
+        Err(CoreError::Execution(
+            "VMBackend: VM filesystem share not mounted (UNVERIFIED-ON-DEVICE)".to_string(),
+        ))
+    }
+
+    async fn read_file(&self, _path: &str) -> Result<Vec<u8>, CoreError> {
+        Err(CoreError::Execution(
+            "VMBackend: VM filesystem share not mounted (UNVERIFIED-ON-DEVICE)".to_string(),
+        ))
+    }
+
+    fn backend_name(&self) -> &'static str {
+        "VMBackend (UNVERIFIED-ON-DEVICE)"
     }
 }
 

@@ -85,7 +85,8 @@ export const ConsoleView: React.FC = () => {
   } | null>(null);
   const [cuConfirmCodeInput, setCuConfirmCodeInput] = useState("");
 
-  // Milestone M5: Background Tasks (Mode B) State
+  // Milestone M5: Background Tasks (Mode B) State & Mode Switch
+  const [activeOperatorMode, setActiveOperatorMode] = useState<"live" | "background">("live");
   const [bgGoal, setBgGoal] = useState("");
   const [bgJobs, setBgJobs] = useState<
     Array<{
@@ -376,12 +377,28 @@ export const ConsoleView: React.FC = () => {
     let unlistenCuStart: (() => void) | undefined;
     let unlistenCuStop: (() => void) | undefined;
     let unlistenToolConf: (() => void) | undefined;
+    let unlistenBgEvent: (() => void) | undefined;
 
     listen<string>("console_notice", (event) => {
       setNotice(event.payload);
       setTimeout(() => setNotice(null), 8000);
     }).then((un) => {
       unlistenNotice = un;
+    });
+
+    listen<{ id: string; status: string; output: string | null }>(
+      "background_task_event",
+      (ev) => {
+        const payload = ev.payload;
+        if (payload.status === "Completed") {
+          setNotice(`Background task [${payload.id.slice(0, 8)}] completed: ${payload.output || "Done"}`);
+        } else if (payload.status === "Failed") {
+          setNotice(`Background task [${payload.id.slice(0, 8)}] failed: ${payload.output || "Execution error"}`);
+        }
+        fetchBgJobs();
+      }
+    ).then((un) => {
+      unlistenBgEvent = un;
     });
 
     listen<string>("toast_notification", (event) => {
@@ -428,6 +445,7 @@ export const ConsoleView: React.FC = () => {
       unlistenCuStart?.();
       unlistenCuStop?.();
       unlistenToolConf?.();
+      unlistenBgEvent?.();
     };
   }, []);
 
@@ -992,7 +1010,78 @@ export const ConsoleView: React.FC = () => {
           </div>
         </section>
 
+        {/* Milestone M5 Mode Switcher: Live Operator (Mode A) vs Background Tasks (Mode B) */}
+        <div
+          data-testid="mode-switcher"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            backgroundColor: "#FFFFFF",
+            border: "1px solid #C8C2B5",
+            borderRadius: "9999px",
+            padding: "4px 8px",
+          }}
+        >
+          <div style={{ display: "flex", gap: "6px" }}>
+            <button
+              type="button"
+              data-testid="mode-a-tab"
+              onClick={() => setActiveOperatorMode("live")}
+              style={{
+                borderRadius: "9999px",
+                padding: "6px 18px",
+                border: "none",
+                backgroundColor: activeOperatorMode === "live" ? "#16181D" : "transparent",
+                color: activeOperatorMode === "live" ? "#F5F3EE" : "#5F626A",
+                fontFamily: "'Geist', sans-serif",
+                fontSize: "13px",
+                fontWeight: 500,
+                cursor: "pointer",
+                transition: "all 0.15s ease",
+              }}
+            >
+              Live Operator (Mode A)
+            </button>
+            <button
+              type="button"
+              data-testid="mode-b-tab"
+              onClick={() => setActiveOperatorMode("background")}
+              style={{
+                borderRadius: "9999px",
+                padding: "6px 18px",
+                border: "none",
+                backgroundColor: activeOperatorMode === "background" ? "#16181D" : "transparent",
+                color: activeOperatorMode === "background" ? "#F5F3EE" : "#5F626A",
+                fontFamily: "'Geist', sans-serif",
+                fontSize: "13px",
+                fontWeight: 500,
+                cursor: "pointer",
+                transition: "all 0.15s ease",
+              }}
+            >
+              Background Tasks (Mode B)
+            </button>
+          </div>
+          <div
+            style={{
+              fontFamily: "'Geist Mono', monospace",
+              fontSize: "11px",
+              color: "#5F626A",
+              paddingRight: "8px",
+              textTransform: "uppercase",
+            }}
+          >
+            {activeOperatorMode === "live"
+              ? cuIsActing
+                ? "ACTIVE: MODE A OPERATOR"
+                : "MODE A IDLE"
+              : "MODE B SUPERVISOR (ZERO CURSOR HIJACK)"}
+          </div>
+        </div>
+
         {/* Milestone M4 Live Computer Use (Mode A) Section */}
+        {activeOperatorMode === "live" && (
         <section
           style={{
             backgroundColor: "#FFFFFF",
@@ -1558,8 +1647,10 @@ export const ConsoleView: React.FC = () => {
             )}
           </div>
         </section>
+        )}
 
         {/* Milestone M5: Mode B Background Tasks Panel */}
+        {activeOperatorMode === "background" && (
         <section
           style={{
             backgroundColor: "#FFFFFF",
@@ -1597,7 +1688,7 @@ export const ConsoleView: React.FC = () => {
                   backgroundColor: "#FFFFFF",
                 }}
               >
-                ● Mode B Supervisor
+                MODE B SUPERVISOR
               </span>
               <h2
                 style={{
@@ -1896,6 +1987,7 @@ export const ConsoleView: React.FC = () => {
             </div>
           )}
         </section>
+        )}
 
         {/* Orb Expression Preview Panel */}
         <section
