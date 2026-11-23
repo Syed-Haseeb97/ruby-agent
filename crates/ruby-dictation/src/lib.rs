@@ -3,6 +3,7 @@
 //! single-pass multimodal Gemini 3.8 Flash cleanup -> SendInput Unicode/paste.
 
 pub mod engine;
+pub mod stt_engine;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,10 @@ use thiserror::Error;
 use ts_rs::TS;
 
 pub use engine::SystemDictationEngine;
+pub use stt_engine::{
+    FallbackSttChain, GeminiSttEngine, OfflineModelInfo, OfflineWhisperSttEngine, SttEngine,
+    WHISPER_BASE_EN_INFO, WHISPER_TINY_EN_INFO,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DictationCue {

@@ -39,6 +39,7 @@ pub struct ScreenRecordingConfig {
     pub segment_seconds: u32,
     pub denylist: Vec<String>,
     pub ffmpeg_binary: PathBuf,
+    pub audio_enabled: bool,
 }
 
 impl Default for ScreenRecordingConfig {
@@ -60,6 +61,7 @@ impl Default for ScreenRecordingConfig {
             segment_seconds: 10,
             denylist: Vec::new(),
             ffmpeg_binary: PathBuf::from("ffmpeg"),
+            audio_enabled: false, // Video-only by default per privacy requirements
         }
     }
 }
@@ -111,11 +113,21 @@ impl ScreenRecorder {
         crate::computer_use::get_all_visible_windows_info()
     }
 
-    /// Builds the hardened ffmpeg argument vector: strictly video-only (-an) with optional segmenting.
+    /// Builds the hardened ffmpeg argument vector: strictly video-only (-an by default) with optional segmenting.
     pub fn build_ffmpeg_args(
         framerate: u32,
         segment_seconds: u32,
         output_path: &Path,
+    ) -> Vec<String> {
+        Self::build_ffmpeg_args_with_audio(framerate, segment_seconds, output_path, false)
+    }
+
+    /// Builds the ffmpeg argument vector with explicit audio opt-in support.
+    pub fn build_ffmpeg_args_with_audio(
+        framerate: u32,
+        segment_seconds: u32,
+        output_path: &Path,
+        audio_enabled: bool,
     ) -> Vec<String> {
         let mut args = vec![
             "-y".to_string(),
@@ -125,12 +137,16 @@ impl ScreenRecorder {
             framerate.to_string(),
             "-i".to_string(),
             "desktop".to_string(),
-            "-an".to_string(), // Strictly disable audio capture
+        ];
+        if !audio_enabled {
+            args.push("-an".to_string()); // Strictly disable audio capture by default
+        }
+        args.extend(vec![
             "-c:v".to_string(),
             "libx264".to_string(),
             "-pix_fmt".to_string(),
             "yuv420p".to_string(),
-        ];
+        ]);
         if segment_seconds > 0 {
             args.extend(vec![
                 "-f".to_string(),
@@ -176,10 +192,11 @@ impl ScreenRecorder {
         let output_path = self.config.output_dir.join(filename);
 
         // 3. Launch ffmpeg process
-        let ffmpeg_args = Self::build_ffmpeg_args(
+        let ffmpeg_args = Self::build_ffmpeg_args_with_audio(
             self.config.framerate,
             self.config.segment_seconds,
             &output_path,
+            self.config.audio_enabled,
         );
         let mut cmd = std::process::Command::new(&self.config.ffmpeg_binary);
         cmd.args(&ffmpeg_args);
@@ -317,6 +334,18 @@ mod tests {
     }
 
     #[test]
+    fn test_ffmpeg_args_audio_toggle() {
+        let path = Path::new("test.mp4");
+        // Default video-only: -an present
+        let video_only_args = ScreenRecorder::build_ffmpeg_args_with_audio(30, 10, path, false);
+        assert!(video_only_args.contains(&"-an".to_string()));
+
+        // Explicit audio enabled: -an absent
+        let audio_args = ScreenRecorder::build_ffmpeg_args_with_audio(30, 10, path, true);
+        assert!(!audio_args.contains(&"-an".to_string()));
+    }
+
+    #[test]
     fn test_screen_recording_confirmation_flow_and_denylist_guard() {
         let temp = tempdir().unwrap();
         let fake_bin = temp.path().join("fake_ffmpeg.bat");
@@ -328,6 +357,7 @@ mod tests {
             segment_seconds: 10,
             denylist: vec!["CustomBank".into()],
             ffmpeg_binary: fake_bin,
+            audio_enabled: false,
         };
 
         let confirmations = Arc::new(UnifiedConfirmationManager::new());
@@ -409,6 +439,7 @@ mod tests {
             segment_seconds: 10,
             denylist: vec!["SensitiveBank".into()],
             ffmpeg_binary: fake_bin,
+            audio_enabled: false,
         };
 
         let confirmations = Arc::new(UnifiedConfirmationManager::new());
@@ -459,6 +490,7 @@ mod tests {
             segment_seconds: 10,
             denylist: vec![],
             ffmpeg_binary: PathBuf::from("ffmpeg"),
+            audio_enabled: false,
         };
         let confirmations = Arc::new(UnifiedConfirmationManager::new());
         let recorder = ScreenRecorder::new(config, confirmations.clone());
@@ -510,6 +542,7 @@ mod tests {
             segment_seconds: 10,
             denylist: vec![],
             ffmpeg_binary: fake_bin,
+            audio_enabled: false,
         };
 
         let confirmations = Arc::new(UnifiedConfirmationManager::new());

@@ -4,11 +4,11 @@ Generated automatically by `scripts/summarize_tests.py` from raw test execution 
 
 | Target / Crate | Passed | Failed | Ignored | Total | Status |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| `ruby-actions` | 50 | 0 | 0 | 50 | PASSED |
+| `ruby-actions` | 51 | 0 | 0 | 51 | PASSED |
 | `ruby-config` | 3 | 0 | 0 | 3 | PASSED |
 | `ruby-core` | 86 | 0 | 0 | 86 | PASSED |
-| `ruby-desktop` | 17 | 0 | 0 | 17 | PASSED |
-| `ruby-dictation` | 11 | 0 | 0 | 11 | PASSED |
+| `ruby-desktop` | 18 | 0 | 0 | 18 | PASSED |
+| `ruby-dictation` | 15 | 0 | 0 | 15 | PASSED |
 | `ruby-e2e-scenarios` | 6 | 0 | 0 | 6 | PASSED |
 | `ruby-fuzz-action-grammar` | 2 | 0 | 0 | 2 | PASSED |
 | `ruby-fuzz-parsers-matrix` | 3 | 0 | 0 | 3 | PASSED |
@@ -22,6 +22,6 @@ Generated automatically by `scripts/summarize_tests.py` from raw test execution 
 | `ruby-prompt-injection-matrix` | 14 | 0 | 0 | 14 | PASSED |
 | `ruby-remote` | 14 | 0 | 0 | 14 | PASSED |
 | `ruby-remote (mock_telegram_tests)` | 30 | 0 | 0 | 30 | PASSED |
-| `ruby-voice` | 12 | 0 | 0 | 12 | PASSED |
+| `ruby-voice` | 14 | 0 | 0 | 14 | PASSED |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **GRAND TOTAL** | **355** | **0** | **0** | **355** | **ALL PASSED** |
+| **GRAND TOTAL** | **363** | **0** | **0** | **363** | **ALL PASSED** |

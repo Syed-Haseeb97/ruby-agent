@@ -13,7 +13,8 @@ pub use capture::{AudioSource, CpalAudioCapture, MockAudioSource, MockAudioTrack
 pub use tts::{EdgeTtsEngine, GeminiTtsEngine, WindowsSpeechTtsEngine};
 pub use vad::{frame_rms, trim_silence_vad};
 pub use wake_word::{
-    DisabledWakeWordDetector, MockWakeWordDetector, WakeWordDetector, WakeWordState,
+    DisabledWakeWordDetector, MockWakeWordDetector, OnnxWakeWordDetector, WakeWordDetector,
+    WakeWordState,
 };
 pub use wav::encode_wav_16k_mono;
 

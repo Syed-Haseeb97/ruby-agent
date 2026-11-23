@@ -11,6 +11,8 @@ export interface AppConfigPayload {
   voice_enabled: boolean;
   voice_model: string;
   voice_session_limit_minutes: number;
+  wake_word_enabled?: boolean;
+  offline_stt_enabled?: boolean;
 }
 
 interface SaveConfigResult {
@@ -34,6 +36,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
     voice_enabled: false,
     voice_model: "gemini-2.5-flash",
     voice_session_limit_minutes: 10,
+    wake_word_enabled: false,
+    offline_stt_enabled: false,
   });
 
   const [rootsInput, setRootsInput] = useState("D:\\projects");
@@ -249,7 +253,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
             </div>
 
             {/* Screen Recording */}
-            <div className="flex items-center justify-between py-2">
+            <div className="flex items-center justify-between py-2 border-b border-[#C8C2B5]/50">
               <div>
                 <span className="text-sm font-semibold text-[#16181D]">
                   Screen Recording (FFmpeg)
@@ -263,6 +267,44 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 aria-label="Enable Screen Recording"
                 checked={config.recording_enabled}
                 onChange={(e) => handleToggleDangerous("recording_enabled", e.target.checked)}
+                className="w-4 h-4 accent-[#16181D]"
+              />
+            </div>
+
+            {/* Wake Word Detection */}
+            <div className="flex items-center justify-between py-2 border-b border-[#C8C2B5]/50">
+              <div>
+                <span className="text-sm font-semibold text-[#16181D]">
+                  Wake Word Detection (ONNX)
+                </span>
+                <p className="text-xs text-[#5F626A]">
+                  Optional continuous hotword listening. Disabled by default.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="Enable Wake Word"
+                checked={config.wake_word_enabled ?? false}
+                onChange={(e) => handleToggleDangerous("wake_word_enabled", e.target.checked)}
+                className="w-4 h-4 accent-[#16181D]"
+              />
+            </div>
+
+            {/* Offline STT Fallback */}
+            <div className="flex items-center justify-between py-2">
+              <div>
+                <span className="text-sm font-semibold text-[#16181D]">
+                  Offline STT Fallback (Whisper)
+                </span>
+                <p className="text-xs text-[#5F626A]">
+                  Local fallback on quota/429. Requires explicit model download & checksum verification.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="Enable Offline STT"
+                checked={config.offline_stt_enabled ?? false}
+                onChange={(e) => handleToggleDangerous("offline_stt_enabled", e.target.checked)}
                 className="w-4 h-4 accent-[#16181D]"
               />
             </div>

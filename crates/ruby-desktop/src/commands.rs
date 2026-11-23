@@ -1042,6 +1042,10 @@ pub struct AppConfigPayload {
     pub voice_enabled: bool,
     pub voice_model: String,
     pub voice_session_limit_minutes: u64,
+    #[serde(default)]
+    pub wake_word_enabled: bool,
+    #[serde(default)]
+    pub offline_stt_enabled: bool,
 }
 
 impl Default for AppConfigPayload {
@@ -1058,6 +1062,8 @@ impl Default for AppConfigPayload {
             voice_enabled: false,
             voice_model: "gemini-2.5-flash".to_string(),
             voice_session_limit_minutes: 10,
+            wake_word_enabled: false,
+            offline_stt_enabled: false,
         }
     }
 }
@@ -1108,10 +1114,12 @@ pub fn save_app_config(
         || (!config.computer_use_dry_run)
         || config.advanced_shell_enabled
         || config.allow_screenshots
-        || config.recording_enabled;
+        || config.recording_enabled
+        || config.wake_word_enabled
+        || config.offline_stt_enabled;
 
     if dangerous_requested && !confirmed.unwrap_or(false) {
-        return Err("Enabling dangerous features (live computer use, advanced shell, screenshots, recording) requires explicit user confirmation.".to_string());
+        return Err("Enabling dangerous features (live computer use, advanced shell, screenshots, recording, wake word, offline STT) requires explicit user confirmation.".to_string());
     }
 
     // 2. Allowed roots validation & warning
@@ -1149,11 +1157,18 @@ pub fn save_app_config(
 
 #[tauri::command]
 pub fn get_secrets_status() -> SecretsStatus {
+    let gemini_set = ruby_gemini::get_api_key_for_slot(ruby_gemini::KeySlot::Dictation).is_some()
+        || ruby_gemini::get_api_key_for_slot(ruby_gemini::KeySlot::General).is_some()
+        || std::env::var("GEMINI_API_KEY").is_ok()
+        || std::env::var("GOOGLE_API_KEY").is_ok();
+    let telegram_set = ruby_remote::key_storage::get_telegram_bot_token().is_some()
+        || std::env::var("TELEGRAM_BOT_TOKEN").is_ok();
+    let elevenlabs_set = std::env::var("ELEVENLABS_API_KEY").is_ok();
+
     SecretsStatus {
-        gemini_api_key_set: std::env::var("GEMINI_API_KEY").is_ok()
-            || std::env::var("GOOGLE_API_KEY").is_ok(),
-        elevenlabs_api_key_set: std::env::var("ELEVENLABS_API_KEY").is_ok(),
-        telegram_bot_token_set: std::env::var("TELEGRAM_BOT_TOKEN").is_ok(),
+        gemini_api_key_set: gemini_set,
+        elevenlabs_api_key_set: elevenlabs_set,
+        telegram_bot_token_set: telegram_set,
     }
 }
 
@@ -1530,6 +1545,21 @@ mod voice_live_tests {
         // With explicit confirmation, it succeeds
         let res_confirmed = save_app_config(cfg, Some(true));
         assert!(res_confirmed.is_ok());
+    }
+
+    #[test]
+    fn test_save_app_config_requires_confirmation_for_wake_word_and_offline_stt() {
+        let cfg_ww = AppConfigPayload {
+            wake_word_enabled: true,
+            ..Default::default()
+        };
+        assert!(save_app_config(cfg_ww, None).is_err());
+
+        let cfg_stt = AppConfigPayload {
+            offline_stt_enabled: true,
+            ..Default::default()
+        };
+        assert!(save_app_config(cfg_stt, None).is_err());
     }
 
     #[test]
