@@ -395,7 +395,8 @@ mod tests {
     }
 
     #[test]
-    fn test_randomized_secret_redaction_1000_cases_with_invisible_characters_and_unicode_whitespace() {
+    fn test_randomized_secret_redaction_1000_cases_with_invisible_characters_and_unicode_whitespace(
+    ) {
         let temp = tempdir().unwrap();
         let logger = RedactedJsonLogger::new(temp.path().to_path_buf());
 

@@ -11,12 +11,14 @@ use crate::state_machine::TaskManager;
 use crate::traits::RemoteCommandHandler;
 use crate::types::{IncomingMessage, RemoteError, TaskState};
 
-static REPO_VALIDATION_REGEX: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$").unwrap()
-});
+static REPO_VALIDATION_REGEX: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$").unwrap());
 
 fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() >= prefix.len() && s.is_char_boundary(prefix.len()) && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+    if s.len() >= prefix.len()
+        && s.is_char_boundary(prefix.len())
+        && s[..prefix.len()].eq_ignore_ascii_case(prefix)
+    {
         Some(&s[prefix.len()..])
     } else {
         None
@@ -26,7 +28,10 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
 fn validate_repo_arg(repo_str: &str) -> Result<Option<String>, String> {
     let mut cleaned = repo_str.trim();
     for prefix in &["on my repo", "in my repo", "on repo", "in repo"] {
-        if cleaned.len() >= prefix.len() && cleaned.is_char_boundary(prefix.len()) && cleaned[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        if cleaned.len() >= prefix.len()
+            && cleaned.is_char_boundary(prefix.len())
+            && cleaned[..prefix.len()].eq_ignore_ascii_case(prefix)
+        {
             cleaned = cleaned[prefix.len()..].trim();
         }
     }
@@ -624,7 +629,10 @@ mod tests {
         let res1 = handler.evaluate_instruction("check open PRs on my repo");
         match res1 {
             PolicyDecision::Allowed(LocalAction::GhPrList { repo, .. }) => assert_eq!(repo, None),
-            other => panic!("Expected Allowed(GhPrList {{ repo: None }}), got {:?}", other),
+            other => panic!(
+                "Expected Allowed(GhPrList {{ repo: None }}), got {:?}",
+                other
+            ),
         }
 
         // 2. Strict case-insensitivity tests
@@ -646,14 +654,20 @@ mod tests {
             PolicyDecision::Allowed(LocalAction::GhPrList { repo, .. }) => {
                 assert_eq!(repo, Some("Syed-Haseeb97/ruby-agent.v2_core".to_string()))
             }
-            other => panic!("Expected Allowed(GhPrList with valid repo), got {:?}", other),
+            other => panic!(
+                "Expected Allowed(GhPrList with valid repo), got {:?}",
+                other
+            ),
         }
 
         // 4. CLI commands: gh pr list and pr list
         let res4 = handler.evaluate_instruction("gh pr list");
         match res4 {
             PolicyDecision::Allowed(LocalAction::GhPrList { repo, .. }) => assert_eq!(repo, None),
-            other => panic!("Expected Allowed(GhPrList {{ repo: None }}), got {:?}", other),
+            other => panic!(
+                "Expected Allowed(GhPrList {{ repo: None }}), got {:?}",
+                other
+            ),
         }
 
         let res5 = handler.evaluate_instruction("PR LIST org/repo");
@@ -687,7 +701,10 @@ mod tests {
                         msg
                     );
                 }
-                other => panic!("Expected Denied for '{}', but got: {:?}", invalid_cmd, other),
+                other => panic!(
+                    "Expected Denied for '{}', but got: {:?}",
+                    invalid_cmd, other
+                ),
             }
         }
     }

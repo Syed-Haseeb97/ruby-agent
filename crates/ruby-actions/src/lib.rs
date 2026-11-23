@@ -856,16 +856,25 @@ mod tests {
     fn test_gh_pr_list_command_argv_isolation() {
         let repo_arg = "owner/repo";
         let cmd = AllowlistedActionExecutor::build_gh_pr_list_command(Some(repo_arg), 10);
-        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
         assert_eq!(cmd.get_program(), "gh");
-        assert_eq!(args, vec!["pr", "list", "--limit", "10", "--repo", "owner/repo"]);
+        assert_eq!(
+            args,
+            vec!["pr", "list", "--limit", "10", "--repo", "owner/repo"]
+        );
         // Verify repo is a single isolated argv element, not shell-interpolated
         assert_eq!(args[4], "--repo");
         assert_eq!(args[5], "owner/repo");
 
         // Verify limit cap (max 30)
         let cmd_capped = AllowlistedActionExecutor::build_gh_pr_list_command(None, 100);
-        let args_capped: Vec<String> = cmd_capped.get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        let args_capped: Vec<String> = cmd_capped
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
         assert_eq!(args_capped, vec!["pr", "list", "--limit", "30"]);
     }
 }
