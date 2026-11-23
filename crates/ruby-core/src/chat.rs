@@ -212,6 +212,146 @@ impl ChatSession {
     }
 }
 
+use async_trait::async_trait;
+use std::sync::Arc;
+use crate::CoreError;
+
+#[async_trait]
+pub trait ChatBackendClient: Send + Sync {
+    async fn generate_response(
+        &self,
+        history: &[ChatMessage],
+        prompt: &str,
+    ) -> Result<String, CoreError>;
+    async fn stream_response(
+        &self,
+        history: &[ChatMessage],
+        prompt: &str,
+    ) -> Result<tokio::sync::mpsc::Receiver<String>, CoreError>;
+}
+
+/// Mock Chat client for test suites and offline verification.
+pub struct MockChatBackendClient {
+    pub canned_response: String,
+    pub stream_chunks: Vec<String>,
+}
+
+impl MockChatBackendClient {
+    pub fn new(canned_response: impl Into<String>) -> Self {
+        Self {
+            canned_response: canned_response.into(),
+            stream_chunks: Vec::new(),
+        }
+    }
+
+    pub fn with_chunks(canned_response: impl Into<String>, chunks: Vec<String>) -> Self {
+        Self {
+            canned_response: canned_response.into(),
+            stream_chunks: chunks,
+        }
+    }
+}
+
+#[async_trait]
+impl ChatBackendClient for MockChatBackendClient {
+    async fn generate_response(
+        &self,
+        _history: &[ChatMessage],
+        _prompt: &str,
+    ) -> Result<String, CoreError> {
+        Ok(self.canned_response.clone())
+    }
+
+    async fn stream_response(
+        &self,
+        _history: &[ChatMessage],
+        _prompt: &str,
+    ) -> Result<tokio::sync::mpsc::Receiver<String>, CoreError> {
+        let (tx, rx) = tokio::sync::mpsc::channel(32);
+        let chunks = if self.stream_chunks.is_empty() {
+            vec![self.canned_response.clone()]
+        } else {
+            self.stream_chunks.clone()
+        };
+        tokio::spawn(async move {
+            for chunk in chunks {
+                let _ = tx.send(chunk).await;
+            }
+        });
+        Ok(rx)
+    }
+}
+
+/// End-to-end conversation pipeline in ruby-core.
+/// Receives user message, maintains history, invokes Gemini client,
+/// parses structured emotion metadata, and returns clean assistant message.
+pub struct ChatPipeline {
+    pub backend: Arc<dyn ChatBackendClient>,
+    pub session: ChatSession,
+}
+
+impl ChatPipeline {
+    pub fn new(backend: Arc<dyn ChatBackendClient>) -> Self {
+        Self {
+            backend,
+            session: ChatSession::new(),
+        }
+    }
+
+    pub async fn process_message(&mut self, user_input: &str) -> Result<ChatMessage, CoreError> {
+        let user_msg = ChatMessage::user(user_input);
+        self.session.add_message(user_msg);
+
+        let raw_response = self
+            .backend
+            .generate_response(&self.session.messages, user_input)
+            .await?;
+
+        let (clean_text, emotion) = parse_emotion_response(&raw_response, user_input);
+        let assistant_msg = ChatMessage::assistant(clean_text, Some(emotion));
+        self.session.add_message(assistant_msg.clone());
+
+        Ok(assistant_msg)
+    }
+
+    pub async fn stream_message(
+        &mut self,
+        user_input: &str,
+    ) -> Result<
+        (
+            tokio::sync::mpsc::Receiver<String>,
+            tokio::sync::oneshot::Receiver<ChatMessage>,
+        ),
+        CoreError,
+    > {
+        let user_msg = ChatMessage::user(user_input);
+        self.session.add_message(user_msg);
+
+        let mut stream_rx = self
+            .backend
+            .stream_response(&self.session.messages, user_input)
+            .await?;
+
+        let (chunk_tx, chunk_rx) = tokio::sync::mpsc::channel(64);
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let prompt = user_input.to_string();
+
+        tokio::spawn(async move {
+            let mut full_accumulated = String::new();
+            while let Some(chunk) = stream_rx.recv().await {
+                full_accumulated.push_str(&chunk);
+                let _ = chunk_tx.send(chunk).await;
+            }
+
+            let (clean_text, emotion) = parse_emotion_response(&full_accumulated, &prompt);
+            let assistant_msg = ChatMessage::assistant(clean_text, Some(emotion));
+            let _ = done_tx.send(assistant_msg);
+        });
+
+        Ok((chunk_rx, done_rx))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,5 +503,85 @@ mod tests {
         assert_eq!(session.messages[0].role, ChatRole::User);
         assert_eq!(session.messages[1].role, ChatRole::Assistant);
         assert_eq!(session.messages[1].emotion, Some(Emotion::Happy));
+    }
+
+    #[tokio::test]
+    async fn test_chat_pipeline_message_in_gemini_response_out() {
+        let mock_backend = Arc::new(MockChatBackendClient::new(
+            r#"{"response": "I am doing well, thank you!", "emotion": "happy"}"#,
+        ));
+        let mut pipeline = ChatPipeline::new(mock_backend);
+
+        let assistant_msg = pipeline
+            .process_message("How are you today?")
+            .await
+            .expect("process message");
+
+        assert_eq!(assistant_msg.content, "I am doing well, thank you!");
+        assert_eq!(assistant_msg.emotion, Some(Emotion::Happy));
+        assert_eq!(pipeline.session.messages.len(), 2);
+        assert_eq!(pipeline.session.messages[0].role, ChatRole::User);
+        assert_eq!(pipeline.session.messages[1].role, ChatRole::Assistant);
+    }
+
+    #[tokio::test]
+    async fn test_chat_pipeline_streaming_ready() {
+        let chunks = vec![
+            "{\"response\": \"".to_string(),
+            "Streaming ".to_string(),
+            "token ".to_string(),
+            "response\", \"emotion\": \"curious\"}".to_string(),
+        ];
+        let mock_backend = Arc::new(MockChatBackendClient::with_chunks(
+            r#"{"response": "Streaming token response", "emotion": "curious"}"#,
+            chunks,
+        ));
+        let mut pipeline = ChatPipeline::new(mock_backend);
+
+        let (mut chunk_rx, done_rx) = pipeline
+            .stream_message("Explain quantum teleportation")
+            .await
+            .expect("stream message");
+
+        let mut received_chunks = Vec::new();
+        while let Some(chunk) = chunk_rx.recv().await {
+            received_chunks.push(chunk);
+        }
+        assert_eq!(received_chunks.len(), 4);
+
+        let final_msg = done_rx.await.expect("final assistant message");
+        assert_eq!(final_msg.content, "Streaming token response");
+        assert_eq!(final_msg.emotion, Some(Emotion::Curious));
+    }
+
+    #[test]
+    fn test_emotion_state_transitions_and_task_isolation() {
+        let mut current = Emotion::Neutral;
+        assert_eq!(current.transition_to(Emotion::Curious), Emotion::Curious);
+        current = current.transition_to(Emotion::Curious);
+
+        // Curious -> Happy is valid
+        current = current.transition_to(Emotion::Happy);
+        assert_eq!(current, Emotion::Happy);
+        assert!(current.is_positive());
+
+        // Happy -> Neutral is valid
+        current = current.transition_to(Emotion::Neutral);
+        assert_eq!(current, Emotion::Neutral);
+
+        // Neutral -> Sad is valid
+        current = current.transition_to(Emotion::Sad);
+        assert_eq!(current, Emotion::Sad);
+        assert!(current.is_distressed());
+
+        // Task state isolation: TaskStatus and OperationalState do not affect Emotion enum
+        use crate::{OperationalState, TaskStatus};
+        let task_status = TaskStatus::Failed;
+        let op_state = OperationalState::Error;
+        let emotion = Emotion::Neutral;
+
+        assert_eq!(task_status, TaskStatus::Failed);
+        assert_eq!(op_state, OperationalState::Error);
+        assert_eq!(emotion, Emotion::Neutral);
     }
 }

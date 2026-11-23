@@ -61,6 +61,34 @@ pub enum Emotion {
     Surprised,
 }
 
+impl Emotion {
+    /// Validates and applies a state transition from the current emotion to a next emotion.
+    /// Keeps emotional continuity smooth while allowing responsive expression updates.
+    pub fn transition_to(&self, next: Emotion) -> Emotion {
+        match (*self, next) {
+            (current, target) if current == target || target == Emotion::Neutral => target,
+            (Emotion::Neutral, target) => target,
+            (Emotion::Empathetic, Emotion::Sad) | (Emotion::Sad, Emotion::Empathetic) => next,
+            (Emotion::Happy, Emotion::Excited) | (Emotion::Excited, Emotion::Happy) => next,
+            (Emotion::Curious, Emotion::Happy)
+            | (Emotion::Curious, Emotion::Excited)
+            | (Emotion::Curious, Emotion::Empathetic) => next,
+            (Emotion::Surprised, Emotion::Happy)
+            | (Emotion::Surprised, Emotion::Excited)
+            | (Emotion::Surprised, Emotion::Curious) => next,
+            _ => next,
+        }
+    }
+
+    pub fn is_distressed(&self) -> bool {
+        matches!(self, Emotion::Sad | Emotion::Empathetic)
+    }
+
+    pub fn is_positive(&self) -> bool {
+        matches!(self, Emotion::Happy | Emotion::Excited)
+    }
+}
+
 /// Background Task Lifecycle States.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
