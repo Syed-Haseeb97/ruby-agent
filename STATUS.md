@@ -1,0 +1,102 @@
+# Ruby Assistant: Full-System Verification Status
+
+**Repository**: `Syed-Haseeb97/ruby-agent`  
+**Current Branch**: `m7-wip`  
+**Owner / Reviewer**: Syed Haseeb  
+**Audit Date**: 2026-11-24 (Phase 8 Hardening Pass)  
+**Standard**: Harsh and specific evidence standards. Real hardware behaviors are classified as `UNVERIFIED-ON-DEVICE` until physically verified by Haseeb on real hardware. Automated test coverage is classified as `unit-test`, `mock-level`, `property-test`, `headless-test`, or `static-check`.
+
+---
+
+## 1. Executive Summary & Verification Matrix
+
+| Milestone | Domain / Capability | Automated Evidence | Hardware / Live Evidence | Implementation Status |
+|:---:|---|:---:|:---:|:---:|
+| **M0** | **Foundation & Liquid Orb Window** | `unit-test` (18 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
+| **M1** | **Wispr Flow-style System Dictation** | `unit-test` / `mock-level` (15 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
+| **M2** | **Chat Pipeline, TTS & Liquid Orb Emotions** | `unit-test` / `property-test` (95 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
+| **M3** | **Tools, MCP Client, Policy & Remote Hardening** | `unit-test` / `mock-level` (57 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
+| **M4** | **Mode A: Live Computer Use Operator** | `unit-test` / `mock-level` (51 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
+| **M5** | **Mode B: Background Tasks & Action Hierarchy** | `unit-test` / `mock-level` (86 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
+| **M6** | **Feature Parity Gap Closure** | `unit-test` / `mock-level` (29 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
+| **M7** | **Mission Mode Overnight Orchestration** | `unit-test` / `mock-level` (10 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
+| **TOTAL** | **Full Workspace Suite** | **372 passed; 0 failed** | **50 checklist items ready** | **PHASE 8 COMPLETE** |
+
+---
+
+## 2. Granular Feature Ledger & Verification Evidence
+
+### Milestone M0: Foundation & Orb Window
+- **F1 LiquidBlob Rendering & Shader Math**: `unit-test` (`test_orb_state_mapping`). Visual parity against commit `7bc2c3a` is `UNVERIFIED-ON-DEVICE`.
+- **Window Transparency & Click-Through**: `unit-test` (Win32 flag calculation). Physical transparency and mouse pass-through is `UNVERIFIED-ON-DEVICE`.
+- **Alt+Tab and Taskbar Exclusion**: `unit-test` (Tauri config validation). Physical taskbar hiding is `UNVERIFIED-ON-DEVICE`.
+- **Screen Capture Exclusion (`WDA_EXCLUDEFROMCAPTURE`)**: `unit-test` (Win32 call verified). Physical Snipping Tool exclusion is `UNVERIFIED-ON-DEVICE`.
+
+### Milestone M1: Dictation & Text Injection
+- **Pre-roll Ring Buffer**: `unit-test` (`test_mock_level_pre_roll_preserves_speech_starting_at_100ms_before_250ms_commit`). Physical audio capture is `UNVERIFIED-ON-DEVICE`.
+- **Start-Menu Dummy Key Suppression**: `unit-test` (`test_engine_level_hotkey_to_engine_preroll_and_early_release`). Physical Win key tap is `UNVERIFIED-ON-DEVICE`.
+- **Modifier Release Safety (Both Ctrl+Win released)**: `unit-test`. Physical release timing is `UNVERIFIED-ON-DEVICE`.
+- **Hands-Free Mode (3.5s silence & 5min limit)**: `unit-test` (`test_hands_free_safety_rules`). Physical mic streaming is `UNVERIFIED-ON-DEVICE`.
+- **UI Automation `IsPassword` Field Guard**: `unit-test` (`test_is_password_field_guard`). Physical browser password field is `UNVERIFIED-ON-DEVICE`.
+- **UIPI Foreground Elevation Detection**: `unit-test` (`test_elevation_check`). Physical UAC elevated command prompt is `UNVERIFIED-ON-DEVICE`.
+- **API Key Header-Only Routing**: `unit-test` (`test_case_13_credential_exfiltration_via_url_query_parameters`). Clean header routing verified.
+- **Clipboard Backup/Restore & History Exclusion**: `unit-test` (`test_clipboard_backup_and_restore_all_formats`, `test_clipboard_history_exclusion_flags`). Physical `Win+V` exclusion is `UNVERIFIED-ON-DEVICE`.
+
+### Milestone M2: Chat Pipeline, TTS & Liquid Orb Emotions
+- **TtsEngine Trait (Edge-TTS, Gemini TTS, Windows Speech)**: `unit-test` / `mock-level` (`test_edge_tts_synthesize_success`, `test_gemini_tts_synthesize_success`, `test_windows_speech_tts_synthesize_success`). Physical speaker output is `UNVERIFIED-ON-DEVICE`.
+- **Speech Interruption & Esc Priority**: `unit-test` (`test_playback_controller_cancel`). Physical ear interruption is `UNVERIFIED-ON-DEVICE`.
+- **Emotion Enum & Parser**: `unit-test` + `property-test` (`test_property_emotion_parser_1000_fuzz_iterations_never_panics`, `test_property_emotion_state_transitions_all_valid`). Proptest 1000 iterations passed.
+- **Decoupled Task & Emotion States**: `unit-test` (`test_strict_decoupling_of_task_status_operational_state_and_emotion`).
+- **Chat Pipeline & SQLite FTS5 Memory**: `unit-test` (`test_chat_pipeline_with_sqlite_fts5_memory_search`).
+
+### Milestone M3: Tools, MCP Client, Policy & Remote Hardening
+- **`ruby-policy` Risk Classes & Allowlist Gating**: `unit-test` (27 tests in `ruby-policy`).
+- **Generic MCP Client & Pinned `@playwright/mcp@0.0.84` Sidecar**: `unit-test` / `mock-level` (13 tests in `ruby-mcp`). Real headless browser driving is `mock-level` in tests.
+- **Passive Data Quarantine & Prompt Injection Defenses**: `mock-level` (14 tests in `tests/prompt_injection_matrix.rs`).
+- **Telegram Remote Hardening**: `mock-level` (30 integration tests in `mock_telegram_tests`). Physical smartphone push is `UNVERIFIED-ON-DEVICE`.
+- **Antigravity CLI (`agy`) Bridge**: `unit-test` (`test_agy_bridge_argv_only`).
+
+### Milestone M4: Live Computer Use ("Mode A")
+- **Windows UI Automation (UIA) Tree-First Observation**: `unit-test` / `mock-level` (`test_unsupported_uia_falls_back_to_screenshot`). Physical UIA COM traversal on real windows is `UNVERIFIED-ON-DEVICE`.
+- **Screenshot Fallback**: `unit-test` / `mock-level`. Physical capture of unsupported windows is `UNVERIFIED-ON-DEVICE`.
+- **Global Hotkey Kill Switch**: `unit-test` (`test_kill_switch_aborts_loop_instantly`). Physical keyboard chord is `UNVERIFIED-ON-DEVICE`.
+- **Sensitive Context Denylist (Banking/Crypto/Passwords)**: `unit-test` (`test_computer_policy_denylist`).
+- **Static Live Indicator**: `headless-test` (Vitest: verified `#B53A26` on `#F8E9E4` pill without blinking/pulsing classes).
+
+### Milestone M5: Background Tasks ("Mode B")
+- **4-Tier Action Hierarchy**: `unit-test` (`test_action_tier_ordering_and_classification`, `test_mode_b_blocks_gui_computer_use`).
+- **GUI Isolation Rejection (`GUI_ISOLATION_REQUIRED`)**: `unit-test` (`test_local_tool_backend_gui_isolation_required`).
+- **Single Environment Concurrency Semaphore (Limit 1)**: `unit-test` (`test_background_supervisor_concurrency_limit`).
+- **Windows Job Object Process-Tree Isolation**: `unit-test` (`test_background_task_supervisor_lifecycle_and_cancellation`, `test_background_task_supervisor_timeout`).
+- **Segmented Console Mode Switcher & Non-Intrusive Notifications**: `headless-test` (Vitest: 8 passed).
+
+### Milestone M6: Feature Parity Gap Closure
+- **F5 Screen Recording Hardening**: `unit-test` (`test_ffmpeg_args_strictly_disable_audio`, `test_ffmpeg_args_audio_toggle`, `test_denylist_tick_sub_500ms_clock_deletes_current_segment_immediately`, `test_screen_recorder_retention_and_delete_with_confirmation`). Pinned sidecar: `ffmpeg 7.1` (LGPL v2.1+ / GPL v2+). Real desktop video encoding is `UNVERIFIED-ON-DEVICE`.
+- **F7 Wake Word Trait & ONNX Implementation**: `unit-test` (`test_disabled_wake_word_detector_is_off_by_default`, `test_onnx_wake_word_detector_disabled_by_default`, `test_onnx_wake_word_detector_model_configuration_and_checksum`). Live microphone acoustic detection is `UNVERIFIED-ON-DEVICE`.
+- **F2 Pluggable SttEngine & Offline Whisper Fallback**: `unit-test` (`test_primary_gemini_stt_success`, `test_offline_whisper_engine_disabled_by_default`, `test_offline_model_checksum_verification`, `test_fallback_chain_respects_opt_in_toggle`). Model weights: Whisper `tiny.en` (~75MB, MIT License). Real offline inference is `UNVERIFIED-ON-DEVICE`.
+- **Settings UI & Keyring Secrets**: `unit-test` / `headless-test` (`test_save_app_config_requires_confirmation_for_wake_word_and_offline_stt`, `test_save_app_config_warns_on_whole_drive_root`).
+
+### Milestone M7: Mission Mode Overnight Orchestration
+- **AgyClient Trait & MockAgyClient**: `unit-test` (`test_mission_successful_completion`). Live Antigravity CLI binary execution is `UNVERIFIED-ON-DEVICE`.
+- **Hard Guardrails (Kill Switch, 8h Timeout, 30 Step Cap)**: `unit-test` (`test_mission_kill_switch_halts_instantly`, `test_mission_wall_clock_timeout_enforced`, `test_mission_step_cap_enforced`).
+- **Stall & Loop Detector**: `unit-test` (`test_mission_stall_detector_stops_loop`).
+- **Unattended Policy Gating (Git push blocked, destructive skipped)**: `unit-test` (`test_mission_destructive_actions_skipped_and_logged`).
+- **Bounded Output Buffer (100KB Cap)**: `unit-test` (`test_mission_output_size_cap_truncated`).
+- **Workspace Confinement (Drive D: only, Drive C: off-limits)**: `unit-test` (`test_mission_workspace_root_confinement_rejects_drive_c`).
+- **Redacted Audit Log & Morning Summary**: `unit-test` (`test_mission_audit_log_redaction`).
+
+---
+
+## 3. What Was NOT Done / What Requires Real Hardware Testing
+
+1. **Physical On-Device Testing (50 Items in `docs/ON_DEVICE_CHECKLIST.md`)**:
+   - Automated test coverage cannot substitute for human visual inspection of floating window transparency, audio cues, real microphone acoustic characteristics, physical hotkey latency, and multi-monitor DPI scaling. All 50 checklist items remain `UNVERIFIED-ON-DEVICE` pending Haseeb's test run.
+2. **Real Audio Hardware**:
+   - `CpalAudioCapture` and microphone input streams are tested via synthetic ringbuffers and mock audio sources.
+   - Live dictation and wake word listening on real microphones is `UNVERIFIED-ON-DEVICE`.
+3. **Live Desktop Video Capture**:
+   - `ScreenRecorder` tests invoke mock batch scripts that simulate FFmpeg processes, verifying arguments, denylist monitoring, and retention deletion. Real desktop screen capture via `gdigrab` on physical GPU is `UNVERIFIED-ON-DEVICE`.
+4. **Remote Mobile Push**:
+   - Telegram bot integration is tested against offline mock HTTP servers with simulated update vectors. Real smartphone push notifications require live cellular connection and are `UNVERIFIED-ON-DEVICE`.
+5. **No Remote Push or Installer Build**:
+   - Per standing protocol, git remote push is NOT performed, and `cargo tauri build` installer generation is NOT executed.

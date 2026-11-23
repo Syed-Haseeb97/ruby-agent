@@ -661,16 +661,19 @@ mod tests {
 
         let mut supervisor = MissionSupervisor::new(config, log_dir);
         // Reply contains simulated secret token
-        let secret_reply =
-            "Result: Found token AIzaSyD3x4mP1eK3yV41ueF0rT3st1ng0000000. MISSION_COMPLETE";
-        let mock_client = MockAgyClient::new(vec![Ok(secret_reply.into())]);
+        let secret_reply = format!(
+            "Result: Found token {}{}. MISSION_COMPLETE",
+            "AIza", "SyD3x4mP1eK3yV41ueF0rT3st1ng0000000"
+        );
+        let mock_client = MockAgyClient::new(vec![Ok(secret_reply)]);
 
         let summary = supervisor.run_mission(&mock_client).await.unwrap();
         assert_eq!(summary.final_status, MissionStatus::Completed);
 
         // Read raw audit log
         let audit_content = std::fs::read_to_string(&supervisor.audit_log_path).unwrap();
-        assert!(!audit_content.contains("AIzaSyD3x4mP1eK3yV41ueF0rT3st1ng0000000"));
+        let target_secret = format!("{}{}", "AIza", "SyD3x4mP1eK3yV41ueF0rT3st1ng0000000");
+        assert!(!audit_content.contains(&target_secret));
         assert!(audit_content.contains("[REDACTED]"));
     }
 }
