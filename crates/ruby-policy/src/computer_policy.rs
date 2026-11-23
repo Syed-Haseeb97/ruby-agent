@@ -313,8 +313,46 @@ mod tests {
 
     #[test]
     fn test_computer_policy_denylist() {
-        assert!(is_window_denylisted("Password Vault", "1password.exe"));
-        assert!(is_window_denylisted("Chase Online Banking", "chrome.exe"));
+        // 1. Process-level denylist checks (credential managers and system tools)
+        assert!(is_window_denylisted("Credentials", "1password.exe"));
+        assert!(is_window_denylisted("My Vault", "keepass.exe"));
+        assert!(is_window_denylisted("Vault", "bitwarden.exe"));
+        assert!(is_window_denylisted("Registry Editor", "regedit.exe"));
+        assert!(is_window_denylisted("Task Manager", "taskmgr.exe"));
+
+        // 2. Title-level keyword denylist checks (financial institutions & auth)
+        assert!(is_window_denylisted(
+            "Chase Online Banking - Personal",
+            "chrome.exe"
+        ));
+        assert!(is_window_denylisted(
+            "Bank of America - Accounts",
+            "msedge.exe"
+        ));
+        assert!(is_window_denylisted(
+            "Fidelity Investments: Portfolio",
+            "firefox.exe"
+        ));
+        assert!(is_window_denylisted(
+            "Windows Security Dashboard",
+            "applicationframehost.exe"
+        ));
+
+        // 3. Custom denylist extension checks
+        let custom = vec!["custom_secret_app".to_string()];
+        assert!(is_window_denylisted_with_custom(
+            "Work App",
+            "custom_secret_app.exe",
+            &custom
+        ));
+
+        // 4. Allowed everyday applications
         assert!(!is_window_denylisted("Untitled - Notepad", "notepad.exe"));
+        assert!(!is_window_denylisted(
+            "main.rs - ruby-agent - Visual Studio Code",
+            "code.exe"
+        ));
+        assert!(!is_window_denylisted("Slack - General", "slack.exe"));
+        assert!(!is_window_denylisted("Calculator", "calc.exe"));
     }
 }

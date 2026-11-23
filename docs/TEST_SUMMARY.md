@@ -17,11 +17,11 @@ Generated automatically by `scripts/summarize_tests.py` from raw test execution 
 | `ruby-gemini` | 34 | 0 | 0 | 34 | PASSED |
 | `ruby-mcp` | 14 | 0 | 0 | 14 | PASSED |
 | `ruby-memory` | 11 | 0 | 0 | 11 | PASSED |
-| `ruby-platform` | 22 | 0 | 0 | 22 | PASSED |
+| `ruby-platform` | 20 | 0 | 0 | 20 | PASSED |
 | `ruby-policy` | 28 | 0 | 0 | 28 | PASSED |
 | `ruby-prompt-injection-matrix` | 14 | 0 | 0 | 14 | PASSED |
 | `ruby-remote` | 14 | 0 | 0 | 14 | PASSED |
 | `ruby-remote (mock_telegram_tests)` | 30 | 0 | 0 | 30 | PASSED |
 | `ruby-voice` | 14 | 0 | 0 | 14 | PASSED |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **GRAND TOTAL** | **381** | **0** | **0** | **381** | **ALL PASSED** |
+| **GRAND TOTAL** | **379** | **0** | **0** | **379** | **ALL PASSED** |

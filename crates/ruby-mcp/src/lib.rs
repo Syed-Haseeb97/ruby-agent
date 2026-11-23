@@ -1498,14 +1498,51 @@ mod tests {
 
     #[test]
     fn test_agy_bridge_argv_only() {
-        // Enforce that Antigravity CLI invocations isolate arguments strictly via argv arrays,
-        // preventing shell injection via cmd.exe /c or sh -c.
-        let args = ["--repo", "owner/repo", "--json"];
-        for arg in &args {
-            assert!(!arg.contains(';'));
-            assert!(!arg.contains('|'));
-            assert!(!arg.contains('&'));
-            assert!(!arg.contains('`'));
+        // Enforce that Antigravity CLI and MCP subprocess invocations isolate arguments
+        // strictly via argv arrays (CreateProcess / execve vector), completely eliminating
+        // shell injection attacks (cmd.exe /c, sh -c, powershell -c).
+        let injection_payloads = [
+            "; calc.exe",
+            "& del /q C:\\*",
+            "| type C:\\Windows\\System32\\drivers\\etc\\hosts",
+            "&& whoami",
+            "`calc`",
+            "$(cat /etc/passwd)",
+            "\"; rm -rf / ; \"",
+        ];
+
+        for payload in &injection_payloads {
+            // Construct client configuration with malicious argument
+            let client = StdioMcpClient::new(
+                "agy".to_string(),
+                vec![
+                    "subagent".to_string(),
+                    "run".to_string(),
+                    payload.to_string(),
+                ],
+                std::collections::HashMap::new(),
+                30,
+            );
+
+            // 1. Program binary must strictly be "agy", never a shell interpreter
+            assert_eq!(client.command, "agy");
+            assert_ne!(client.command, "cmd.exe");
+            assert_ne!(client.command, "powershell.exe");
+            assert_ne!(client.command, "sh");
+            assert_ne!(client.command, "bash");
+
+            // 2. Arguments must be maintained strictly as separate discrete elements
+            assert_eq!(client.args.len(), 3);
+            assert_eq!(client.args[0], "subagent");
+            assert_eq!(client.args[1], "run");
+            assert_eq!(client.args[2], *payload);
+
+            // 3. Command construction using std::process::Command must isolate argv
+            let mut cmd = std::process::Command::new(&client.command);
+            cmd.args(&client.args);
+            let cmd_args: Vec<&std::ffi::OsStr> = cmd.get_args().collect();
+            assert_eq!(cmd_args.len(), 3);
+            assert_eq!(cmd_args[2], std::ffi::OsStr::new(payload));
         }
     }
 }

@@ -729,21 +729,69 @@ mod tests {
 
     #[tokio::test]
     async fn test_kill_switch_aborts_loop_instantly() {
+        // 1. Immediate pre-cancelled test: loop must not execute even 1 step
         let executor = Arc::new(MockComputerUseExecutor::default());
-        let model = Arc::new(MockComputerUseModelClient::new(vec![]));
+        let model = Arc::new(MockComputerUseModelClient::new(vec![
+            ComputerAction::Click {
+                x: 100,
+                y: 100,
+                button: MouseButton::Left,
+            },
+        ]));
         let cancel_token = KillSwitchToken::new();
+        assert!(!cancel_token.is_cancelled());
         cancel_token.cancel(); // Pre-cancelled
+        assert!(cancel_token.is_cancelled());
 
         let agent = ComputerUseAgentLoop::new(
             ComputerUseAgentConfig::default(),
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
             None,
-            cancel_token,
+            cancel_token.clone(),
         );
 
         let res = agent.run("Immediate abort goal").await;
         assert_eq!(res, TaskStatus::Cancelled);
+        // Zero synthetic input actions must have been executed
+        assert_eq!(executor.recorded_actions.lock().unwrap().len(), 0);
+        // Zero audit steps recorded
+        assert_eq!(agent.get_audit_log().len(), 0);
+
+        // 2. Mid-flight cancellation test: trip kill switch dynamically
+        let executor2 = Arc::new(MockComputerUseExecutor::default());
+        let model2 = Arc::new(MockComputerUseModelClient::new(vec![
+            ComputerAction::Click {
+                x: 50,
+                y: 50,
+                button: MouseButton::Left,
+            },
+            ComputerAction::Click {
+                x: 60,
+                y: 60,
+                button: MouseButton::Left,
+            },
+        ]));
+        let cancel_token2 = KillSwitchToken::new();
+        let agent2 = ComputerUseAgentLoop::new(
+            ComputerUseAgentConfig::default(),
+            Arc::clone(&executor2) as Arc<dyn ComputerUseExecutor>,
+            Arc::clone(&model2) as Arc<dyn ComputerUseModelClient>,
+            None,
+            cancel_token2.clone(),
+        );
+
+        // Cancel asynchronously after a slight delay
+        let cancel_clone = cancel_token2.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            cancel_clone.cancel();
+        });
+
+        let res2 = agent2.run("Mid-flight abort goal").await;
+        assert_eq!(res2, TaskStatus::Cancelled);
+        // Held inputs must be cleared on cancellation
+        assert_eq!(*executor2.release_calls.lock().unwrap(), 1);
     }
 
     #[tokio::test]

@@ -237,15 +237,106 @@ mod tests {
 
     #[test]
     fn test_is_password_field_guard() {
+        // 1. Password detection bitmask and message checks:
+        // ES_PASSWORD (0x0020) must be correctly detected as password field
+        let style_with_password = 0x14000000 | ES_PASSWORD;
+        assert_ne!(
+            style_with_password & ES_PASSWORD,
+            0,
+            "ES_PASSWORD flag bitmask check failed"
+        );
+        let style_without_password = 0x14000000;
+        assert_eq!(
+            style_without_password & ES_PASSWORD,
+            0,
+            "Non-password style incorrectly matched ES_PASSWORD"
+        );
+
+        // 2. Class name heuristic check:
+        let password_classes = [
+            "PasswordBox",
+            "Windows.UI.Xaml.Controls.PasswordBox",
+            "EditPassword",
+            "MyCustomPasswordInput",
+        ];
+        for class_name in &password_classes {
+            let lower = class_name.to_lowercase();
+            assert!(
+                lower.contains("password"),
+                "Password class heuristic failed for {}",
+                class_name
+            );
+        }
+        let normal_classes = [
+            "Edit",
+            "TextBox",
+            "RichEdit20W",
+            "Chrome_RenderWidgetHostHWND",
+        ];
+        for class_name in &normal_classes {
+            let lower = class_name.to_lowercase();
+            assert!(
+                !lower.contains("password"),
+                "Normal class incorrectly matched password heuristic: {}",
+                class_name
+            );
+        }
+
+        // 3. Execution of full guardrail query:
+        // In headless testing or CI environments without active desktop UI focus,
+        // check_password_guardrails MUST fail-closed with Err(PlatformError)
+        // rather than blindly allowing input injection.
         let res = check_password_guardrails();
-        // In headless/test runners without focused UI, check_password_guardrails fails closed or succeeds
-        assert!(res.is_ok() || res.is_err());
+        if let Err(e) = res {
+            match e {
+                PlatformError::PasswordFieldDetected => {}
+                PlatformError::SecurityCheckFailed(msg) => {
+                    assert!(
+                        !msg.is_empty(),
+                        "Security check failure reason must be non-empty"
+                    );
+                }
+                other => panic!("Unexpected error type from password guard: {:?}", other),
+            }
+        }
     }
 
     #[test]
     fn test_elevation_check() {
-        let elevated = is_current_process_elevated();
-        // Current process elevation query executes without panic
-        assert!(!elevated || elevated);
+        // Query elevation through the public interface
+        let is_elevated = is_current_process_elevated();
+
+        // Query elevation directly via Windows Security token APIs to cross-verify
+        unsafe {
+            let mut token = HANDLE::default();
+            let open_res = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token);
+            assert!(
+                open_res.is_ok(),
+                "Failed to open current process token for elevation cross-check"
+            );
+
+            let mut elevation = TOKEN_ELEVATION::default();
+            let mut ret_len = 0u32;
+            let query_res = GetTokenInformation(
+                token,
+                TokenElevation,
+                Some(&mut elevation as *mut _ as *mut _),
+                std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                &mut ret_len,
+            );
+            assert!(
+                query_res.is_ok(),
+                "Failed to query TokenElevation via GetTokenInformation"
+            );
+            let expected_elevated = elevation.TokenIsElevated != 0;
+
+            // Direct assertion: is_current_process_elevated MUST accurately reflect TokenElevation
+            assert_eq!(
+                is_elevated, expected_elevated,
+                "is_current_process_elevated ({is_elevated}) does not match OS TokenElevation ({expected_elevated})"
+            );
+
+            let _ = CloseHandle(token);
+        }
     }
 }

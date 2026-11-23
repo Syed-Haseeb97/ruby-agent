@@ -644,6 +644,45 @@ pub async fn start_computer_use_task(
         return Err("Goal cannot be empty".into());
     }
 
+    // 1. Paid dictation-tier Gemini API key ONLY. Fail if no key is present.
+    let api_key = ruby_gemini::get_api_key_for_slot(ruby_gemini::KeySlot::Dictation)
+        .or_else(ruby_gemini::get_dictation_api_key)
+        .ok_or_else(|| {
+            "Computer use requires paid dictation-tier Gemini API key (KeySlot::Dictation), but no key was configured in secure storage or environment.".to_string()
+        })?;
+
+    // 2. Resolve executor. No mock fallback in non-test builds.
+    #[cfg(windows)]
+    let executor: Arc<dyn ruby_actions::computer_use::ComputerUseExecutor> = {
+        Arc::new(ruby_actions::computer_use::WindowsComputerUseExecutor::new(
+            dry_run,
+        ))
+    };
+
+    #[cfg(not(windows))]
+    let executor: Arc<dyn ruby_actions::computer_use::ComputerUseExecutor> = {
+        #[cfg(test)]
+        {
+            Arc::new(ruby_actions::computer_use::MockComputerUseExecutor::default())
+        }
+        #[cfg(not(test))]
+        {
+            return Err("Computer use executor is not supported on non-Windows platforms (no OS executor available).".to_string());
+        }
+    };
+
+    // 3. Resolve model client. No mock fallback in non-test builds.
+    let model_client: Arc<dyn ruby_actions::computer_use::ComputerUseModelClient> = {
+        Arc::new(
+            ruby_actions::computer_use::GeminiVisionComputerUseModelClient::new(
+                "gemini-2.5-flash",
+                api_key,
+                None,
+                dry_run,
+            ),
+        )
+    };
+
     *state.computer_use_active_goal.lock().unwrap() = Some(trimmed.to_string());
 
     // Update orb state to Acting
@@ -669,41 +708,6 @@ pub async fn start_computer_use_task(
             "dry_run": dry_run
         }),
     );
-
-    // Build and spawn ComputerUseAgentLoop
-    let executor: Arc<dyn ruby_actions::computer_use::ComputerUseExecutor> = if dry_run {
-        Arc::new(ruby_actions::computer_use::MockComputerUseExecutor::default())
-    } else {
-        #[cfg(windows)]
-        {
-            Arc::new(ruby_actions::computer_use::WindowsComputerUseExecutor::new(
-                false,
-            ))
-        }
-        #[cfg(not(windows))]
-        {
-            Arc::new(ruby_actions::computer_use::MockComputerUseExecutor::default())
-        }
-    };
-
-    let model_client: Arc<dyn ruby_actions::computer_use::ComputerUseModelClient> = {
-        let key_opt = ruby_gemini::get_api_key_for_slot(ruby_gemini::KeySlot::General)
-            .or_else(ruby_gemini::get_gemini_api_key);
-        if let Some(key) = key_opt {
-            Arc::new(
-                ruby_actions::computer_use::GeminiVisionComputerUseModelClient::new(
-                    "gemini-2.5-flash",
-                    key,
-                    None,
-                    false,
-                ),
-            )
-        } else {
-            Arc::new(ruby_actions::computer_use::MockComputerUseModelClient::new(
-                vec![],
-            ))
-        }
-    };
 
     let kill_switch = Arc::clone(&state.computer_use_kill_switch);
     kill_switch.reset();
@@ -812,91 +816,103 @@ pub async fn start_mission_mode(
         return Err("Mission goal cannot be empty".into());
     }
 
-    let mission_id = format!(
-        "mission-{}",
-        ruby_policy::UnifiedConfirmationManager::generate_secure_code_6_digits()
-    );
-
-    let ruby_paths = ruby_config::RubyPaths::resolve();
-    let log_dir = ruby_paths
-        .workspace_dir
-        .parent()
-        .unwrap_or(std::path::Path::new("."))
-        .join("logs");
-
-    let allowed_roots = vec![
-        ruby_paths.workspace_dir.clone(),
-        std::path::PathBuf::from("D:\\projects"),
-        std::path::PathBuf::from("D:\\"),
-    ];
-
-    let config = ruby_core::mission::MissionConfig {
-        mission_id: mission_id.clone(),
-        goal: trimmed.to_string(),
-        workspace_root: ruby_paths.workspace_dir.clone(),
-        allowed_roots,
-        max_steps: max_steps.unwrap_or(30),
-        max_wall_clock_seconds: max_hours.unwrap_or(8) * 3600,
-        max_output_bytes_per_step: 102400,
-        ..Default::default()
-    };
-
-    state.mission_kill_switch.store(false, Ordering::SeqCst);
-    let mut supervisor = ruby_core::mission::MissionSupervisor::new(config, log_dir);
-
-    // Update orb state to Acting
+    // Mission Mode real process execution requires an AgyClient that spawns `agy` argv-only.
+    // In this codebase, only MockAgyClient exists (library + tests only).
+    // In non-test builds, reject with an explicit not-wired error.
+    #[cfg(not(test))]
     {
-        let mut orb = state.orb_state.lock().unwrap();
-        orb.operational = OperationalState::Acting;
-        orb.emotion = Emotion::Neutral;
-        let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+        let _ = (&app, &state, max_steps, max_hours);
+        Err("Mission Mode is not wired to a live Antigravity CLI process: no real AgyClient (spawning agy argv-only) exists in the codebase (library + tests only).".into())
     }
 
-    let _ = app.emit(
-        "mission_started",
-        serde_json::json!({
-            "mission_id": mission_id,
-            "goal": trimmed
-        }),
-    );
+    #[cfg(test)]
+    {
+        let mission_id = format!(
+            "mission-{}",
+            ruby_policy::UnifiedConfirmationManager::generate_secure_code_6_digits()
+        );
 
-    let summary_ref = Arc::clone(&state.mission_active_summary);
-    let app_clone = app.clone();
-    let state_orb = Arc::clone(&state.orb_state);
-    let seq_counter = Arc::clone(&state.seq_counter);
-    let mission_id_clone = mission_id.clone();
+        let ruby_paths = ruby_config::RubyPaths::resolve();
+        let log_dir = ruby_paths
+            .workspace_dir
+            .parent()
+            .unwrap_or(std::path::Path::new("."))
+            .join("logs");
 
-    tokio::spawn(async move {
-        let mock_client = ruby_core::mission::MockAgyClient::new(vec![
-            Ok("Step 1: Inspecting repository structure. Done.".into()),
-            Ok("Step 2: Verification complete. MISSION_COMPLETE".into()),
-        ]);
+        let allowed_roots = vec![
+            ruby_paths.workspace_dir.clone(),
+            std::path::PathBuf::from("D:\\projects"),
+            std::path::PathBuf::from("D:\\"),
+        ];
 
-        let summary_res = supervisor.run_mission(&mock_client).await;
-        if let Ok(ref s) = summary_res {
-            *summary_ref.lock().unwrap() = Some(s.clone());
+        let config = ruby_core::mission::MissionConfig {
+            mission_id: mission_id.clone(),
+            goal: trimmed.to_string(),
+            workspace_root: ruby_paths.workspace_dir.clone(),
+            allowed_roots,
+            max_steps: max_steps.unwrap_or(30),
+            max_wall_clock_seconds: max_hours.unwrap_or(8) * 3600,
+            max_output_bytes_per_step: 102400,
+            ..Default::default()
+        };
+
+        state.mission_kill_switch.store(false, Ordering::SeqCst);
+        let mut supervisor = ruby_core::mission::MissionSupervisor::new(config, log_dir);
+
+        // Update orb state to Acting
+        {
+            let mut orb = state.orb_state.lock().unwrap();
+            orb.operational = OperationalState::Acting;
+            orb.emotion = Emotion::Neutral;
+            let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+            let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
         }
 
-        let _ = app_clone.emit(
-            "mission_finished",
+        let _ = app.emit(
+            "mission_started",
             serde_json::json!({
-                "mission_id": mission_id_clone,
-                "status": match &summary_res {
-                    Ok(s) => format!("{:?}", s.final_status),
-                    Err(e) => format!("Error: {e}"),
-                }
+                "mission_id": mission_id,
+                "goal": trimmed
             }),
         );
 
-        let mut orb = state_orb.lock().unwrap();
-        orb.operational = OperationalState::Idle;
-        orb.emotion = Emotion::Neutral;
-        let seq = seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = app_clone.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
-    });
+        let summary_ref = Arc::clone(&state.mission_active_summary);
+        let app_clone = app.clone();
+        let state_orb = Arc::clone(&state.orb_state);
+        let seq_counter = Arc::clone(&state.seq_counter);
+        let mission_id_clone = mission_id.clone();
 
-    Ok(mission_id)
+        tokio::spawn(async move {
+            let mock_client = ruby_core::mission::MockAgyClient::new(vec![
+                Ok("Step 1: Inspecting repository structure. Done.".into()),
+                Ok("Step 2: Verification complete. MISSION_COMPLETE".into()),
+            ]);
+
+            let summary_res = supervisor.run_mission(&mock_client).await;
+            if let Ok(ref s) = summary_res {
+                *summary_ref.lock().unwrap() = Some(s.clone());
+            }
+
+            let _ = app_clone.emit(
+                "mission_finished",
+                serde_json::json!({
+                    "mission_id": mission_id_clone,
+                    "status": match &summary_res {
+                        Ok(s) => format!("{:?}", s.final_status),
+                        Err(e) => format!("Error: {e}"),
+                    },
+                }),
+            );
+
+            let mut orb = state_orb.lock().unwrap();
+            orb.operational = OperationalState::Idle;
+            orb.emotion = Emotion::Neutral;
+            let seq = seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+            let _ = app_clone.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+        });
+
+        Ok(mission_id)
+    }
 }
 
 #[tauri::command]

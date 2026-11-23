@@ -43,23 +43,25 @@
 - **Clipboard Backup/Restore & History Exclusion**: `unit-test` (`test_clipboard_backup_and_restore_all_formats`, `test_clipboard_history_exclusion_flags`). Physical `Win+V` exclusion is `UNVERIFIED-ON-DEVICE`.
 
 ### Milestone M2: Chat Pipeline, TTS & Liquid Orb Emotions
-- **TtsEngine Trait (Edge-TTS, Gemini TTS, Windows Speech)**: `unit-test` / `mock-level` (`test_edge_tts_synthesize_success`, `test_gemini_tts_synthesize_success`, `test_windows_speech_tts_synthesize_success`). Physical speaker output is `UNVERIFIED-ON-DEVICE`.
+- **TtsEngine Trait (Edge-TTS, Gemini TTS, Windows Speech)**: `unit-test` / `mock-level` (`test_edge_tts_synthesize_success`, `test_gemini_tts_synthesize_success`, `test_windows_speech_tts_synthesize_success`).
+- **TTS Audio Hardware Playback**: `LIBRARY + TESTS, NOT WIRED`. `TtsPlaybackController::play` simulates playback with a `tokio::time::sleep` polling loop; it is not wired to an audio hardware output sink (no rodio/cpal sink).
 - **Speech Interruption & Esc Priority**: `unit-test` (`test_playback_controller_cancel`). Physical ear interruption is `UNVERIFIED-ON-DEVICE`.
 - **Emotion Enum & Parser**: `unit-test` + `randomized-loop test` (`test_property_emotion_parser_1000_fuzz_iterations_never_panics`, `test_property_emotion_state_transitions_all_valid`). 1,000 randomized loop iterations passed.
 - **Decoupled Task & Emotion States**: `unit-test` (`test_strict_decoupling_of_task_status_operational_state_and_emotion`).
 - **Chat Pipeline & SQLite FTS5 Memory**: `unit-test` (`test_chat_pipeline_with_sqlite_fts5_memory_search`).
 
 ### Milestone M3: Tools, MCP Client, Policy & Remote Hardening
-- **`ruby-policy` Risk Classes & Allowlist Gating**: `unit-test` (27 tests in `ruby-policy`).
-- **Generic MCP Client & Pinned `@playwright/mcp@0.0.84` Sidecar**: `unit-test` / `mock-level` (13 tests in `ruby-mcp`). Real headless browser driving is `mock-level` in tests.
+- **`ruby-policy` Risk Classes & Allowlist Gating**: `unit-test` (28 tests in `ruby-policy`).
+- **Generic MCP Client & Pinned `@playwright/mcp@0.0.84` Sidecar**: `unit-test` / `mock-level` (14 tests in `ruby-mcp`). Real headless browser driving is `mock-level` in tests.
 - **Passive Data Quarantine & Prompt Injection Defenses**: `mock-level` (14 tests in `tests/prompt_injection_matrix.rs`).
 - **Telegram Remote Hardening**: `mock-level` (30 integration tests in `mock_telegram_tests`). Physical smartphone push is `UNVERIFIED-ON-DEVICE`.
-- **Antigravity CLI (`agy`) Bridge**: `unit-test` (`test_agy_bridge_argv_only`).
+- **Antigravity CLI (`agy`) Bridge**: `unit-test` (`test_agy_bridge_argv_only`). Strictly enforces argv array isolation against command injection.
 
 ### Milestone M4: Live Computer Use ("Mode A")
+- **Mode A Agent Loop Execution**: `WIRED TO IPC + TESTS`. `start_computer_use_task` resolves paid dictation-tier Gemini API key (`KeySlot::Dictation`), connects `WindowsComputerUseExecutor`, and runs `ComputerUseAgentLoop`. Returns explicit error if key or OS executor is absent; zero mock fallback in non-test builds.
 - **Windows UI Automation (UIA) Tree-First Observation**: `unit-test` / `mock-level` (`test_unsupported_uia_falls_back_to_screenshot`). Physical UIA COM traversal on real windows is `UNVERIFIED-ON-DEVICE`.
 - **Screenshot Fallback**: `unit-test` / `mock-level`. Physical capture of unsupported windows is `UNVERIFIED-ON-DEVICE`.
-- **Global Hotkey Kill Switch**: `unit-test` (`test_kill_switch_aborts_loop_instantly`). Physical keyboard chord is `UNVERIFIED-ON-DEVICE`.
+- **Global Hotkey Kill Switch**: `unit-test` (`test_kill_switch_aborts_loop_instantly`). Tests both immediate pre-cancellation and mid-flight abort with input release. Physical keyboard chord is `UNVERIFIED-ON-DEVICE`.
 - **Sensitive Context Denylist (Banking/Crypto/Passwords)**: `unit-test` (`test_computer_policy_denylist`).
 - **Static Live Indicator**: `headless-test` (Vitest: verified `#B53A26` on `#F8E9E4` pill without blinking/pulsing classes).
 
@@ -72,12 +74,12 @@
 
 ### Milestone M6: Feature Parity Gap Closure
 - **F5 Screen Recording Hardening**: `unit-test` (`test_ffmpeg_args_strictly_disable_audio`, `test_ffmpeg_args_audio_toggle`, `test_denylist_tick_sub_500ms_clock_deletes_current_segment_immediately`, `test_screen_recorder_retention_and_delete_with_confirmation`). Pinned sidecar: `ffmpeg 7.1` (LGPL v2.1+ / GPL v2+). Real desktop video encoding is `UNVERIFIED-ON-DEVICE`.
-- **F7 Wake Word Trait & ONNX Implementation**: `unit-test` (`test_disabled_wake_word_detector_is_off_by_default`, `test_onnx_wake_word_detector_disabled_by_default`, `test_onnx_wake_word_detector_model_configuration_and_checksum`). Live microphone acoustic detection is `UNVERIFIED-ON-DEVICE`.
-- **F2 Pluggable SttEngine & Offline Whisper Fallback**: `unit-test` (`test_primary_gemini_stt_success`, `test_offline_whisper_engine_disabled_by_default`, `test_offline_model_checksum_verification`, `test_fallback_chain_respects_opt_in_toggle`). Model weights: Whisper `tiny.en` (~75MB, MIT License). Real offline inference is `UNVERIFIED-ON-DEVICE`.
+- **F7 Wake Word Trait & ONNX Implementation**: `LIBRARY + TESTS, NOT WIRED` (`test_disabled_wake_word_detector_is_off_by_default`, `test_onnx_wake_word_detector_disabled_by_default`, `test_onnx_wake_word_detector_model_configuration_and_checksum`). Live microphone acoustic detection is `UNVERIFIED-ON-DEVICE`.
+- **F2 Pluggable SttEngine & Offline Whisper Fallback**: `LIBRARY + TESTS, NOT WIRED` (`test_primary_gemini_stt_success`, `test_offline_whisper_engine_disabled_by_default`, `test_offline_model_checksum_verification`, `test_fallback_chain_respects_opt_in_toggle`). Model weights: Whisper `tiny.en` (~75MB, MIT License). Real offline inference is `UNVERIFIED-ON-DEVICE`.
 - **Settings UI & Keyring Secrets**: `unit-test` / `headless-test` (`test_save_app_config_requires_confirmation_for_wake_word_and_offline_stt`, `test_save_app_config_warns_on_whole_drive_root`).
 
 ### Milestone M7: Mission Mode Overnight Orchestration
-- **AgyClient Trait & MockAgyClient**: `unit-test` (`test_mission_successful_completion`). Live Antigravity CLI binary execution is `UNVERIFIED-ON-DEVICE`.
+- **AgyClient Trait & MockAgyClient**: `LIBRARY + TESTS, NOT WIRED`. The codebase defines `pub trait AgyClient` and `MockAgyClient`. There is **no real AgyClient that spawns the `agy` process (argv-only or otherwise)**. `start_mission_mode` returns an explicit not-wired error in non-test builds.
 - **Hard Guardrails (Kill Switch, 8h Timeout, 30 Step Cap)**: `unit-test` (`test_mission_kill_switch_halts_instantly`, `test_mission_wall_clock_timeout_enforced`, `test_mission_step_cap_enforced`).
 - **Stall & Loop Detector**: `unit-test` (`test_mission_stall_detector_stops_loop`).
 - **Unattended Policy Gating (Git push blocked, destructive skipped)**: `unit-test` (`test_mission_destructive_actions_skipped_and_logged`).
@@ -111,3 +113,7 @@
      - `RUSTSEC-2026-0543` (`chrono`): unmaintained notice, transitive dependency via `rusqlite`/`env_logger`, no exploit.
      - `RUSTSEC-2024-0370` (`proc-macro-error`): unmaintained notice, transitive compile-time macro via `tauri` v2, no runtime impact.
      - `RUSTSEC-2024-0429` (`glib`): unsoundness in Iterator, transitive Linux wry dependency, not compiled/linked on Windows.
+9. **TTS Audio Hardware Playback (NOT WIRED)**:
+   - \TtsPlaybackController::play\ takes \_audio_bytes\ and simulates playback via a \	okio::time::sleep\ chunk loop. It does not stream PCM/WAV audio bytes to a physical audio hardware device (no rodio or cpal audio playback sink).
+10. **Real AgyClient Subprocess Spawner (NOT WIRED / UNBUILT)**:
+    - There is no implementation of \AgyClient\ that executes the \gy\ CLI binary or subagent runner as a child process. Only \MockAgyClient\ exists in uby-core::mission\ for unit tests. In \start_mission_mode\, the command returns an explicit not-wired error in non-test builds.

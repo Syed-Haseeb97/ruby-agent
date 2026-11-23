@@ -328,7 +328,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_clipboard_history_exclusion_formats_registered() {
+    fn test_clipboard_history_exclusion_flags() {
         let fmt_exclude =
             unsafe { RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")) };
         let fmt_no_history =
@@ -354,7 +354,7 @@ mod tests {
     static CLIPBOARD_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
-    fn test_clipboard_multiformat_backup_and_restore() {
+    fn test_clipboard_backup_and_restore_all_formats() {
         let _test_lock = CLIPBOARD_TEST_MUTEX.lock().unwrap();
 
         const CF_DIB: u32 = 8;
@@ -592,15 +592,5 @@ mod tests {
 
             let _ = CloseClipboard();
         }
-    }
-
-    #[test]
-    fn test_clipboard_backup_and_restore_all_formats() {
-        test_clipboard_multiformat_backup_and_restore();
-    }
-
-    #[test]
-    fn test_clipboard_history_exclusion_flags() {
-        test_clipboard_history_exclusion_formats_registered();
     }
 }

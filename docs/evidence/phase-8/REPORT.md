@@ -62,7 +62,7 @@
 ### Full Workspace Test Suite
 - Command: `cargo test --workspace --no-fail-fast`
 - Log: `docs/evidence/phase-8/workspace_test_raw.txt`
-- Result: **381 passed; 0 failed; 0 ignored** across 19 crate targets.
+- Result: **379 passed; 0 failed; 0 ignored** across 19 crate targets.
 
 | Target / Crate | Passed | Failed | Ignored | Total | Evidence Level |
 | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -79,13 +79,13 @@
 | `ruby-gemini` | 34 | 0 | 0 | 34 | `unit-test` / `mock-level` |
 | `ruby-mcp` | 14 | 0 | 0 | 14 | `unit-test` / `mock-level` |
 | `ruby-memory` | 11 | 0 | 0 | 11 | `unit-test` |
-| `ruby-platform` | 22 | 0 | 0 | 22 | `unit-test` / `mock-level` |
+| `ruby-platform` | 20 | 0 | 0 | 20 | `unit-test` / `mock-level` |
 | `ruby-policy` | 28 | 0 | 0 | 28 | `unit-test` |
 | `ruby-prompt-injection-matrix` | 14 | 0 | 0 | 14 | `mock-level` security suite |
 | `ruby-remote` | 14 | 0 | 0 | 14 | `unit-test` |
 | `ruby-remote (mock_telegram_tests)` | 30 | 0 | 0 | 30 | `mock-level` |
 | `ruby-voice` | 14 | 0 | 0 | 14 | `unit-test` / `mock-level` |
-| **GRAND TOTAL** | **381** | **0** | **0** | **381** | **ALL PASSED (Exit Code 0)** |
+| **GRAND TOTAL** | **379** | **0** | **0** | **379** | **ALL PASSED (Exit Code 0)** |
 
 ### Static Code Quality
 - **Formatting**: `cargo fmt --check` -> Clean (Exit Code 0).
@@ -145,3 +145,7 @@ In accordance with strict evidence standards:
    - Tauri NSIS/MSI installer (`cargo tauri build`) was deliberately omitted to maintain local-only development boundaries.
 7. **Remote Git Operations**:
    - No code was pushed to remote repositories (`git push` was not executed). All work remains strictly local on Drive D:.
+8. **TTS Audio Hardware Playback (NOT WIRED)**:
+   - \TtsPlaybackController::play\ takes \_audio_bytes\ and simulates playback via a \	okio::time::sleep\ chunk loop. It does not stream audio to physical speaker hardware (no rodio or cpal audio playback sink).
+9. **Real AgyClient Subprocess Spawner (NOT WIRED / UNBUILT)**:
+   - There is no implementation of \AgyClient\ that executes the \gy\ CLI binary or subagent runner as a child process. Only \MockAgyClient\ exists for unit tests. In \start_mission_mode\, the command returns an explicit not-wired error in non-test builds.
