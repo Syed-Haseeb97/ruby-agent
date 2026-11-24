@@ -20,6 +20,7 @@ vi.mock("@tauri-apps/api/core", () => ({
         voice_enabled: false,
         voice_model: "gemini-2.5-flash",
         voice_session_limit_minutes: 10,
+        gemini_cli_enabled: false,
       });
     }
     if (cmd === "save_app_config") {
@@ -27,7 +28,8 @@ vi.mock("@tauri-apps/api/core", () => ({
         (args?.config?.computer_use_enabled ||
           args?.config?.advanced_shell_enabled ||
           args?.config?.allow_screenshots ||
-          args?.config?.recording_enabled) &&
+          args?.config?.recording_enabled ||
+          args?.config?.gemini_cli_enabled) &&
         !args?.confirmed
       ) {
         return Promise.reject("Enabling dangerous features requires explicit user confirmation.");
@@ -191,6 +193,7 @@ describe("Settings, Onboarding & Doctor Front-end Suite (U1–U4)", () => {
         { label: /Enable Advanced Shell/i, name: "advanced_shell_enabled" },
         { label: /Allow Remote Screenshots/i, name: "allow_screenshots" },
         { label: /Enable Screen Recording/i, name: "recording_enabled" },
+        { label: /Enable Gemini CLI/i, name: "gemini_cli_enabled" },
       ];
 
       for (const item of dangerousCheckboxes) {

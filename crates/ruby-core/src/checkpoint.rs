@@ -229,10 +229,19 @@ impl CheckpointManager {
         }
 
         // 2. Clean untracked files introduced during the failed step (respecting .gitignore, no -x)
-        let _ = Command::new("git")
+        let clean_res = Command::new("git")
             .args(["clean", "-fd"])
             .current_dir(repo_dir)
-            .output();
+            .output()
+            .map_err(|e| CoreError::Execution(format!("Failed to execute git clean: {e}")))?;
+
+        if !clean_res.status.success() {
+            let err = String::from_utf8_lossy(&clean_res.stderr);
+            warn!("git clean failed: {err}");
+            return Err(CoreError::Execution(format!(
+                "Rollback git clean failed: {err}"
+            )));
+        }
 
         // 3. Verify HEAD did not move
         if let Some(hb) = head_before {

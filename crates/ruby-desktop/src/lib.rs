@@ -51,6 +51,7 @@ pub struct AppState {
     pub metrics: Arc<ruby_core::MetricsCollector>,
     pub mission_active_summary: Arc<Mutex<Option<ruby_core::mission::MissionSummary>>>,
     pub mission_kill_switch: Arc<AtomicBool>,
+    pub task_router: Arc<ruby_core::TaskRouter>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -207,6 +208,10 @@ pub fn run() {
         remote_adapter.set_screen_capturer(capturer);
     }
 
+    let task_router = Arc::new(ruby_core::TaskRouter::new(Some(Arc::clone(
+        &provider_chain,
+    ))));
+
     let builder = tauri::Builder::default().manage(AppState {
         orb_state: Arc::clone(&orb_state_ref),
         seq_counter: Arc::clone(&seq_counter_ref),
@@ -228,6 +233,7 @@ pub fn run() {
         metrics: Arc::clone(&metrics),
         mission_active_summary: Arc::new(Mutex::new(None)),
         mission_kill_switch: Arc::new(AtomicBool::new(false)),
+        task_router,
     });
 
     #[cfg(feature = "test-capture")]

@@ -21,6 +21,7 @@ interface ChatTurnResult {
   emotion: string;
   served_backend: string;
   tts_engine: string;
+  suggested_action?: string;
 }
 
 interface MessageItem {

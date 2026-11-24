@@ -1,0 +1,16 @@
+﻿gitleaks.exe : 
+At line:1 char:167
++ ... jects\ruby-agent"; & D:\tools\gitleaks.exe git --verbose 2>&1 | Out-F ...
++                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    ○
+    │╲
+    │ ○
+    ○ ░
+    ░    gitleaks
+
+[90m6:32PM[0m [32mINF[0m [1m121 commits scanned.[0m
+[90m6:32PM[0m [32mINF[0m [1mscanned ~5463308 bytes (5.46 MB) in 3.2s[0m
+[90m6:32PM[0m [32mINF[0m [1mno leaks found[0m

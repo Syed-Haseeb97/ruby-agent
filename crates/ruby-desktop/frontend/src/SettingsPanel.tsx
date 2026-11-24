@@ -13,6 +13,7 @@ export interface AppConfigPayload {
   voice_session_limit_minutes: number;
   wake_word_enabled?: boolean;
   offline_stt_enabled?: boolean;
+  gemini_cli_enabled?: boolean;
   computer_use_primary_model?: string;
   computer_use_fallback_model?: string;
 }
@@ -61,6 +62,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
     voice_session_limit_minutes: 10,
     wake_word_enabled: false,
     offline_stt_enabled: false,
+    gemini_cli_enabled: false,
   });
 
   const [rootsInput, setRootsInput] = useState("D:\\projects");
@@ -440,6 +442,25 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 aria-label="Enable Offline STT"
                 checked={config.offline_stt_enabled ?? false}
                 onChange={(e) => handleToggleDangerous("offline_stt_enabled", e.target.checked)}
+                className="w-4 h-4 accent-[#16181D]"
+              />
+            </div>
+
+            {/* Gemini CLI Execution Runner */}
+            <div className="flex items-center justify-between py-2 border-t border-[#C8C2B5]/50">
+              <div>
+                <span className="text-sm font-semibold text-[#16181D]">
+                  Gemini CLI Execution Runner
+                </span>
+                <p className="text-xs text-[#5F626A]">
+                  Allows mission mode to execute via headless Gemini CLI instead of Antigravity CLI. Disabled by default.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="Enable Gemini CLI"
+                checked={config.gemini_cli_enabled ?? false}
+                onChange={(e) => handleToggleDangerous("gemini_cli_enabled", e.target.checked)}
                 className="w-4 h-4 accent-[#16181D]"
               />
             </div>

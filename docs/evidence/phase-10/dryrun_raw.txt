@@ -1,0 +1,183 @@
+﻿cargo :    Compiling ruby-core v0.1.0 (D:\projects\ruby-agent\crates\ruby-core)
+At line:1 char:167
++ ... uby-agent"; cargo test test_supervised_mission_dryrun_real_agy_step_a ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (   Compiling ru...ates\ruby-core):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   Compiling ruby-remote v0.1.0 (D:\projects\ruby-agent\crates\ruby-remote)
+   Compiling ruby-desktop v0.1.0 (D:\projects\ruby-agent\crates\ruby-desktop)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 09s
+     Running unittests src\lib.rs 
+(target\debug\build\ruby-actions/f46b47290fc2d1f3\out\ruby_actions-f46b47290fc2d1f3.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 57 filtered out; finished in 0.00s
+
+     Running tests\fuzz_action_grammar.rs 
+(target\debug\build\ruby-actions/9605bb7638a85cb2\out\fuzz_action_grammar-9605bb7638a85cb2.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs 
+(target\debug\build\ruby-config/a8f444161bd5fe61\out\ruby_config-a8f444161bd5fe61.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\ruby-core/26f2e2d0830f25a6\out\ruby_core-26f2e2d0830f25a6.exe)
+
+running 1 test
+
+=======================================================
+SUPERVISED MISSION DRY RUN: REAL AGY + CHECKPOINT/ROLLBACK
+=======================================================
+[1] Git repo initialized at "D:\\projects\\mission_dryrun_vEuHz1"
+    HEAD before step: 54ab6e7abdb0a1821bc933420b934ae559dc15fb
+[2] Executing Mission Step 1 through MissionSupervisor...
+test mission::tests::test_supervised_mission_dryrun_real_agy_step_and_rollback has been running for over 60 seconds
+    MissionSupervisor status: FailedStepCap
+    Step 1 duration: 124723ms
+    Step 1 status: Success
+    Step 1 reply preview:
+### Repository State Inspection
+
+- **Working Directory**: `D:\projects\mission_dryrun_vEuHz1`
+- **Current Branch**: `main`
+- **Working Tree**: Clean (no uncommitted or untracked changes)
+- **Commit Hi
+[3] Checkpoint references in git:
+54ab6e7abdb0a1821bc933420b934ae559dc15fb refs/heads/main
+a60ebdb6ac10ec5ff9313c3a4ffd3baef4f370cd refs/ruby/checkpoints/mission_f3a9089f-ea97-448b-bd83-389cbdd2cc6b_step_1
+[4] Simulated rogue worktree mutations:
+M initial_work.txt
+?? mission_f3a9089f-ea97-448b-bd83-389cbdd2cc6b.jsonl
+?? unwanted_leak.txt
+[5] Executing rollback_last_step via CheckpointManager...
+    Rolled back step: mission_f3a9089f-ea97-448b-bd83-389cbdd2cc6b_step_1
+[6] Git status after rollback (must be completely clean):
+''
+    HEAD after rollback: 54ab6e7abdb0a1821bc933420b934ae559dc15fb
+=======================================================
+SUPERVISED MISSION DRY RUN VERIFIED CLEANLY
+=======================================================
+
+test mission::tests::test_supervised_mission_dryrun_real_agy_step_and_rollback ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 119 filtered out; finished in 126.60s
+
+     Running tests\fuzz_parsers_matrix.rs 
+(target\debug\build\ruby-core/670bffad98bb2df5\out\fuzz_parsers_matrix-670bffad98bb2df5.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running tests\prompt_injection_matrix.rs 
+(target\debug\build\ruby-core/be1d71d04d3fab77\out\prompt_injection_matrix-be1d71d04d3fab77.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs 
+(target\debug\build\ruby-desktop/e85b546399617500\out\ruby_desktop-e85b546399617500.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs 
+(target\debug\build\ruby-desktop/e821988eae37cf8b\out\ruby_desktop-e821988eae37cf8b.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs 
+(target\debug\build\ruby-dictation/2d7f5cab6167e3e7\out\ruby_dictation-2d7f5cab6167e3e7.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs 
+(target\debug\build\ruby-gemini/de0a90bf1e25388f\out\ruby_gemini-de0a90bf1e25388f.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\ruby-mcp/afe6ace24e873255\out\ruby_mcp-afe6ace24e873255.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs 
+(target\debug\build\ruby-memory/a5fa04890602394d\out\ruby_memory-a5fa04890602394d.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs 
+(target\debug\build\ruby-platform/db345a87f05e8d74\out\ruby_platform-db345a87f05e8d74.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs 
+(target\debug\build\ruby-policy/4d851787ad1df36b\out\ruby_policy-4d851787ad1df36b.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s
+
+     Running tests\fuzz_property_tests.rs 
+(target\debug\build\ruby-policy/2f22b427fb887266\out\fuzz_property_tests-2f22b427fb887266.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs 
+(target\debug\build\ruby-remote/1619db89c4f11391\out\ruby_remote-1619db89c4f11391.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+
+     Running tests\e2e_scenarios.rs 
+(target\debug\build\ruby-remote/ca660b0d4b760213\out\e2e_scenarios-ca660b0d4b760213.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+
+     Running tests\fuzz_telegram_grammar.rs 
+(target\debug\build\ruby-remote/a7cd221fe210835e\out\fuzz_telegram_grammar-a7cd221fe210835e.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests\mock_telegram_tests.rs 
+(target\debug\build\ruby-remote/d91c1f0f0722ed30\out\mock_telegram_tests-d91c1f0f0722ed30.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 30 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\ruby-voice/6869a5fbd757ed9a\out\ruby_voice-6869a5fbd757ed9a.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+
+PROCESS_EXIT_CODE = 0

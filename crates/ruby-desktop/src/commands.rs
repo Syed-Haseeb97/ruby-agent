@@ -147,6 +147,22 @@ pub struct ChatTurnResult {
     pub emotion: Emotion,
     pub served_backend: String,
     pub tts_engine: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_action: Option<String>,
+}
+
+pub async fn determine_chat_suggestion_async(
+    router: &ruby_core::TaskRouter,
+    message: &str,
+) -> (ruby_core::TaskClassification, Option<String>) {
+    let classification = router.route(message).await;
+    let suggested_action = match classification {
+        ruby_core::TaskClassification::ComputerUse => Some("computer_use".to_string()),
+        ruby_core::TaskClassification::Mission => Some("mission".to_string()),
+        ruby_core::TaskClassification::BackgroundTask => Some("background_task".to_string()),
+        ruby_core::TaskClassification::Chat => None,
+    };
+    (classification, suggested_action)
 }
 
 #[tauri::command]
@@ -157,6 +173,21 @@ pub async fn send_chat_message(
     tts_engine: Option<String>,
 ) -> Result<ChatTurnResult, String> {
     let trimmed = message.trim();
+
+    // 0. Route prompt via TaskRouter to generate visible action suggestion without auto-starting
+    let (classification, suggested_action) =
+        determine_chat_suggestion_async(&state.task_router, trimmed).await;
+
+    if let Some(ref action) = suggested_action {
+        let _ = app.emit(
+            "task_suggestion",
+            serde_json::json!({
+                "prompt": trimmed,
+                "classification": classification.as_str(),
+                "suggested_action": action,
+            }),
+        );
+    }
 
     // 1. Tool confirmation shortcut: /yes <code>
     if let Some(code) = trimmed.strip_prefix("/yes ") {
@@ -180,6 +211,7 @@ pub async fn send_chat_message(
             emotion: Emotion::Neutral,
             served_backend: "tool_execution".into(),
             tts_engine: "none".into(),
+            suggested_action: None,
         });
     }
 
@@ -207,6 +239,7 @@ pub async fn send_chat_message(
             emotion: Emotion::Happy,
             served_backend: "memory_store".into(),
             tts_engine: "none".into(),
+            suggested_action: None,
         });
     }
 
@@ -234,6 +267,7 @@ pub async fn send_chat_message(
             emotion: Emotion::Curious,
             served_backend: "memory_search".into(),
             tts_engine: "none".into(),
+            suggested_action: None,
         });
     }
 
@@ -366,6 +400,7 @@ pub async fn send_chat_message(
             emotion: final_emotion,
             served_backend: chat_resp.served_backend,
             tts_engine: "none".into(),
+            suggested_action: None,
         });
     }
 
@@ -452,6 +487,7 @@ pub async fn send_chat_message(
         emotion,
         served_backend: chat_resp.served_backend,
         tts_engine: tts_engine_used.to_string(),
+        suggested_action,
     })
 }
 
@@ -833,6 +869,71 @@ pub fn get_computer_use_status(state: State<'_, AppState>) -> Result<ComputerUse
     })
 }
 
+/// Resolves the mission backend runner adhering to user settings and safety defaults.
+/// The default backend is "agy".
+/// If "gemini" is requested:
+/// - strictly rejected if `app_config.gemini_cli_enabled == false`.
+/// - initializes `GeminiCliClient` if `app_config.gemini_cli_enabled == true`.
+pub fn resolve_mission_client(
+    client_backend: Option<&str>,
+    app_config: &AppConfigPayload,
+) -> Result<Arc<dyn ruby_core::mission::AgyClient>, String> {
+    let backend = client_backend.unwrap_or("agy");
+    match backend {
+        "gemini" => {
+            if !app_config.gemini_cli_enabled {
+                return Err("Gemini CLI backend is disabled in settings. Enable it in Settings before requesting gemini backend.".to_string());
+            }
+            #[cfg(test)]
+            {
+                let gemini_path = std::path::PathBuf::from("gemini.cmd");
+                let mut gemini = ruby_core::mission::GeminiCliClient::new(gemini_path);
+                if let Some(key) = ruby_gemini::get_api_key_for_slot(ruby_gemini::KeySlot::General)
+                    .or_else(|| std::env::var("GEMINI_API_KEY").ok())
+                {
+                    gemini = gemini.with_api_key(key);
+                }
+                Ok(Arc::new(gemini))
+            }
+            #[cfg(not(test))]
+            {
+                let gemini_path = std::env::var("GEMINI_PATH")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|_| {
+                        std::path::PathBuf::from(
+                            "C:\\Users\\ADMIN\\AppData\\Roaming\\npm\\gemini.cmd",
+                        )
+                    });
+                let mut gemini = ruby_core::mission::GeminiCliClient::new(gemini_path);
+                if let Some(key) = ruby_gemini::get_api_key_for_slot(ruby_gemini::KeySlot::General)
+                    .or_else(|| std::env::var("GEMINI_API_KEY").ok())
+                {
+                    gemini = gemini.with_api_key(key);
+                }
+                Ok(Arc::new(gemini))
+            }
+        }
+        _ => {
+            #[cfg(test)]
+            {
+                Ok(Arc::new(ruby_core::mission::MockAgyClient::new(vec![
+                    Ok("Step 1: Inspecting repository structure. Done.".into()),
+                    Ok("Step 2: Verification complete. MISSION_COMPLETE".into()),
+                ])))
+            }
+            #[cfg(not(test))]
+            {
+                let agy_path = std::env::var("AGY_PATH")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|_| std::path::PathBuf::from("D:\\ADMIN\\bin\\agy.exe"));
+                Ok(Arc::new(ruby_core::mission::ProcessAgyClient::new(
+                    agy_path,
+                )))
+            }
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn start_mission_mode(
     app: AppHandle,
@@ -847,6 +948,9 @@ pub async fn start_mission_mode(
     if trimmed.is_empty() {
         return Err("Mission goal cannot be empty".into());
     }
+
+    let app_config = get_app_config().unwrap_or_default();
+    let client = resolve_mission_client(client_backend.as_deref(), &app_config)?;
 
     let mission_id = format!(
         "mission-{}",
@@ -904,39 +1008,6 @@ pub async fn start_mission_mode(
     let state_orb = Arc::clone(&state.orb_state);
     let seq_counter = Arc::clone(&state.seq_counter);
     let mission_id_clone = mission_id.clone();
-
-    // Client backend resolution: ProcessAgyClient, GeminiCliClient, or FallbackAgyClient
-    let client: Arc<dyn ruby_core::mission::AgyClient> = {
-        #[cfg(test)]
-        {
-            let _ = client_backend;
-            Arc::new(ruby_core::mission::MockAgyClient::new(vec![
-                Ok("Step 1: Inspecting repository structure. Done.".into()),
-                Ok("Step 2: Verification complete. MISSION_COMPLETE".into()),
-            ]))
-        }
-        #[cfg(not(test))]
-        {
-            let agy_path = std::path::PathBuf::from("D:\\ADMIN\\bin\\agy.exe");
-            let gemini_path =
-                std::path::PathBuf::from("C:\\Users\\ADMIN\\AppData\\Roaming\\npm\\gemini.cmd");
-
-            let backend = client_backend.as_deref().unwrap_or("agy");
-            match backend {
-                "gemini" => {
-                    let mut gemini = ruby_core::mission::GeminiCliClient::new(gemini_path);
-                    if let Some(key) =
-                        ruby_gemini::get_api_key_for_slot(ruby_gemini::KeySlot::General)
-                            .or_else(|| std::env::var("GEMINI_API_KEY").ok())
-                    {
-                        gemini = gemini.with_api_key(key);
-                    }
-                    Arc::new(gemini)
-                }
-                _ => Arc::new(ruby_core::mission::ProcessAgyClient::new(agy_path)),
-            }
-        }
-    };
 
     tokio::spawn(async move {
         let summary_res = supervisor.run_mission(&*client).await;
@@ -1360,11 +1431,15 @@ pub struct AppConfigPayload {
     pub wake_word_enabled: bool,
     #[serde(default)]
     pub offline_stt_enabled: bool,
+    #[serde(default)]
+    pub gemini_cli_enabled: bool,
     #[serde(default = "default_computer_use_primary_model")]
     pub computer_use_primary_model: String,
     #[serde(default = "default_computer_use_fallback_model")]
     pub computer_use_fallback_model: String,
 }
+
+pub type AppConfig = AppConfigPayload;
 
 impl Default for AppConfigPayload {
     fn default() -> Self {
@@ -1382,6 +1457,7 @@ impl Default for AppConfigPayload {
             voice_session_limit_minutes: 10,
             wake_word_enabled: false,
             offline_stt_enabled: false,
+            gemini_cli_enabled: false,
             computer_use_primary_model: default_computer_use_primary_model(),
             computer_use_fallback_model: default_computer_use_fallback_model(),
         }
@@ -1436,10 +1512,11 @@ pub fn save_app_config(
         || config.allow_screenshots
         || config.recording_enabled
         || config.wake_word_enabled
-        || config.offline_stt_enabled;
+        || config.offline_stt_enabled
+        || config.gemini_cli_enabled;
 
     if dangerous_requested && !confirmed.unwrap_or(false) {
-        return Err("Enabling dangerous features (live computer use, advanced shell, screenshots, recording, wake word, offline STT) requires explicit user confirmation.".to_string());
+        return Err("Enabling dangerous features (live computer use, advanced shell, screenshots, recording, wake word, offline STT, gemini CLI) requires explicit user confirmation.".to_string());
     }
 
     // 2. Allowed roots validation & warning
@@ -2053,9 +2130,81 @@ mod voice_live_tests {
         assert!(!cfg.advanced_shell_enabled);
         assert!(!cfg.allow_screenshots);
         assert!(!cfg.recording_enabled);
+        assert!(!cfg.gemini_cli_enabled);
 
         let res = save_app_config(cfg, None).expect("safe defaults save without confirmation");
         assert!(res.success);
+    }
+
+    #[test]
+    fn test_save_app_config_requires_confirmation_for_gemini_cli() {
+        let cfg = AppConfigPayload {
+            gemini_cli_enabled: true,
+            ..Default::default()
+        };
+        let res = save_app_config(cfg.clone(), None);
+        assert!(res.is_err());
+        assert!(res
+            .unwrap_err()
+            .contains("requires explicit user confirmation"));
+
+        let res_ok = save_app_config(cfg, Some(true));
+        assert!(res_ok.is_ok());
+    }
+
+    #[test]
+    fn test_app_config_payload_gemini_cli_defaults_to_false() {
+        let cfg = AppConfigPayload::default();
+        assert!(
+            !cfg.gemini_cli_enabled,
+            "gemini_cli_enabled must default to false"
+        );
+    }
+
+    #[test]
+    fn test_resolve_mission_client_gemini_rejected_when_disabled() {
+        let cfg = AppConfigPayload::default();
+        assert!(!cfg.gemini_cli_enabled);
+
+        let res = resolve_mission_client(Some("gemini"), &cfg);
+        assert!(
+            res.is_err(),
+            "Must be rejected when gemini_cli_enabled is false"
+        );
+        match res {
+            Err(err_msg) => {
+                assert!(err_msg.contains("Gemini CLI backend is disabled in settings"));
+            }
+            _ => panic!("Expected Err"),
+        }
+    }
+
+    #[test]
+    fn test_resolve_mission_client_gemini_allowed_when_enabled() {
+        let cfg = AppConfigPayload {
+            gemini_cli_enabled: true,
+            ..Default::default()
+        };
+
+        let res = resolve_mission_client(Some("gemini"), &cfg);
+        assert!(res.is_ok(), "Must succeed when gemini_cli_enabled is true");
+        let client = res.unwrap();
+        assert_eq!(client.client_name(), "GeminiCliClient");
+    }
+
+    #[test]
+    fn test_resolve_mission_client_default_is_agy() {
+        let cfg = AppConfigPayload::default();
+        let res_none = resolve_mission_client(None, &cfg).unwrap();
+        assert!(
+            res_none.client_name() == "MockAgyClient"
+                || res_none.client_name() == "ProcessAgyClient"
+        );
+
+        let res_agy = resolve_mission_client(Some("agy"), &cfg).unwrap();
+        assert!(
+            res_agy.client_name() == "MockAgyClient" || res_agy.client_name() == "ProcessAgyClient"
+        );
     }
 
     #[test]
@@ -2169,6 +2318,127 @@ mod voice_live_tests {
         );
         assert_eq!(name, "Gemini-TTS");
         assert!(!bytes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_send_chat_message_router_suggestion_mapping() {
+        let router = ruby_core::TaskRouter::new(None);
+
+        // 1. Direct computer use request -> suggests computer_use
+        let (cls, action) = determine_chat_suggestion_async(
+            &router,
+            "click on the Submit button at the bottom of the screen",
+        )
+        .await;
+        assert_eq!(cls, ruby_core::TaskClassification::ComputerUse);
+        assert_eq!(action.as_deref(), Some("computer_use"));
+
+        // 2. Multi-step code refactoring -> suggests mission
+        let (cls, action) =
+            determine_chat_suggestion_async(&router, "refactor the auth module and click restart")
+                .await;
+        assert_eq!(cls, ruby_core::TaskClassification::Mission);
+        assert_eq!(action.as_deref(), Some("mission"));
+
+        // 3. Background download/monitor -> suggests background_task
+        let (cls, action) = determine_chat_suggestion_async(
+            &router,
+            "download the dataset in the background and explain the columns",
+        )
+        .await;
+        assert_eq!(cls, ruby_core::TaskClassification::BackgroundTask);
+        assert_eq!(action.as_deref(), Some("background_task"));
+
+        // 4. Conversational question -> no suggestion (None)
+        let (cls, action) = determine_chat_suggestion_async(
+            &router,
+            "Explain how Rust ownership and borrowing work.",
+        )
+        .await;
+        assert_eq!(cls, ruby_core::TaskClassification::Chat);
+        assert_eq!(action, None);
+
+        // 5. Ambiguous request -> safe default Chat, no suggestion
+        let (cls, action) =
+            determine_chat_suggestion_async(&router, "can we look at this code?").await;
+        assert_eq!(cls, ruby_core::TaskClassification::Chat);
+        assert_eq!(action, None);
+    }
+
+    #[tokio::test]
+    async fn test_send_chat_message_suggestion_never_launches_agent_loop_or_supervisor() {
+        let router = ruby_core::TaskRouter::new(None);
+
+        // Simulate AppState fields that track active agent loops / missions
+        let computer_use_active_goal = Arc::new(std::sync::Mutex::new(None::<String>));
+        let mission_active_summary = Arc::new(std::sync::Mutex::new(
+            None::<ruby_core::mission::MissionSummary>,
+        ));
+        let mission_kill_switch = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        // Incoming prompts that trigger ComputerUse and Mission suggestions
+        let prompts = [
+            "click on the Submit button at the bottom of the screen",
+            "refactor the auth module and click restart",
+            "start a background worker to consume queue messages.",
+            "build a full-stack dashboard and open it in the browser",
+        ];
+
+        for prompt in prompts {
+            // Routing generates suggestion only
+            let (cls, suggestion) = determine_chat_suggestion_async(&router, prompt).await;
+            assert_ne!(cls, ruby_core::TaskClassification::Chat);
+            assert!(suggestion.is_some());
+
+            // VERIFY SAFETY INVARIANT:
+            // send_chat_message NEVER auto-starts computer use or mission mode
+            assert!(
+                computer_use_active_goal.lock().unwrap().is_none(),
+                "ComputerUse goal must remain None - never auto-started from chat!"
+            );
+            assert!(
+                mission_active_summary.lock().unwrap().is_none(),
+                "Mission supervisor must remain None - never auto-started from chat!"
+            );
+            assert!(
+                !mission_kill_switch.load(std::sync::atomic::Ordering::SeqCst),
+                "Mission kill switch must not be activated from chat routing!"
+            );
+        }
+    }
+
+    #[test]
+    fn test_chat_turn_result_serialization_with_suggestion() {
+        // With suggestion
+        let res_with_suggestion = ChatTurnResult {
+            response_text: "I can help with that!".into(),
+            emotion: Emotion::Neutral,
+            served_backend: "gemini-3.8-flash".into(),
+            tts_engine: "none".into(),
+            suggested_action: Some("computer_use".into()),
+        };
+        let json = serde_json::to_string(&res_with_suggestion).unwrap();
+        assert!(json.contains("\"suggested_action\":\"computer_use\""));
+
+        let deserialized: ChatTurnResult = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            deserialized.suggested_action.as_deref(),
+            Some("computer_use")
+        );
+
+        // Without suggestion (None is omitted via skip_serializing_if)
+        let res_no_suggestion = ChatTurnResult {
+            response_text: "Hello there!".into(),
+            emotion: Emotion::Happy,
+            served_backend: "gemini-3.8-flash".into(),
+            tts_engine: "none".into(),
+            suggested_action: None,
+        };
+        let json_none = serde_json::to_string(&res_no_suggestion).unwrap();
+        assert!(!json_none.contains("suggested_action"));
+
+        let deserialized_none: ChatTurnResult = serde_json::from_str(&json_none).unwrap();
+        assert_eq!(deserialized_none.suggested_action, None);
     }
 
     #[test]

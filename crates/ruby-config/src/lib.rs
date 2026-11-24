@@ -292,9 +292,40 @@ impl TtsConfig {
     }
 }
 
+/// Application-level configuration settings including CLI runner toggles.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct AppConfig {
+    #[serde(default)]
+    pub gemini_cli_enabled: bool,
+}
+
+impl AppConfig {
+    /// Loads AppConfig from environment variables and defaults.
+    pub fn load() -> Self {
+        let mut cfg = Self::default();
+        if let Ok(val) = std::env::var("RUBY_GEMINI_CLI_ENABLED") {
+            cfg.gemini_cli_enabled = val.trim().eq_ignore_ascii_case("true") || val.trim() == "1";
+        }
+        cfg
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_app_config_gemini_cli_enabled_defaults_to_false() {
+        let cfg = AppConfig::default();
+        assert!(
+            !cfg.gemini_cli_enabled,
+            "gemini_cli_enabled must default to false"
+        );
+        let loaded = AppConfig::load();
+        if std::env::var("RUBY_GEMINI_CLI_ENABLED").is_err() {
+            assert!(!loaded.gemini_cli_enabled);
+        }
+    }
 
     #[test]
     fn test_computer_use_config_defaults() {

@@ -1,0 +1,8 @@
+﻿cargo-audit.exe :       Loaded 1566 security advisories (from D:\projects\cargo\advisory-db)
+At line:1 char:167
++ ... :\projects\ruby-agent"; & D:\tools\cargo-audit.exe audit 2>&1 | Out-F ...
++                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (      Loaded 15...go\advisory-db):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    Scanning Cargo.lock for vulnerabilities (564 crate dependencies)

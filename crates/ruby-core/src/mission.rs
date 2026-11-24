@@ -759,6 +759,30 @@ impl AgyClient for FallbackAgyClient {
     }
 }
 
+/// Helper to construct or validate a mission client backend given a settings toggle.
+/// Default backend is "agy" (`ProcessAgyClient`).
+/// If "gemini" is requested, it is ONLY permitted if `gemini_cli_enabled == true`.
+/// If `gemini_cli_enabled == false`, it returns `CoreError::Execution` explaining that Gemini CLI is disabled in settings.
+pub fn create_mission_client(
+    backend: Option<&str>,
+    gemini_cli_enabled: bool,
+    gemini_path: PathBuf,
+    agy_path: PathBuf,
+) -> Result<Arc<dyn AgyClient>, CoreError> {
+    let chosen = backend.unwrap_or("agy");
+    match chosen {
+        "gemini" => {
+            if !gemini_cli_enabled {
+                return Err(CoreError::Execution(
+                    "Gemini CLI backend is disabled in settings. Enable it in Settings to use Gemini CLI.".to_string(),
+                ));
+            }
+            Ok(Arc::new(GeminiCliClient::new(gemini_path)))
+        }
+        _ => Ok(Arc::new(ProcessAgyClient::new(agy_path))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1238,10 +1262,13 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore]
     async fn test_supervised_mission_dryrun_real_agy_step_and_rollback() {
-        let ws = PathBuf::from("D:\\projects\\mission_dryrun_scratch");
-        let _ = std::fs::remove_dir_all(&ws);
-        std::fs::create_dir_all(&ws).unwrap();
+        let temp_dir = tempfile::Builder::new()
+            .prefix("mission_dryrun_")
+            .tempdir_in("D:\\projects")
+            .expect("Failed to create temporary directory on Drive D:");
+        let ws = temp_dir.path().to_path_buf();
 
         println!("\n=======================================================");
         println!("SUPERVISED MISSION DRY RUN: REAL AGY + CHECKPOINT/ROLLBACK");
@@ -1295,8 +1322,28 @@ mod tests {
         println!("[1] Git repo initialized at {:?}", ws);
         println!("    HEAD before step: {}", head_before);
 
-        // 2. Configure MissionSupervisor with real agy client
-        let agy_path = PathBuf::from("D:\\ADMIN\\bin\\agy.exe");
+        // 2. Configure MissionSupervisor with real agy client resolved from env or PATH
+        let agy_path = std::env::var("AGY_PATH")
+            .map(PathBuf::from)
+            .ok()
+            .or_else(|| {
+                std::env::var_os("PATH").and_then(|paths| {
+                    std::env::split_paths(&paths).find_map(|p| {
+                        let f1 = p.join("agy.exe");
+                        if f1.is_file() {
+                            Some(f1)
+                        } else {
+                            let f2 = p.join("agy");
+                            if f2.is_file() {
+                                Some(f2)
+                            } else {
+                                None
+                            }
+                        }
+                    })
+                })
+            })
+            .unwrap_or_else(|| PathBuf::from("D:\\ADMIN\\bin\\agy.exe"));
         let agy_client =
             ProcessAgyClient::new(agy_path).with_timeout(std::time::Duration::from_secs(180));
 
@@ -1417,5 +1464,60 @@ mod tests {
         println!("=======================================================\n");
 
         let _ = summary_res;
+    }
+
+    #[test]
+    fn test_create_mission_client_default_backend_is_agy() {
+        let client = create_mission_client(
+            None,
+            false,
+            PathBuf::from("gemini.cmd"),
+            PathBuf::from("agy.exe"),
+        )
+        .expect("Default backend must succeed");
+        assert_eq!(client.client_name(), "ProcessAgyClient");
+
+        let client_explicit_agy = create_mission_client(
+            Some("agy"),
+            false,
+            PathBuf::from("gemini.cmd"),
+            PathBuf::from("agy.exe"),
+        )
+        .expect("Explicit agy backend must succeed");
+        assert_eq!(client_explicit_agy.client_name(), "ProcessAgyClient");
+    }
+
+    #[test]
+    fn test_create_mission_client_gemini_cli_blocked_when_disabled() {
+        let res = create_mission_client(
+            Some("gemini"),
+            false, // gemini_cli_enabled = false
+            PathBuf::from("gemini.cmd"),
+            PathBuf::from("agy.exe"),
+        );
+        assert!(
+            res.is_err(),
+            "Must reject gemini backend when gemini_cli_enabled is false"
+        );
+
+        match res {
+            Err(CoreError::Execution(msg)) => {
+                assert!(msg.contains("Gemini CLI backend is disabled in settings"));
+            }
+            _ => panic!("Expected CoreError::Execution"),
+        }
+    }
+
+    #[test]
+    fn test_create_mission_client_gemini_cli_allowed_when_enabled() {
+        let client = create_mission_client(
+            Some("gemini"),
+            true, // gemini_cli_enabled = true
+            PathBuf::from("gemini.cmd"),
+            PathBuf::from("agy.exe"),
+        )
+        .expect("Must allow gemini backend when gemini_cli_enabled is true");
+
+        assert_eq!(client.client_name(), "GeminiCliClient");
     }
 }

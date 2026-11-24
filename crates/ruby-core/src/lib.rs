@@ -21,8 +21,9 @@ pub mod voice_live;
 pub use action_hierarchy::{classify_goal_tier, ActionHierarchyResolver, ActionStep, ActionTier};
 pub use checkpoint::{CheckpointManager, CheckpointRecord};
 pub use mission::{
-    AgyClient, FallbackAgyClient, GeminiCliClient, MissionConfig, MissionStatus, MissionStepRecord,
-    MissionSummary, MissionSupervisor, MockAgyClient, ProcessAgyClient,
+    create_mission_client, AgyClient, FallbackAgyClient, GeminiCliClient, MissionConfig,
+    MissionStatus, MissionStepRecord, MissionSummary, MissionSupervisor, MockAgyClient,
+    ProcessAgyClient,
 };
 pub use task_router::{TaskClassification, TaskRouter};
 
