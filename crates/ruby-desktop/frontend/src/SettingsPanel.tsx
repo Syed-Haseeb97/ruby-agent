@@ -17,6 +17,27 @@ export interface AppConfigPayload {
   computer_use_fallback_model?: string;
 }
 
+export interface ProviderDescriptor {
+  provider_id: string;
+  model_name: string;
+  base_url?: string | null;
+  is_healthy: boolean;
+  supports_vision: boolean;
+  supports_audio: boolean;
+  is_custom: boolean;
+}
+
+export interface ProviderChainStatusPayload {
+  providers: ProviderDescriptor[];
+  last_served_backend: string | null;
+}
+
+export interface ProviderTestResult {
+  success: boolean;
+  latency_ms?: number | null;
+  error?: string | null;
+}
+
 interface SaveConfigResult {
   success: boolean;
   warning?: string;
@@ -49,11 +70,123 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Provider Chain State
+  const [providers, setProviders] = useState<ProviderDescriptor[]>([]);
+  const [lastServed, setLastServed] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<Record<string, string>>({});
+  const [testingId, setTestingId] = useState<string | null>(null);
+
+  // New Custom Provider Form State
+  const [newProvId, setNewProvId] = useState("");
+  const [newModel, setNewModel] = useState("");
+  const [newBaseUrl, setNewBaseUrl] = useState("http://localhost:11434/v1");
+  const [newApiKey, setNewApiKey] = useState("");
+  const [newVision, setNewVision] = useState(false);
+  const [newAudio, setNewAudio] = useState(false);
+
   useEffect(() => {
     if (isOpen) {
       loadConfig();
+      loadProviderChain();
     }
   }, [isOpen]);
+
+  const loadProviderChain = async () => {
+    try {
+      const status = await invoke<ProviderChainStatusPayload>("get_provider_chain_status");
+      setProviders(status.providers);
+      setLastServed(status.last_served_backend);
+    } catch (e: any) {
+      // Non-fatal if offline/unsupported
+      console.warn("Failed to load provider chain status", e);
+    }
+  };
+
+  const moveProvider = async (index: number, direction: "up" | "down") => {
+    const targetIdx = direction === "up" ? index - 1 : index + 1;
+    if (targetIdx < 0 || targetIdx >= providers.length) return;
+    const reordered = [...providers];
+    const temp = reordered[index];
+    reordered[index] = reordered[targetIdx];
+    reordered[targetIdx] = temp;
+    setProviders(reordered);
+
+    const orderedKeys = reordered.map((p) => `${p.provider_id}/${p.model_name}`);
+    try {
+      await invoke("update_provider_chain_order", { orderedKeys });
+      setStatusMessage("Provider chain order updated without restart.");
+      setTimeout(() => setStatusMessage(null), 2500);
+    } catch (e: any) {
+      setErrorMessage(`Failed to reorder providers: ${e}`);
+    }
+  };
+
+  const handleTestProvider = async (providerId: string, modelName: string) => {
+    const key = `${providerId}/${modelName}`;
+    setTestingId(key);
+    setTestResults((prev) => ({ ...prev, [key]: "Pinging..." }));
+    try {
+      const res = await invoke<ProviderTestResult>("test_provider", {
+        providerId,
+        modelName,
+      });
+      if (res.success && res.latency_ms !== null && res.latency_ms !== undefined) {
+        setTestResults((prev) => ({ ...prev, [key]: `${res.latency_ms}ms OK` }));
+      } else {
+        setTestResults((prev) => ({
+          ...prev,
+          [key]: `Error: ${res.error || "Unknown failure"}`,
+        }));
+      }
+    } catch (e: any) {
+      setTestResults((prev) => ({ ...prev, [key]: `Failed: ${e}` }));
+    } finally {
+      setTestingId(null);
+    }
+  };
+
+  const handleAddCustomProvider = async () => {
+    if (!newProvId.trim() || !newModel.trim()) {
+      setErrorMessage("Provider ID and Model name are required.");
+      return;
+    }
+    if (!newBaseUrl.trim()) {
+      setErrorMessage("Base URL is required.");
+      return;
+    }
+
+    try {
+      await invoke("add_custom_provider", {
+        payload: {
+          provider_id: newProvId.trim(),
+          model_name: newModel.trim(),
+          base_url: newBaseUrl.trim(),
+          api_key: newApiKey.trim() || null,
+          supports_vision: newVision,
+          supports_audio: newAudio,
+        },
+      });
+      setNewProvId("");
+      setNewModel("");
+      setNewApiKey("");
+      await loadProviderChain();
+      setStatusMessage("Custom provider added and active in chain.");
+      setTimeout(() => setStatusMessage(null), 3000);
+    } catch (e: any) {
+      setErrorMessage(`Failed to add provider: ${e}`);
+    }
+  };
+
+  const handleRemoveProvider = async (providerId: string, modelName: string) => {
+    try {
+      await invoke("remove_custom_provider", { providerId, modelName });
+      await loadProviderChain();
+      setStatusMessage("Provider removed from chain.");
+      setTimeout(() => setStatusMessage(null), 2500);
+    } catch (e: any) {
+      setErrorMessage(`Failed to remove provider: ${e}`);
+    }
+  };
 
   const loadConfig = async () => {
     try {
@@ -356,6 +489,185 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   }
                   className="w-full bg-[#FFFFFF] border border-[#C8C2B5] rounded-lg px-2 py-1.5 text-xs font-mono"
                 />
+              </div>
+            </div>
+          </div>
+
+          {/* Model Provider Chain & Fallback Order */}
+          <div className="border border-[#C8C2B5] rounded-xl p-4 space-y-4 bg-[#FFFFFF]">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <h3 className="font-mono text-xs uppercase tracking-wider font-semibold text-[#16181D]">
+                  Any-Model Provider Chain & Fallback Order
+                </h3>
+                <p className="text-xs text-[#5F626A] mt-0.5">
+                  Failover occurs top-to-bottom. Non-vision models receive text observations.
+                </p>
+              </div>
+              <span
+                data-testid="last-served-backend-label"
+                className="inline-flex items-center gap-2 rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-3.5 py-1 font-mono text-[11px] uppercase tracking-wider text-[#1D6B52]"
+              >
+                Current Backend: {lastServed || "gemini-primary/gemini-3.8-flash"}
+              </span>
+            </div>
+
+            {/* Providers List */}
+            <div className="space-y-2">
+              {providers.map((p, idx) => {
+                const key = `${p.provider_id}/${p.model_name}`;
+                return (
+                  <div
+                    key={key}
+                    className="flex items-center justify-between p-3 border border-[#C8C2B5] rounded-lg bg-[#F5F3EE] text-xs font-mono"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="font-bold text-[#16181D] w-5 text-center">
+                        {idx + 1}.
+                      </span>
+                      <div>
+                        <div className="font-semibold text-[#16181D]">
+                          {p.provider_id}{" "}
+                          <span className="font-normal text-[#5F626A]">({p.model_name})</span>
+                        </div>
+                        {p.base_url && (
+                          <div className="text-[10px] text-[#5F626A]">{p.base_url}</div>
+                        )}
+                      </div>
+                      <div className="flex gap-1 ml-2">
+                        {p.supports_vision ? (
+                          <span className="px-1.5 py-0.5 rounded border border-[#C8C2B5] bg-[#FFFFFF] text-[9px] text-[#1D6B52]">
+                            VISION
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded border border-[#C8C2B5] bg-[#FFFFFF] text-[9px] text-[#5F626A]">
+                            TEXT-ONLY
+                          </span>
+                        )}
+                        {p.supports_audio && (
+                          <span className="px-1.5 py-0.5 rounded border border-[#C8C2B5] bg-[#FFFFFF] text-[9px] text-[#1D6B52]">
+                            AUDIO
+                          </span>
+                        )}
+                        {p.is_healthy ? (
+                          <span className="px-1.5 py-0.5 rounded border border-[#1D6B52] bg-[#E3EFE8] text-[9px] text-[#1D6B52]">
+                            HEALTHY
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded border border-[#86560D] bg-[#F6ECD9] text-[9px] text-[#86560D]">
+                            COOLDOWN
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {testResults[key] && (
+                        <span className="text-[10px] text-[#1D6B52] font-semibold">
+                          {testResults[key]}
+                        </span>
+                      )}
+                      <button
+                        onClick={() => handleTestProvider(p.provider_id, p.model_name)}
+                        disabled={testingId === key}
+                        className="rounded border border-[#C8C2B5] bg-[#FFFFFF] px-2 py-1 text-[10px] hover:bg-stone-50"
+                      >
+                        {testingId === key ? "Testing..." : "Test"}
+                      </button>
+                      <button
+                        onClick={() => moveProvider(idx, "up")}
+                        disabled={idx === 0}
+                        aria-label={`Move ${p.provider_id} up`}
+                        className="rounded border border-[#C8C2B5] bg-[#FFFFFF] px-2 py-1 text-[10px] disabled:opacity-30 hover:bg-stone-50"
+                      >
+                        ↑
+                      </button>
+                      <button
+                        onClick={() => moveProvider(idx, "down")}
+                        disabled={idx === providers.length - 1}
+                        aria-label={`Move ${p.provider_id} down`}
+                        className="rounded border border-[#C8C2B5] bg-[#FFFFFF] px-2 py-1 text-[10px] disabled:opacity-30 hover:bg-stone-50"
+                      >
+                        ↓
+                      </button>
+                      {p.is_custom && (
+                        <button
+                          onClick={() => handleRemoveProvider(p.provider_id, p.model_name)}
+                          aria-label={`Remove ${p.provider_id}`}
+                          className="rounded border border-[#B53A26] bg-[#F8E9E4] text-[#B53A26] px-2 py-1 text-[10px] hover:bg-red-100"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Add Custom Provider Form */}
+            <div className="border border-[#C8C2B5] rounded-lg p-3 bg-[#F5F3EE] space-y-3">
+              <h4 className="font-mono text-[11px] uppercase tracking-wider font-semibold text-[#16181D]">
+                Add Custom Provider (OpenAI Compatible)
+              </h4>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <input
+                  type="text"
+                  placeholder="Provider ID (e.g. ollama-local)"
+                  value={newProvId}
+                  onChange={(e) => setNewProvId(e.target.value)}
+                  className="bg-[#FFFFFF] border border-[#C8C2B5] rounded px-2.5 py-1.5 font-mono text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="Model Name (e.g. llama3, mistral)"
+                  value={newModel}
+                  onChange={(e) => setNewModel(e.target.value)}
+                  className="bg-[#FFFFFF] border border-[#C8C2B5] rounded px-2.5 py-1.5 font-mono text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="Base URL (e.g. http://localhost:11434/v1)"
+                  value={newBaseUrl}
+                  onChange={(e) => setNewBaseUrl(e.target.value)}
+                  className="bg-[#FFFFFF] border border-[#C8C2B5] rounded px-2.5 py-1.5 font-mono text-xs"
+                />
+                <input
+                  type="password"
+                  placeholder="API Key (saved to Windows keyring)"
+                  value={newApiKey}
+                  onChange={(e) => setNewApiKey(e.target.value)}
+                  className="bg-[#FFFFFF] border border-[#C8C2B5] rounded px-2.5 py-1.5 font-mono text-xs"
+                />
+              </div>
+              <div className="flex items-center justify-between pt-1">
+                <div className="flex items-center gap-4 text-xs font-mono">
+                  <label className="flex items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={newVision}
+                      onChange={(e) => setNewVision(e.target.checked)}
+                      className="accent-[#16181D]"
+                    />
+                    Supports Vision
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={newAudio}
+                      onChange={(e) => setNewAudio(e.target.checked)}
+                      className="accent-[#16181D]"
+                    />
+                    Supports Audio
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddCustomProvider}
+                  className="rounded-full bg-[#16181D] text-[#F5F3EE] px-4 py-1.5 text-xs font-medium hover:bg-black transition-colors"
+                >
+                  Add to Chain
+                </button>
               </div>
             </div>
           </div>

@@ -50,6 +50,41 @@ vi.mock("@tauri-apps/api/core", () => ({
         telegram_bot_token_set: false,
       });
     }
+    if (cmd === "get_provider_chain_status") {
+      return Promise.resolve({
+        providers: [
+          {
+            provider_id: "gemini-primary",
+            model_name: "gemini-3.8-flash",
+            base_url: null,
+            is_healthy: true,
+            supports_vision: true,
+            supports_audio: true,
+            is_custom: false,
+          },
+          {
+            provider_id: "openai-compat",
+            model_name: "auto",
+            base_url: "http://localhost:3001/v1",
+            is_healthy: true,
+            supports_vision: false,
+            supports_audio: false,
+            is_custom: false,
+          },
+        ],
+        last_served_backend: "gemini-primary/gemini-3.8-flash",
+      });
+    }
+    if (cmd === "test_provider") {
+      return Promise.resolve({
+        success: true,
+        latency_ms: 85,
+        error: null,
+      });
+    }
+    if (cmd === "update_provider_chain_order" || cmd === "add_custom_provider" || cmd === "remove_custom_provider") {
+      return Promise.resolve();
+    }
     if (cmd === "run_doctor") {
       return Promise.resolve({
         overall_status: "pass",
@@ -308,6 +343,25 @@ describe("Settings, Onboarding & Doctor Front-end Suite (U1–U4)", () => {
       expect(screen.getByLabelText(/Enable Screen Recording/i)).toBeDefined();
       expect(screen.getByRole("button", { name: /Save Configuration/i })).toBeDefined();
       expect(screen.getByRole("button", { name: /Cancel/i })).toBeDefined();
+    });
+
+    it("renders provider chain with static current backend label, reorder buttons, and test button", async () => {
+      render(<SettingsPanel isOpen={true} onClose={() => {}} />);
+
+      await waitFor(() => {
+        expect(screen.getByText(/Any-Model Provider Chain/i)).toBeDefined();
+        expect(screen.getByTestId("last-served-backend-label")).toBeDefined();
+        expect(screen.getByText(/gemini-primary/i)).toBeDefined();
+      });
+
+      // Verify Test button
+      const testButtons = screen.getAllByRole("button", { name: /^Test$/i });
+      expect(testButtons.length).toBeGreaterThan(0);
+      fireEvent.click(testButtons[0]);
+
+      await waitFor(() => {
+        expect(screen.getByText("85ms OK")).toBeDefined();
+      });
     });
   });
 });

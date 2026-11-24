@@ -102,3 +102,12 @@ Copyright (c) 2024-2026 Google LLC.
   - Added `compress_conversation_history` (`crates/ruby-core/src/chat.rs`):
     - Evaluates history length. When exceeding `max_turns`, retains the latest `keep_recent_turns` verbatim and condenses preceding messages into a clean `[Prior conversation summary]` system message.
     - Tested by unit test `test_compress_conversation_history`.
+
+---
+
+### f) Workstation Checkpointing & Remote Push Protection
+- **Architecture & Invariant:**
+  - `CheckpointManager` records non-destructive step snapshots into Git references stored under `refs/ruby/checkpoints/<step_id>`.
+  - **CRITICAL SECURITY REQUIREMENT:** These checkpoint references are strictly workstation-local and ephemeral. They **MUST NEVER** be pushed to remote repositories (`git push --all` or `git push origin refs/ruby/*`).
+  - Rollback applies `git restore --source=<sha> --worktree -- .` and cleans untracked files with `git clean -fd`. It strictly does **NOT** stage the real index, ensuring local staging changes remain separate.
+  - Automatic rollback on mission step failure is configurable via `MissionConfig::auto_rollback_on_failure` (default: `true`).

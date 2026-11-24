@@ -65,16 +65,17 @@ Per-emotion orb mathematical models and visual parameters were ported directly f
 - **Action**: While Ruby is speaking, press the **`Escape` (Esc)** key (or click the "Stop Audio" button in the Console).
 - **Expected Result**:
   - The voice cuts off instantly.
+  - The physical `rodio` audio sink stops playback immediately (< 50ms latency).
   - The Orb stops speaking and immediately resets to `Idle` / `Neutral`.
   - Console shows `"Speech cancelled"` notice.
-- **Verification Status**: `UNVERIFIED` (Requires physical keyboard Escape key press).
+- **Verification Status**: `UNVERIFIED-ON-DEVICE` (Audible sound and ear latency require human physical verification).
 
-### Test Case 4: Edge-TTS Network Block Fallback
-- **Action**: Disconnect internet or block Edge-TTS domain, or select `Windows-Speech` in the Console Voice Synthesis dropdown.
+### Test Case 4: Real Rodio Hardware Playback & Fallback
+- **Action**: In the Console input box, type: `"Count from 1 to 10 slowly."` and press Enter.
 - **Expected Result**:
-  - Synthesis automatically falls back to native Windows Speech (SAPI / WinRT).
-  - Speech remains audible through the local Windows TTS synthesizer with zero UI freeze.
-- **Verification Status**: `UNVERIFIED` (Requires physical speaker output under network cut).
+  - Sound streams physically through default Windows playback device via real `rodio` output stream.
+  - If network is disconnected or Edge-TTS blocked, synthesis falls back to native Windows Speech (SAPI / WinRT), playing through rodio.
+- **Verification Status**: `UNVERIFIED-ON-DEVICE` (Requires physical human ear confirmation).
 
 ### Test Case 5: Zero Blinking UI Verification
 - **Action**: Inspect all status capsules, badges, and counters in the Console.

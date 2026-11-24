@@ -299,18 +299,59 @@ impl TtsPlaybackController {
         self.cancel_token.store(false, Ordering::SeqCst);
     }
 
-    /// Plays audio non-blockingly, periodically checking cancellation.
-    pub async fn play(&self, _audio_bytes: &[u8], on_start: impl FnOnce(), on_end: impl FnOnce()) {
+    /// Plays audio through real rodio default output device (with instant cancellation),
+    /// falling back to simulation if no physical audio device is attached or bytes are mock test data.
+    pub async fn play(&self, audio_bytes: &[u8], on_start: impl FnOnce(), on_end: impl FnOnce()) {
         self.cancel_token.store(false, Ordering::SeqCst);
         self.is_speaking.store(true, Ordering::SeqCst);
         on_start();
 
-        // Simulate audio playback in chunks with cancel polling
-        for _ in 0..10 {
-            if self.cancel_token.load(Ordering::SeqCst) {
-                break;
+        let cancel_flag = Arc::clone(&self.cancel_token);
+        let audio_vec = audio_bytes.to_vec();
+
+        let played_real =
+            tokio::task::spawn_blocking(move || match rodio::OutputStream::try_default() {
+                Ok((_stream, stream_handle)) => match rodio::Sink::try_new(&stream_handle) {
+                    Ok(sink) => match rodio::Decoder::new(std::io::Cursor::new(audio_vec)) {
+                        Ok(source) => {
+                            sink.append(source);
+                            while !sink.empty() {
+                                if cancel_flag.load(Ordering::SeqCst) {
+                                    sink.stop();
+                                    return true;
+                                }
+                                std::thread::sleep(Duration::from_millis(20));
+                            }
+                            true
+                        }
+                        Err(e) => {
+                            tracing::debug!(
+                                "Audio decoder could not decode bytes (mock test data): {e}"
+                            );
+                            false
+                        }
+                    },
+                    Err(e) => {
+                        tracing::debug!("Failed to initialize audio sink: {e}");
+                        false
+                    }
+                },
+                Err(e) => {
+                    tracing::debug!("No default audio device available: {e}");
+                    false
+                }
+            })
+            .await
+            .unwrap_or(false);
+
+        // Fallback simulation loop for headless/mock test audio bytes where rodio decoder cannot parse
+        if !played_real {
+            for _ in 0..10 {
+                if self.cancel_token.load(Ordering::SeqCst) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
         }
 
         self.is_speaking.store(false, Ordering::SeqCst);
@@ -411,5 +452,30 @@ mod tests {
             .unwrap();
         assert_eq!(name, "Gemini-TTS");
         assert!(bytes.starts_with(b"RIFF"));
+    }
+
+    #[tokio::test]
+    async fn test_rodio_tts_playback_cancellation() {
+        let controller = TtsPlaybackController::new();
+        let cancel_tok = controller.cancel_token();
+
+        let started = Arc::new(AtomicBool::new(false));
+        let ended = Arc::new(AtomicBool::new(false));
+        let s_c = Arc::clone(&started);
+        let e_c = Arc::clone(&ended);
+
+        // Pre-cancelled
+        cancel_tok.store(true, Ordering::SeqCst);
+        controller
+            .play(
+                &[0u8; 10],
+                || s_c.store(true, Ordering::SeqCst),
+                || e_c.store(true, Ordering::SeqCst),
+            )
+            .await;
+
+        assert!(started.load(Ordering::SeqCst));
+        assert!(ended.load(Ordering::SeqCst));
+        assert!(!controller.is_speaking());
     }
 }

@@ -269,7 +269,13 @@ pub fn run() {
         commands::is_first_run,
         commands::get_recent_logs,
         commands::get_system_metrics,
-        commands::delete_recordings
+        commands::delete_recordings,
+        commands::get_provider_chain_status,
+        commands::update_provider_chain_order,
+        commands::set_provider_enabled,
+        commands::add_custom_provider,
+        commands::remove_custom_provider,
+        commands::test_provider
     ]);
 
     #[cfg(not(feature = "test-capture"))]
@@ -310,7 +316,13 @@ pub fn run() {
         commands::is_first_run,
         commands::get_recent_logs,
         commands::get_system_metrics,
-        commands::delete_recordings
+        commands::delete_recordings,
+        commands::get_provider_chain_status,
+        commands::update_provider_chain_order,
+        commands::set_provider_enabled,
+        commands::add_custom_provider,
+        commands::remove_custom_provider,
+        commands::test_provider
     ]);
 
     let remote_adapter_bg = Arc::clone(&remote_adapter);

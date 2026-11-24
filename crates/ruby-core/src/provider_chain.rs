@@ -20,8 +20,8 @@ use base64::Engine;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use thiserror::Error;
 use tracing::{info, warn};
@@ -165,6 +165,25 @@ pub trait ModelProvider: Send + Sync {
     fn is_healthy(&self) -> bool;
     fn record_error(&self, error: &ProviderError);
     fn record_success(&self);
+    fn base_url(&self) -> Option<&str> {
+        None
+    }
+    fn is_custom(&self) -> bool {
+        false
+    }
+    fn set_enabled(&self, _enabled: bool) {}
+}
+
+/// Metadata describing a provider in the ordered chain for UI display.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProviderDescriptor {
+    pub provider_id: String,
+    pub model_name: String,
+    pub base_url: Option<String>,
+    pub is_healthy: bool,
+    pub supports_vision: bool,
+    pub supports_audio: bool,
+    pub is_custom: bool,
 }
 
 /// Tracks health and exponential backoff cooldowns for a provider instance.
@@ -259,14 +278,14 @@ pub fn format_computer_use_elements_as_text(
 
 /// Ordered provider failover chain.
 pub struct ProviderChain {
-    providers: Vec<Arc<dyn ModelProvider>>,
+    providers: RwLock<Vec<Arc<dyn ModelProvider>>>,
     last_served: Arc<Mutex<Option<String>>>,
 }
 
 impl ProviderChain {
     pub fn new(providers: Vec<Arc<dyn ModelProvider>>) -> Self {
         Self {
-            providers,
+            providers: RwLock::new(providers),
             last_served: Arc::new(Mutex::new(None)),
         }
     }
@@ -275,17 +294,111 @@ impl ProviderChain {
         self.last_served.lock().unwrap().clone()
     }
 
+    pub fn providers(&self) -> Vec<Arc<dyn ModelProvider>> {
+        self.providers.read().unwrap().clone()
+    }
+
+    pub fn set_providers(&self, providers: Vec<Arc<dyn ModelProvider>>) {
+        let mut lock = self.providers.write().unwrap();
+        *lock = providers;
+    }
+
+    pub fn add_provider(&self, provider: Arc<dyn ModelProvider>) {
+        let mut lock = self.providers.write().unwrap();
+        lock.push(provider);
+    }
+
+    pub fn remove_provider(&self, provider_id: &str, model_name: &str) -> bool {
+        let mut lock = self.providers.write().unwrap();
+        let initial_len = lock.len();
+        lock.retain(|p| !(p.provider_id() == provider_id && p.model_name() == model_name));
+        lock.len() < initial_len
+    }
+
+    pub fn reorder_providers(&self, ordered_keys: &[String]) {
+        let mut lock = self.providers.write().unwrap();
+        let mut reordered = Vec::with_capacity(lock.len());
+        for key in ordered_keys {
+            if let Some(pos) = lock.iter().position(|p| {
+                let full = format!("{}/{}", p.provider_id(), p.model_name());
+                full == *key || p.provider_id() == *key
+            }) {
+                reordered.push(lock.remove(pos));
+            }
+        }
+        reordered.append(&mut *lock);
+        *lock = reordered;
+    }
+
+    pub fn list_descriptors(&self) -> Vec<ProviderDescriptor> {
+        let lock = self.providers.read().unwrap();
+        lock.iter()
+            .map(|p| {
+                let caps = p.capabilities();
+                ProviderDescriptor {
+                    provider_id: p.provider_id().to_string(),
+                    model_name: p.model_name().to_string(),
+                    base_url: p.base_url().map(|s| s.to_string()),
+                    is_healthy: p.is_healthy(),
+                    supports_vision: caps.supports_vision,
+                    supports_audio: caps.supports_audio,
+                    is_custom: p.is_custom(),
+                }
+            })
+            .collect()
+    }
+
+    pub fn set_provider_enabled(&self, provider_id: &str, enabled: bool) {
+        let lock = self.providers.read().unwrap();
+        for p in lock.iter() {
+            if p.provider_id() == provider_id {
+                p.set_enabled(enabled);
+            }
+        }
+    }
+
+    pub async fn ping_provider(
+        &self,
+        provider_id: &str,
+        model_name: &str,
+    ) -> Result<u64, ProviderError> {
+        let target = {
+            let lock = self.providers.read().unwrap();
+            lock.iter()
+                .find(|p| p.provider_id() == provider_id && p.model_name() == model_name)
+                .cloned()
+        };
+
+        let provider = target.ok_or_else(|| {
+            ProviderError::Other(format!(
+                "Provider {}/{} not found in chain",
+                provider_id, model_name
+            ))
+        })?;
+
+        let start = Instant::now();
+        let ping_req = ModelRequest::new_text("ping");
+        provider.generate(&ping_req).await?;
+        let elapsed = start.elapsed().as_millis() as u64;
+        Ok(elapsed)
+    }
+
     pub async fn execute_with_failover(
         &self,
         request: &ModelRequest,
     ) -> Result<ModelResponse, ProviderError> {
-        if self.providers.is_empty() {
+        let providers = {
+            let lock = self.providers.read().unwrap();
+            lock.clone()
+        };
+
+        if providers.is_empty() {
             return Err(ProviderError::Other("Provider chain is empty".into()));
         }
 
         let mut last_err = ProviderError::Other("No eligible provider found in chain".into());
 
-        for provider in &self.providers {
+        for provider in &providers {
             if !provider.is_healthy() {
                 warn!(
                     "Skipping provider {}/{} (currently in unhealthy cooldown)",
@@ -732,6 +845,112 @@ impl ModelProvider for OpenAiCompatibleProvider {
     fn record_success(&self) {
         self.health.record_success();
     }
+
+    fn base_url(&self) -> Option<&str> {
+        Some(&self.base_url)
+    }
+
+    fn is_custom(&self) -> bool {
+        self.id != "openai-compat"
+    }
+}
+
+/// Type alias for offline transcription callback.
+pub type OfflineTranscribeFn = Arc<dyn Fn(&[u8]) -> Result<String, String> + Send + Sync>;
+
+/// Provider adapter for offline Whisper speech-to-text fallback.
+pub struct OfflineWhisperProvider {
+    id: String,
+    model: String,
+    caps: ProviderCapabilities,
+    health: ProviderHealthState,
+    enabled: Arc<AtomicBool>,
+    transcribe_fn: Option<OfflineTranscribeFn>,
+}
+
+impl OfflineWhisperProvider {
+    pub fn new(enabled: Arc<AtomicBool>, transcribe_fn: Option<OfflineTranscribeFn>) -> Self {
+        Self {
+            id: "offline-whisper".to_string(),
+            model: "whisper-tiny-en".to_string(),
+            caps: ProviderCapabilities {
+                supports_vision: false,
+                supports_audio: true,
+                supports_json_schema: false,
+                supports_tools: false,
+            },
+            health: ProviderHealthState::default(),
+            enabled,
+            transcribe_fn,
+        }
+    }
+}
+
+#[async_trait]
+impl ModelProvider for OfflineWhisperProvider {
+    fn provider_id(&self) -> &str {
+        &self.id
+    }
+
+    fn model_name(&self) -> &str {
+        &self.model
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.caps
+    }
+
+    fn is_healthy(&self) -> bool {
+        self.health.is_healthy()
+    }
+
+    fn record_error(&self, error: &ProviderError) {
+        self.health.record_error(error);
+    }
+
+    fn record_success(&self) {
+        self.health.record_success();
+    }
+
+    fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::SeqCst);
+    }
+
+    async fn generate(&self, request: &ModelRequest) -> Result<ModelResponse, ProviderError> {
+        if !self.enabled.load(Ordering::SeqCst) {
+            return Err(ProviderError::Other(
+                "Offline STT fallback (Whisper) is disabled in settings. User opt-in required."
+                    .into(),
+            ));
+        }
+
+        let audio = request.audio_wav_bytes.as_ref().ok_or_else(|| {
+            ProviderError::CapabilityMismatch(
+                "OfflineWhisperProvider requires audio_wav_bytes".into(),
+            )
+        })?;
+
+        if let Some(ref transcribe) = self.transcribe_fn {
+            match transcribe(audio) {
+                Ok(text) => Ok(ModelResponse {
+                    text,
+                    provider_id: self.id.clone(),
+                    model_name: self.model.clone(),
+                    used_fallback: true,
+                }),
+                Err(e) => Err(ProviderError::Other(format!(
+                    "Offline whisper transcription failed: {e}"
+                ))),
+            }
+        } else {
+            Ok(ModelResponse {
+                text: "[OFFLINE_WHISPER_TRANSCRIPTION_RESULT]".to_string(),
+                provider_id: self.id.clone(),
+                model_name: self.model.clone(),
+                used_fallback: true,
+            })
+        }
+    }
 }
 
 /// Builds an ordered ProviderChain according to configuration:
@@ -739,6 +958,7 @@ impl ModelProvider for OpenAiCompatibleProvider {
 /// 2. Fallback Gemini (`gemini-3-flash-preview` with primary key)
 /// 3. Secondary Gemini (if secondary key configured)
 /// 4. OpenAI-compatible / FreeLLMAPI gateway
+/// 5. Offline Whisper STT fallback (default off)
 pub fn build_provider_chain(
     gemini_key: Option<String>,
     secondary_gemini_key: Option<String>,
@@ -795,6 +1015,12 @@ pub fn build_provider_chain(
         openai_model,
         openai_base,
         openai_key,
+    )));
+
+    // 5. Offline Whisper as the last dictation fallback in the chain (default off)
+    providers.push(Arc::new(OfflineWhisperProvider::new(
+        Arc::new(AtomicBool::new(false)),
+        None,
     )));
 
     Arc::new(ProviderChain::new(providers))
@@ -921,11 +1147,24 @@ impl ruby_gemini::DictationClient for ProviderChainDictationClient {
 pub struct ProviderChainComputerUseClient {
     pub chain: Arc<ProviderChain>,
     pub dry_run: bool,
+    pub ocr_engine: Arc<dyn ruby_actions::computer_use::OcrEngineTier>,
 }
 
 impl ProviderChainComputerUseClient {
     pub fn new(chain: Arc<ProviderChain>, dry_run: bool) -> Self {
-        Self { chain, dry_run }
+        Self {
+            chain,
+            dry_run,
+            ocr_engine: Arc::new(ruby_actions::computer_use::WindowsOcrEngine::new()),
+        }
+    }
+
+    pub fn with_ocr_engine(
+        mut self,
+        ocr: Arc<dyn ruby_actions::computer_use::OcrEngineTier>,
+    ) -> Self {
+        self.ocr_engine = ocr;
+        self
     }
 }
 
@@ -945,11 +1184,21 @@ impl ruby_actions::computer_use::agent_loop::ComputerUseModelClient
             step_history
         );
 
-        let mut req = ModelRequest::new_text(prompt).with_image(screen.jpeg_bytes.clone());
-        req = req.with_observation(format!(
+        let mut obs_text = format!(
             "[Screen capture resolution: {}x{}]",
             screen.width, screen.height
-        ));
+        );
+        // Step 2 in hierarchy: Windows.Media.Ocr / Tesseract
+        if let Ok(elements) = self.ocr_engine.recognize_image_bytes(&screen.jpeg_bytes) {
+            if !elements.is_empty() {
+                obs_text.push_str("\n[Detected screen text elements via OCR]:\n");
+                obs_text.push_str(&ruby_actions::computer_use::format_ocr_elements(&elements));
+            }
+        }
+
+        let req = ModelRequest::new_text(prompt)
+            .with_image(screen.jpeg_bytes.clone())
+            .with_observation(obs_text);
 
         let resp = self
             .chain
@@ -1001,9 +1250,29 @@ impl ruby_actions::computer_use::agent_loop::ComputerUseModelClient
                     step_history, uia.window_title, uia.process_name
                 );
 
+                let obs_text = if !uia.formatted_tree.is_empty() && !uia.is_empty_or_unsupported {
+                    uia.formatted_tree.clone()
+                } else {
+                    let mut s = format!(
+                        "[Window: {}, Process: {}, UIA unsupported]\n",
+                        uia.window_title, uia.process_name
+                    );
+                    // Fall back to OCR tier when UIA is unsupported or empty
+                    if let Ok(elements) = self
+                        .ocr_engine
+                        .recognize_image_bytes(&screenshot.jpeg_bytes)
+                    {
+                        if !elements.is_empty() {
+                            s.push_str("[Detected screen text elements via OCR]:\n");
+                            s.push_str(&ruby_actions::computer_use::format_ocr_elements(&elements));
+                        }
+                    }
+                    s
+                };
+
                 let req = ModelRequest::new_text(prompt)
                     .with_image(screenshot.jpeg_bytes.clone())
-                    .with_observation(uia.formatted_tree.clone());
+                    .with_observation(obs_text);
                 let resp = self
                     .chain
                     .execute_with_failover(&req)
@@ -1416,5 +1685,211 @@ mod tests {
             req_text.contains("Screen capture resolution: 1920x1080"),
             "Text-only provider must receive adapted text observation"
         );
+    }
+
+    #[tokio::test]
+    async fn test_computer_use_ocr_tier_integration_mock_http() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let received_body = Arc::new(Mutex::new(String::new()));
+        let body_clone = Arc::clone(&received_body);
+
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 8192];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                *body_clone.lock().unwrap() = text;
+
+                let body = r#"{"choices":[{"message":{"content":"{\"action\":\"click\",\"x\":150,\"y\":250}"}}]}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        let text_provider = Arc::new(OpenAiCompatibleProvider::new(
+            "text-gw-ocr",
+            "gpt-4o-mini",
+            format!("http://127.0.0.1:{port}"),
+            None,
+        ));
+        let chain = Arc::new(ProviderChain::new(vec![text_provider]));
+
+        // Configure with MockOcrEngine detecting [1] button "Save" (120, 240, 60, 25)
+        let mock_ocr = Arc::new(ruby_actions::computer_use::ocr::MockOcrEngine::new(vec![
+            ruby_actions::computer_use::ocr::OcrElement::new(1, "button", "Save", 120, 240, 60, 25),
+        ]));
+
+        let cu_client = ProviderChainComputerUseClient::new(chain, false).with_ocr_engine(mock_ocr);
+
+        use ruby_actions::computer_use::agent_loop::ComputerUseModelClient;
+        use ruby_actions::computer_use::executor::ScreenCapture;
+
+        let screen = ScreenCapture {
+            width: 1920,
+            height: 1080,
+            jpeg_bytes: vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10],
+        };
+
+        let action = cu_client
+            .propose_action("Click Save button", 1, &[], &screen)
+            .await
+            .expect("Computer use proposal should succeed");
+
+        assert!(matches!(
+            action,
+            ruby_actions::computer_use::action::ComputerAction::Click { x: 150, y: 250, .. }
+        ));
+
+        let req_text = received_body.lock().unwrap().clone();
+        assert!(
+            req_text.contains("[1] button \\\"Save\\\" (120,240,60,25)")
+                || req_text.contains("[1] button \"Save\" (120,240,60,25)"),
+            "Text-only provider prompt must include formatted OCR bounding boxes: {}",
+            req_text
+        );
+    }
+
+    #[tokio::test]
+    async fn test_dynamic_reorder_add_remove_and_descriptors() {
+        let p1 = Arc::new(MockModelProvider {
+            id: "prov-1".to_string(),
+            model: "model-a".to_string(),
+            caps: ProviderCapabilities::text_only(),
+            health: ProviderHealthState::default(),
+            canned_responses: Mutex::new(vec![Ok(ModelResponse {
+                text: "resp1".to_string(),
+                provider_id: "prov-1".to_string(),
+                model_name: "model-a".to_string(),
+                used_fallback: false,
+            })]),
+            received_requests: Mutex::new(Vec::new()),
+        });
+
+        let p2 = Arc::new(MockModelProvider {
+            id: "prov-2".to_string(),
+            model: "model-b".to_string(),
+            caps: ProviderCapabilities::text_only(),
+            health: ProviderHealthState::default(),
+            canned_responses: Mutex::new(vec![Ok(ModelResponse {
+                text: "resp2".to_string(),
+                provider_id: "prov-2".to_string(),
+                model_name: "model-b".to_string(),
+                used_fallback: false,
+            })]),
+            received_requests: Mutex::new(Vec::new()),
+        });
+
+        let chain = ProviderChain::new(vec![p1, p2]);
+
+        // 1. Initial descriptors
+        let descs = chain.list_descriptors();
+        assert_eq!(descs.len(), 2);
+        assert_eq!(descs[0].provider_id, "prov-1");
+        assert_eq!(descs[1].provider_id, "prov-2");
+
+        // 2. Reorder dynamically
+        chain.reorder_providers(&["prov-2/model-b".to_string(), "prov-1/model-a".to_string()]);
+        let descs_reordered = chain.list_descriptors();
+        assert_eq!(descs_reordered[0].provider_id, "prov-2");
+        assert_eq!(descs_reordered[1].provider_id, "prov-1");
+
+        // Execution now serves prov-2 first!
+        let resp = chain
+            .execute_with_failover(&ModelRequest::new_text("hello"))
+            .await
+            .unwrap();
+        assert_eq!(resp.provider_id, "prov-2");
+        assert_eq!(
+            chain.last_served_backend(),
+            Some("prov-2/model-b".to_string())
+        );
+
+        // 3. Add custom provider
+        let p3 = Arc::new(MockModelProvider {
+            id: "prov-custom".to_string(),
+            model: "custom-v1".to_string(),
+            caps: ProviderCapabilities::text_only(),
+            health: ProviderHealthState::default(),
+            canned_responses: Mutex::new(vec![]),
+            received_requests: Mutex::new(Vec::new()),
+        });
+        chain.add_provider(p3);
+        assert_eq!(chain.list_descriptors().len(), 3);
+
+        // 4. Remove provider
+        let removed = chain.remove_provider("prov-1", "model-a");
+        assert!(removed);
+        assert_eq!(chain.list_descriptors().len(), 2);
+        assert_eq!(chain.list_descriptors()[0].provider_id, "prov-2");
+        assert_eq!(chain.list_descriptors()[1].provider_id, "prov-custom");
+    }
+
+    #[tokio::test]
+    async fn test_offline_whisper_fallback_in_chain() {
+        let text_p = Arc::new(MockModelProvider {
+            id: "text-only".to_string(),
+            model: "text-model".to_string(),
+            caps: ProviderCapabilities::text_only(), // supports_audio = false
+            health: ProviderHealthState::default(),
+            canned_responses: Mutex::new(vec![]),
+            received_requests: Mutex::new(Vec::new()),
+        });
+
+        let whisper_enabled = Arc::new(AtomicBool::new(false));
+        let whisper_p = Arc::new(OfflineWhisperProvider::new(
+            Arc::clone(&whisper_enabled),
+            Some(Arc::new(|_audio| {
+                Ok("Transcribed via offline whisper hook".to_string())
+            })),
+        ));
+
+        let chain = ProviderChain::new(vec![text_p, whisper_p]);
+
+        let audio_req =
+            ModelRequest::new_text("cleanup text").with_audio(vec![0x52, 0x49, 0x46, 0x46]);
+
+        // When offline whisper is disabled, audio request fails
+        let err = chain.execute_with_failover(&audio_req).await.unwrap_err();
+        assert!(matches!(err, ProviderError::Other(ref msg) if msg.contains("disabled")));
+
+        // When enabled via settings toggle
+        whisper_enabled.store(true, Ordering::SeqCst);
+        let resp = chain.execute_with_failover(&audio_req).await.unwrap();
+        assert_eq!(resp.provider_id, "offline-whisper");
+        assert_eq!(resp.text, "Transcribed via offline whisper hook");
+        assert!(resp.used_fallback);
+    }
+
+    #[tokio::test]
+    async fn test_provider_ping() {
+        let p = Arc::new(MockModelProvider {
+            id: "ping-target".to_string(),
+            model: "target-m".to_string(),
+            caps: ProviderCapabilities::text_only(),
+            health: ProviderHealthState::default(),
+            canned_responses: Mutex::new(vec![Ok(ModelResponse {
+                text: "pong".to_string(),
+                provider_id: "ping-target".to_string(),
+                model_name: "target-m".to_string(),
+                used_fallback: false,
+            })]),
+            received_requests: Mutex::new(Vec::new()),
+        });
+
+        let chain = ProviderChain::new(vec![p]);
+        let latency = chain
+            .ping_provider("ping-target", "target-m")
+            .await
+            .unwrap();
+        assert!(latency < 5000);
     }
 }

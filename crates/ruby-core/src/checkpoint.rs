@@ -4,8 +4,12 @@
 //! (`GIT_INDEX_FILE`), writes the tree (`git write-tree`), commits the snapshot
 //! tree (`git commit-tree`), and stores the pointer under `refs/ruby/checkpoints/<id>`.
 //!
-//! Rollback restores worktree and staged index using `git restore --source=<sha> --worktree --staged -- .`.
-//! Never invokes `git reset --hard` or moves `HEAD`, and strictly respects `.gitignore`.
+//! REPOSITORY INTEGRITY RULES:
+//! 1. Checkpoint references under `refs/ruby/*` are strictly local to the workstation.
+//!    They MUST NEVER be pushed to remote repositories (`git push origin refs/ruby/*`).
+//! 2. Rollback restores the worktree using `git restore --source=<sha> --worktree -- .`
+//!    and strictly does NOT stage the real index.
+//! 3. Never invokes `git reset --hard` or moves `HEAD`, and strictly respects `.gitignore`.
 
 use std::path::Path;
 use std::process::Command;
@@ -203,13 +207,12 @@ impl CheckpointManager {
             .ok()
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
 
-        // 1. Restore working tree and staged index from the checkpoint commit
+        // 1. Restore working tree from the checkpoint commit (strictly does NOT stage the real index!)
         let restore_res = Command::new("git")
             .args([
                 "restore",
                 &format!("--source={}", last.commit_or_stash_sha),
                 "--worktree",
-                "--staged",
                 "--",
                 ".",
             ])

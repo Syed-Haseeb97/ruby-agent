@@ -20,6 +20,7 @@ tracing.workspace = true
 base64 = "0.22"
 reqwest = { workspace = true }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
+uuid = { workspace = true, features = ["v4"] }
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
@@ -28,6 +29,11 @@ windows = { workspace = true, features = [
     "Win32_UI_HiDpi",
     "Win32_System_Threading",
     "Win32_System_ProcessStatus",
+    "Media_Ocr",
+    "Graphics_Imaging",
+    "Storage_Streams",
+    "Foundation",
+    "Foundation_Collections",
 ] }
 
 [dev-dependencies]

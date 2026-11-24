@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::logging::RedactedJsonLogger;
 use crate::CoreError;
@@ -51,6 +51,12 @@ pub struct MissionConfig {
     pub allow_destructive: bool,
     #[serde(default)]
     pub dry_run: bool,
+    #[serde(default = "default_true")]
+    pub auto_rollback_on_failure: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for MissionConfig {
@@ -67,6 +73,7 @@ impl Default for MissionConfig {
             git_push_enabled: false,               // strictly branch-only, no push by default
             allow_destructive: false,              // destructive actions skipped unattended
             dry_run: false,
+            auto_rollback_on_failure: true,
         }
     }
 }
@@ -330,12 +337,17 @@ impl MissionSupervisor {
                 Ok(r) => r,
                 Err(e) => {
                     warn!(
-                        "Mission step {} failed: {}. Rolling back to checkpoint...",
+                        "Mission step {} failed: {}. Evaluating rollback policy...",
                         step, e
                     );
-                    let _ = self
-                        .checkpoint_manager
-                        .rollback_last_step(&self.config.workspace_root);
+                    if self.config.auto_rollback_on_failure {
+                        info!("Auto-rollback enabled: rolling back last step checkpoint...");
+                        let _ = self
+                            .checkpoint_manager
+                            .rollback_last_step(&self.config.workspace_root);
+                    } else {
+                        info!("Auto-rollback disabled: retaining failed step worktree for manual inspection.");
+                    }
                     return Err(e);
                 }
             };
@@ -544,6 +556,7 @@ impl AgyClient for ProcessAgyClient {
         }
 
         cmd.current_dir(workspace);
+        cmd.stdin(std::process::Stdio::null());
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::piped());
 
@@ -599,6 +612,7 @@ pub struct GeminiCliClient {
     pub max_output_bytes: usize,
     pub allow_edits: bool,
     pub model: Option<String>,
+    pub api_key: Option<String>,
 }
 
 impl GeminiCliClient {
@@ -609,18 +623,22 @@ impl GeminiCliClient {
             max_output_bytes: 100 * 1024,
             allow_edits: false, // Default read-only tool policy
             model: Some("gemini-3.8-flash".into()),
+            api_key: None,
         }
+    }
+
+    pub fn with_api_key(mut self, api_key: impl Into<String>) -> Self {
+        self.api_key = Some(api_key.into());
+        self
     }
 
     pub fn with_timeout(mut self, timeout: std::time::Duration) -> Self {
         self.timeout = timeout;
         self
     }
-}
 
-#[async_trait]
-impl AgyClient for GeminiCliClient {
-    async fn run_step(&self, prompt: &str, workspace: &Path) -> Result<String, CoreError> {
+    /// Constructs the argv-only command with environment bindings for inspection or execution.
+    pub fn build_command(&self, prompt: &str, workspace: &Path) -> tokio::process::Command {
         let mut cmd = tokio::process::Command::new(&self.gemini_binary_path);
         // Argv-only, headless prompt
         cmd.arg("-p")
@@ -641,8 +659,26 @@ impl AgyClient for GeminiCliClient {
             cmd.arg("-m").arg(m);
         }
 
+        // Support GEMINI_API_KEY auth
+        if let Some(ref key) = self.api_key {
+            cmd.env("GEMINI_API_KEY", key);
+        }
+
+        // Set GEMINI_CLI_TRUST_WORKSPACE=true only for the explicit mission workspace child process
+        cmd.env("GEMINI_CLI_TRUST_WORKSPACE", "true");
+
         cmd.current_dir(workspace);
+        cmd.stdin(std::process::Stdio::null());
         cmd.stdout(std::process::Stdio::piped());
+        cmd.stderr(std::process::Stdio::piped());
+        cmd
+    }
+}
+
+#[async_trait]
+impl AgyClient for GeminiCliClient {
+    async fn run_step(&self, prompt: &str, workspace: &Path) -> Result<String, CoreError> {
+        let mut cmd = self.build_command(prompt, workspace);
         cmd.stderr(std::process::Stdio::piped());
 
         let child = cmd.spawn().map_err(|e| {
@@ -1033,6 +1069,55 @@ mod tests {
         assert!(client_edits.allow_edits);
     }
 
+    #[test]
+    fn test_gemini_cli_client_args_and_environment() {
+        let client = GeminiCliClient::new(PathBuf::from("gemini.cmd"))
+            .with_api_key("test_secret_gemini_key_123");
+
+        let workspace = PathBuf::from("D:\\projects\\test_workspace");
+        let cmd = client.build_command("Run analysis prompt", &workspace);
+
+        // Inspect command through std::process::Command conversion
+        let std_cmd = cmd.as_std();
+        let args: Vec<String> = std_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().to_string())
+            .collect();
+
+        assert_eq!(args[0], "-p");
+        assert_eq!(args[1], "Run analysis prompt");
+        assert_eq!(args[2], "--include-directories");
+        assert_eq!(args[3], workspace.to_string_lossy());
+        assert_eq!(args[4], "-o");
+        assert_eq!(args[5], "text");
+        assert_eq!(args[6], "--approval-mode");
+        assert_eq!(args[7], "plan");
+        assert_eq!(args[8], "-m");
+        assert_eq!(args[9], "gemini-3.8-flash");
+
+        let envs: std::collections::HashMap<String, Option<String>> = std_cmd
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().to_string(),
+                    v.map(|s| s.to_string_lossy().to_string()),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            envs.get("GEMINI_API_KEY").and_then(|v| v.as_deref()),
+            Some("test_secret_gemini_key_123"),
+            "GEMINI_API_KEY auth must be configured in child process environment"
+        );
+        assert_eq!(
+            envs.get("GEMINI_CLI_TRUST_WORKSPACE")
+                .and_then(|v| v.as_deref()),
+            Some("true"),
+            "GEMINI_CLI_TRUST_WORKSPACE must be explicitly true for the mission workspace"
+        );
+    }
+
     #[tokio::test]
     #[ignore]
     async fn test_live_real_clients_transcript() {
@@ -1063,6 +1148,7 @@ mod tests {
             max_output_bytes: 100 * 1024,
             allow_edits: false,
             model: None,
+            api_key: None,
         };
         let gemini_res = gemini
             .run_step(
@@ -1075,5 +1161,261 @@ mod tests {
             Ok(out) => println!("SUCCESS:\n{}", out),
             Err(e) => println!("ERROR:\n{:?}", e),
         }
+    }
+
+    #[tokio::test]
+    async fn test_auto_rollback_configurable() {
+        let ws = PathBuf::from(format!(
+            "D:\\projects\\test_scratch_rollback_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&ws);
+
+        // Init git repo on Drive D:
+        let _ = std::process::Command::new("git")
+            .args(["init"])
+            .current_dir(&ws)
+            .output();
+        let _ = std::process::Command::new("git")
+            .args(["config", "user.name", "Tester"])
+            .current_dir(&ws)
+            .output();
+        let _ = std::process::Command::new("git")
+            .args(["config", "user.email", "tester@test.local"])
+            .current_dir(&ws)
+            .output();
+        std::fs::write(ws.join("init.txt"), "initial\n").unwrap();
+        let _ = std::process::Command::new("git")
+            .args(["add", "."])
+            .current_dir(&ws)
+            .output();
+        let _ = std::process::Command::new("git")
+            .args(["commit", "-m", "init"])
+            .current_dir(&ws)
+            .output();
+
+        let client = Arc::new(MockAgyClient::new(vec![Err(CoreError::Execution(
+            "Simulated step failure".to_string(),
+        ))]));
+
+        // Case 1: auto_rollback_on_failure = false
+        let cfg = MissionConfig {
+            workspace_root: ws.clone(),
+            allowed_roots: vec![PathBuf::from("D:\\projects")],
+            auto_rollback_on_failure: false,
+            ..Default::default()
+        };
+        let mut supervisor = MissionSupervisor::new(cfg, ws.clone());
+        let check_mgr = Arc::new(crate::checkpoint::CheckpointManager::new());
+        supervisor = supervisor.with_checkpoint_manager(Arc::clone(&check_mgr));
+
+        let res = supervisor.run_mission(&*client).await;
+        assert!(res.is_err());
+        // Checkpoint was taken and retained without rollback
+        assert_eq!(check_mgr.checkpoint_count(), 1);
+
+        // Case 2: auto_rollback_on_failure = true
+        let client_true = Arc::new(MockAgyClient::new(vec![Err(CoreError::Execution(
+            "Simulated step failure 2".to_string(),
+        ))]));
+        let cfg_true = MissionConfig {
+            workspace_root: ws.clone(),
+            allowed_roots: vec![PathBuf::from("D:\\projects")],
+            auto_rollback_on_failure: true,
+            ..Default::default()
+        };
+        let mut supervisor_true = MissionSupervisor::new(cfg_true, ws.clone());
+        let check_mgr_true = Arc::new(crate::checkpoint::CheckpointManager::new());
+        supervisor_true = supervisor_true.with_checkpoint_manager(Arc::clone(&check_mgr_true));
+
+        let res_true = supervisor_true.run_mission(&*client_true).await;
+        assert!(res_true.is_err());
+        // Checkpoint was rolled back, popping from history
+        assert_eq!(check_mgr_true.checkpoint_count(), 0);
+
+        // Cleanup scratch folder
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[tokio::test]
+    async fn test_supervised_mission_dryrun_real_agy_step_and_rollback() {
+        let ws = PathBuf::from("D:\\projects\\mission_dryrun_scratch");
+        let _ = std::fs::remove_dir_all(&ws);
+        std::fs::create_dir_all(&ws).unwrap();
+
+        println!("\n=======================================================");
+        println!("SUPERVISED MISSION DRY RUN: REAL AGY + CHECKPOINT/ROLLBACK");
+        println!("=======================================================");
+
+        // 1. Initialize scratch git repo on Drive D:
+        std::process::Command::new("git")
+            .args(["init"])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        std::process::Command::new("git")
+            .args(["config", "user.name", "RubySupervisor"])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        std::process::Command::new("git")
+            .args(["config", "user.email", "ruby@supervisor.local"])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        std::process::Command::new("git")
+            .args(["config", "core.autocrlf", "false"])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+
+        let initial_file = ws.join("initial_work.txt");
+        std::fs::write(&initial_file, "Initial committed codebase state v1.0\n").unwrap();
+        std::process::Command::new("git")
+            .args(["add", "."])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        std::process::Command::new("git")
+            .args(["commit", "-m", "Initial commit before supervised mission"])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+
+        let head_before = String::from_utf8_lossy(
+            &std::process::Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&ws)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .trim()
+        .to_string();
+        println!("[1] Git repo initialized at {:?}", ws);
+        println!("    HEAD before step: {}", head_before);
+
+        // 2. Configure MissionSupervisor with real agy client
+        let agy_path = PathBuf::from("D:\\ADMIN\\bin\\agy.exe");
+        let agy_client =
+            ProcessAgyClient::new(agy_path).with_timeout(std::time::Duration::from_secs(180));
+
+        let cfg = MissionConfig {
+            workspace_root: ws.clone(),
+            allowed_roots: vec![PathBuf::from("D:\\projects")],
+            max_steps: 1,
+            goal: "Supervised dry run of real agy with checkpointing".to_string(),
+            dry_run: false, // Live subprocess step execution
+            ..Default::default()
+        };
+
+        let check_mgr = Arc::new(crate::checkpoint::CheckpointManager::new());
+        let mut supervisor = MissionSupervisor::new(cfg, ws.clone());
+        supervisor = supervisor.with_checkpoint_manager(Arc::clone(&check_mgr));
+
+        println!("[2] Executing Mission Step 1 through MissionSupervisor...");
+        let summary_res = supervisor.run_mission(&agy_client).await;
+        println!("    MissionSupervisor status: {:?}", supervisor.status);
+
+        let step_record = supervisor.step_records.first().cloned();
+        if let Some(ref rec) = step_record {
+            println!("    Step 1 duration: {}ms", rec.duration_ms);
+            println!("    Step 1 status: {}", rec.status);
+            println!("    Step 1 reply preview:\n{}", rec.reply_preview);
+        }
+
+        // 3. Verify checkpoint snapshot was taken under refs/ruby/checkpoints/
+        assert_eq!(check_mgr.checkpoint_count(), 1);
+        let refs_output = String::from_utf8_lossy(
+            &std::process::Command::new("git")
+                .args(["show-ref"])
+                .current_dir(&ws)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .to_string();
+        println!("[3] Checkpoint references in git:\n{}", refs_output.trim());
+        assert!(refs_output.contains("refs/ruby/checkpoints"));
+
+        // 4. Introduce rogue/failed mutations into the worktree
+        let corrupted_change = "ROGUE CORRUPTED CHANGE INTRODUCED AFTER STEP\n";
+        std::fs::write(&initial_file, corrupted_change).unwrap();
+        let rogue_file = ws.join("unwanted_leak.txt");
+        std::fs::write(&rogue_file, "Unwanted untracked file\n").unwrap();
+
+        let status_dirty = String::from_utf8_lossy(
+            &std::process::Command::new("git")
+                .args(["status", "--short"])
+                .current_dir(&ws)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .to_string();
+        println!(
+            "[4] Simulated rogue worktree mutations:\n{}",
+            status_dirty.trim()
+        );
+        assert!(status_dirty.contains("M initial_work.txt"));
+        assert!(status_dirty.contains("?? unwanted_leak.txt"));
+
+        // 5. Trigger rollback
+        println!("[5] Executing rollback_last_step via CheckpointManager...");
+        let rolled_step = check_mgr.rollback_last_step(&ws).unwrap();
+        println!("    Rolled back step: {}", rolled_step);
+
+        // 6. Assertions on restored state
+        let restored_content = std::fs::read_to_string(&initial_file).unwrap();
+        assert_eq!(
+            restored_content.trim(),
+            "Initial committed codebase state v1.0",
+            "File content must be fully restored to pre-step checkpoint state!"
+        );
+        assert!(
+            !rogue_file.exists(),
+            "Rogue untracked file must be removed by rollback!"
+        );
+
+        let status_clean = String::from_utf8_lossy(
+            &std::process::Command::new("git")
+                .args(["status", "--short"])
+                .current_dir(&ws)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .to_string();
+        println!(
+            "[6] Git status after rollback (must be completely clean):\n'{}'",
+            status_clean.trim()
+        );
+        assert_eq!(
+            status_clean.trim(),
+            "",
+            "Working tree must be 100% clean after rollback"
+        );
+
+        let head_after = String::from_utf8_lossy(
+            &std::process::Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&ws)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .trim()
+        .to_string();
+        println!("    HEAD after rollback: {}", head_after);
+        assert_eq!(
+            head_before, head_after,
+            "HEAD commit must NEVER move during rollback!"
+        );
+
+        println!("=======================================================");
+        println!("SUPERVISED MISSION DRY RUN VERIFIED CLEANLY");
+        println!("=======================================================\n");
+
+        let _ = summary_res;
     }
 }

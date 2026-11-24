@@ -13,6 +13,7 @@ pub mod logging;
 pub mod metrics;
 pub mod mission;
 pub mod provider_chain;
+pub mod task_router;
 pub mod tasks;
 pub mod tts;
 pub mod voice_live;
@@ -23,6 +24,7 @@ pub use mission::{
     AgyClient, FallbackAgyClient, GeminiCliClient, MissionConfig, MissionStatus, MissionStepRecord,
     MissionSummary, MissionSupervisor, MockAgyClient, ProcessAgyClient,
 };
+pub use task_router::{TaskClassification, TaskRouter};
 
 pub use doctor::{DiagnosticItem, DiagnosticStatus, DoctorReport, RubyDoctor};
 pub use logging::{LogEntry, RedactedJsonLogger};

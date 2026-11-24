@@ -921,15 +921,19 @@ pub async fn start_mission_mode(
             let gemini_path =
                 std::path::PathBuf::from("C:\\Users\\ADMIN\\AppData\\Roaming\\npm\\gemini.cmd");
 
-            let backend = client_backend.as_deref().unwrap_or("auto");
+            let backend = client_backend.as_deref().unwrap_or("agy");
             match backend {
-                "agy" => Arc::new(ruby_core::mission::ProcessAgyClient::new(agy_path)),
-                "gemini" => Arc::new(ruby_core::mission::GeminiCliClient::new(gemini_path)),
-                _ => {
-                    let agy = Arc::new(ruby_core::mission::ProcessAgyClient::new(agy_path));
-                    let gemini = Arc::new(ruby_core::mission::GeminiCliClient::new(gemini_path));
-                    Arc::new(ruby_core::mission::FallbackAgyClient::new(agy, gemini))
+                "gemini" => {
+                    let mut gemini = ruby_core::mission::GeminiCliClient::new(gemini_path);
+                    if let Some(key) =
+                        ruby_gemini::get_api_key_for_slot(ruby_gemini::KeySlot::General)
+                            .or_else(|| std::env::var("GEMINI_API_KEY").ok())
+                    {
+                        gemini = gemini.with_api_key(key);
+                    }
+                    Arc::new(gemini)
                 }
+                _ => Arc::new(ruby_core::mission::ProcessAgyClient::new(agy_path)),
             }
         }
     };
@@ -1570,6 +1574,135 @@ pub fn delete_recordings(
     let cfg = ruby_actions::screen_recorder::ScreenRecordingConfig::default();
     let recorder = ruby_actions::screen_recorder::ScreenRecorder::new(cfg, Arc::clone(&conf_mgr));
     delete_recordings_core(&recorder, &conf_mgr, confirmation_code)
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct ProviderChainStatusPayload {
+    pub providers: Vec<ruby_core::provider_chain::ProviderDescriptor>,
+    pub last_served_backend: Option<String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct AddCustomProviderPayload {
+    pub provider_id: String,
+    pub model_name: String,
+    pub base_url: String,
+    pub api_key: Option<String>,
+    pub supports_vision: bool,
+    pub supports_audio: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+pub struct ProviderTestResult {
+    pub success: bool,
+    pub latency_ms: Option<u64>,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub fn get_provider_chain_status(
+    state: State<'_, AppState>,
+) -> Result<ProviderChainStatusPayload, String> {
+    Ok(ProviderChainStatusPayload {
+        providers: state.provider_chain.list_descriptors(),
+        last_served_backend: state.provider_chain.last_served_backend(),
+    })
+}
+
+#[tauri::command]
+pub fn update_provider_chain_order(
+    state: State<'_, AppState>,
+    ordered_keys: Vec<String>,
+) -> Result<(), String> {
+    state.provider_chain.reorder_providers(&ordered_keys);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_provider_enabled(
+    state: State<'_, AppState>,
+    provider_id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    state
+        .provider_chain
+        .set_provider_enabled(&provider_id, enabled);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn add_custom_provider(
+    state: State<'_, AppState>,
+    payload: AddCustomProviderPayload,
+) -> Result<(), String> {
+    if payload.provider_id.trim().is_empty() || payload.model_name.trim().is_empty() {
+        return Err("Provider ID and Model Name cannot be empty".to_string());
+    }
+    if payload.base_url.trim().is_empty() {
+        return Err("Base URL cannot be empty".to_string());
+    }
+
+    if let Some(ref key) = payload.api_key {
+        if !key.trim().is_empty() {
+            let keyring_user = format!("provider-key-{}", payload.provider_id.trim());
+            if let Ok(entry) = keyring::Entry::new("ruby-agent", &keyring_user) {
+                let _ = entry.set_password(key.trim());
+            }
+        }
+    }
+
+    let caps = ruby_core::provider_chain::ProviderCapabilities {
+        supports_vision: payload.supports_vision,
+        supports_audio: payload.supports_audio,
+        supports_json_schema: true,
+        supports_tools: false,
+    };
+
+    let prov = ruby_core::provider_chain::OpenAiCompatibleProvider::new(
+        payload.provider_id.trim(),
+        payload.model_name.trim(),
+        payload.base_url.trim(),
+        payload.api_key,
+    )
+    .with_capabilities(caps);
+
+    state.provider_chain.add_provider(Arc::new(prov));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn remove_custom_provider(
+    state: State<'_, AppState>,
+    provider_id: String,
+    model_name: String,
+) -> Result<bool, String> {
+    Ok(state
+        .provider_chain
+        .remove_provider(&provider_id, &model_name))
+}
+
+#[tauri::command]
+pub async fn test_provider(
+    state: State<'_, AppState>,
+    provider_id: String,
+    model_name: String,
+) -> Result<ProviderTestResult, String> {
+    match state
+        .provider_chain
+        .ping_provider(&provider_id, &model_name)
+        .await
+    {
+        Ok(latency_ms) => Ok(ProviderTestResult {
+            success: true,
+            latency_ms: Some(latency_ms),
+            error: None,
+        }),
+        Err(e) => Ok(ProviderTestResult {
+            success: false,
+            latency_ms: None,
+            error: Some(e.to_string()),
+        }),
+    }
 }
 
 #[cfg(test)]

@@ -4,9 +4,9 @@ Generated automatically by `scripts/summarize_tests.py` from raw test execution 
 
 | Target / Crate | Passed | Failed | Ignored | Total | Status |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| `ruby-actions` | 53 | 0 | 0 | 53 | PASSED |
+| `ruby-actions` | 57 | 0 | 0 | 57 | PASSED |
 | `ruby-config` | 7 | 0 | 0 | 7 | PASSED |
-| `ruby-core` | 108 | 0 | 1 | 109 | PASSED |
+| `ruby-core` | 119 | 0 | 1 | 120 | PASSED |
 | `ruby-desktop` | 23 | 0 | 0 | 23 | PASSED |
 | `ruby-dictation` | 15 | 0 | 0 | 15 | PASSED |
 | `ruby-e2e-scenarios` | 6 | 0 | 0 | 6 | PASSED |
@@ -24,4 +24,4 @@ Generated automatically by `scripts/summarize_tests.py` from raw test execution 
 | `ruby-remote (mock_telegram_tests)` | 30 | 0 | 0 | 30 | PASSED |
 | `ruby-voice` | 14 | 0 | 0 | 14 | PASSED |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **GRAND TOTAL** | **410** | **0** | **1** | **411** | **ALL PASSED** |
+| **GRAND TOTAL** | **425** | **0** | **1** | **426** | **ALL PASSED** |

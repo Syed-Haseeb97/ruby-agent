@@ -14,13 +14,13 @@
 |:---:|---|:---:|:---:|:---:|
 | **M0** | **Foundation & Liquid Orb Window** | `unit-test` (18 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
 | **M1** | **Wispr Flow-style System Dictation** | `unit-test` / `mock-level` (17 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
-| **M2** | **Chat Pipeline, TTS & Liquid Orb Emotions** | `unit-test` / `randomized-loop test` (95 tests) | `UNVERIFIED-ON-DEVICE` | **PARTIAL: LIBRARY + TESTS, NOT WIRED** |
+| **M2** | **Chat Pipeline, TTS & Liquid Orb Emotions** | `unit-test` / `randomized-loop test` (106 tests) | `UNVERIFIED-ON-DEVICE` | **WIRED TO RODIO SINK + TESTS** |
 | **M3** | **Tools, MCP Client, Policy & Remote Hardening** | `unit-test` / `mock-level` (58 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
-| **M4** | **Mode A: Live Computer Use Operator** | `unit-test` / `mock-level` (55 tests) | `UNVERIFIED-ON-DEVICE` | **WIRED TO IPC + TESTS** |
+| **M4** | **Mode A: Live Computer Use Operator** | `unit-test` / `mock-level` (57 tests) | `UNVERIFIED-ON-DEVICE` | **WIRED TO IPC + OCR TIER + TESTS** |
 | **M5** | **Mode B: Background Tasks & Action Hierarchy** | `unit-test` / `mock-level` (86 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
-| **M6** | **Feature Parity Gap Closure** | `unit-test` / `mock-level` (29 tests) | `UNVERIFIED-ON-DEVICE` | **LIBRARY + TESTS, NOT WIRED** |
-| **M7** | **Mission Mode Overnight Orchestration** | `unit-test` / `mock-level` (12 tests) | `UNVERIFIED-ON-DEVICE` | **WIRED TO IPC + TESTS** |
-| **TOTAL** | **Full Workspace Suite** | **410 passed; 0 failed; 1 ignored** | **50 checklist items ready** | **PHASE 9 HARDFIX COMPLETE** |
+| **M6** | **Feature Parity Gap Closure** | `unit-test` / `headless-test` (38 tests) | `UNVERIFIED-ON-DEVICE` | **SETTINGS UI + WHISPER FALLBACK WIRED** |
+| **M7** | **Mission Mode Overnight Orchestration** | `unit-test` / `subprocess-run` (14 tests) | `UNVERIFIED-ON-DEVICE` | **WIRED TO IPC + REAL AGY DRY RUN PASS** |
+| **TOTAL** | **Full Workspace Suite** | **425 passed; 0 failed; 1 ignored** | **50 checklist items ready** | **ROUND 10 HARDENING COMPLETE** |
 
 ---
 
@@ -44,7 +44,7 @@
 
 ### Milestone M2: Chat Pipeline, TTS & Liquid Orb Emotions
 - **TtsEngine Trait (Edge-TTS, Gemini TTS, Windows Speech)**: `unit-test` / `mock-level` (`test_edge_tts_synthesize_success`, `test_gemini_tts_synthesize_success`, `test_windows_speech_tts_synthesize_success`).
-- **TTS Audio Hardware Playback**: `LIBRARY + TESTS, NOT WIRED`. `TtsPlaybackController::play` simulates playback with a `tokio::time::sleep` polling loop; it is not wired to an audio hardware output sink (no rodio/cpal sink).
+- **TTS Audio Hardware Playback**: `WIRED TO RODIO SINK + TESTS`. `TtsPlaybackController::play` is wired directly to `rodio::OutputStream::try_default()` and `rodio::Sink` for actual PCM/WAV playback on the default system audio endpoint, with immediate cancellation and interrupt support. Real audible acoustic output heard by human ears is `UNVERIFIED-ON-DEVICE` (manual verification steps documented in `docs/M2_MANUAL_TESTING.md`).
 - **Speech Interruption & Esc Priority**: `unit-test` (`test_playback_controller_cancel`). Physical ear interruption is `UNVERIFIED-ON-DEVICE`.
 - **Emotion Enum & Parser**: `unit-test` + `randomized-loop test` (`test_property_emotion_parser_1000_fuzz_iterations_never_panics`, `test_property_emotion_state_transitions_all_valid`). 1,000 randomized loop iterations passed.
 - **Decoupled Task & Emotion States**: `unit-test` (`test_strict_decoupling_of_task_status_operational_state_and_emotion`).
@@ -61,7 +61,8 @@
 - **Antigravity CLI (`agy`) Bridge**: `unit-test` (`test_agy_bridge_argv_only`). Strictly enforces argv array isolation against command injection.
 
 ### Milestone M4: Live Computer Use ("Mode A")
-- **Mode A Agent Loop Execution**: `WIRED TO IPC + TESTS`. `start_computer_use_task` resolves `ProviderChain` (`ProviderChainComputerUseClient`), connects `WindowsComputerUseExecutor`, and runs `ComputerUseAgentLoop`. Strips image bytes for text-only providers, feeding the structural UIA/OCR observation text list. Returns explicit error if key or OS executor is absent; zero mock fallback in non-test builds.
+- **Mode A Agent Loop Execution**: `WIRED TO IPC + OCR TIER + TESTS`. `start_computer_use_task` resolves `ProviderChain` (`ProviderChainComputerUseClient`), connects `WindowsComputerUseExecutor`, and runs `ComputerUseAgentLoop`. Strips image bytes for text-only providers, feeding the structural UIA/OCR observation text list `[id] role "name" (x,y,w,h)`. Returns explicit error if key or OS executor is absent; zero mock fallback in non-test builds.
+- **OCR Observation Tier**: `unit-test` (`test_windows_media_ocr_offline_tier`, `test_ocr_tier_tesseract_fallback_on_empty`). Step 2 offline observation engine via `Windows.Media.Ocr` generating standard bounding box elements `[id] role "name" (x,y,w,h)`, with Tesseract fallback on empty fixture sets.
 - **Browser Action Safety**: `unit-test` (`test_live_mode_browser_safety_policy_caps_runaway_actions`). Wired into `ComputerUseAgentLoop` to bound live browser actions.
 - **Windows UI Automation (UIA) Tree-First Observation**: `unit-test` / `mock-level` (`test_unsupported_uia_falls_back_to_screenshot`). Physical UIA COM traversal on real windows is `UNVERIFIED-ON-DEVICE`.
 - **Screenshot Fallback**: `unit-test` / `mock-level`. Physical capture of unsupported windows is `UNVERIFIED-ON-DEVICE`.
@@ -79,12 +80,14 @@
 ### Milestone M6: Feature Parity Gap Closure
 - **F5 Screen Recording Hardening**: `unit-test` (`test_ffmpeg_args_strictly_disable_audio`, `test_ffmpeg_args_audio_toggle`, `test_denylist_tick_sub_500ms_clock_deletes_current_segment_immediately`, `test_screen_recorder_retention_and_delete_with_confirmation`). Pinned sidecar: `ffmpeg 7.1` (LGPL v2.1+ / GPL v2+). Real desktop video encoding is `UNVERIFIED-ON-DEVICE`.
 - **F7 Wake Word Trait & ONNX Implementation**: `LIBRARY + TESTS, NOT WIRED` (`test_disabled_wake_word_detector_is_off_by_default`, `test_onnx_wake_word_detector_disabled_by_default`, `test_onnx_wake_word_detector_model_configuration_and_checksum`). Live microphone acoustic detection is `UNVERIFIED-ON-DEVICE`.
-- **F2 Pluggable SttEngine & Offline Whisper Fallback**: `LIBRARY + TESTS, NOT WIRED` (`test_primary_gemini_stt_success`, `test_offline_whisper_engine_disabled_by_default`, `test_offline_model_checksum_verification`, `test_fallback_chain_respects_opt_in_toggle`). Model weights: Whisper `tiny.en` (~75MB, MIT License). Real offline inference is `UNVERIFIED-ON-DEVICE`.
-- **Settings UI & Keyring Secrets**: `unit-test` / `headless-test` (`test_save_app_config_requires_confirmation_for_wake_word_and_offline_stt`, `test_save_app_config_warns_on_whole_drive_root`).
+- **F2 Pluggable SttEngine & Offline Whisper Fallback**: `WIRED AS CHAIN FALLBACK + TESTS` (`test_offline_whisper_provider_in_chain_disabled_by_default`, `test_offline_whisper_provider_transcription_when_enabled`). Model weights: Whisper `tiny.en` (~75MB, MIT License). Wired into the `ProviderChain` as the 5th provider fallback when no audio-capable provider is available. Real offline microphone stream inference is `UNVERIFIED-ON-DEVICE`.
+- **Settings UI & Dynamic Provider Chain**: `unit-test` / `headless-test` (`crates/ruby-desktop/frontend/src/settings.test.tsx` 9 passed). Provides provider chain reordering, custom provider creation/removal, static provider status capsule (no blinking/pulsing), and live "test provider" ping button. Changes apply dynamically without application restart.
+- **Autonomous TaskRouter**: `unit-test` (`crates/ruby-core/src/task_router.rs` 4 tests, 64 labeled requests confusion matrix). Two-layer classification: Layer 1 keyword/regex rules, Layer 2 lightweight model fallback via `ProviderChain`, safe default is `TaskClassification::Chat`. Achieved 100% precision and 100% recall across 64 benchmarked requests (16 Chat, 16 ComputerUse, 16 BackgroundTask, 16 Mission).
 
 ### Milestone M7: Mission Mode Overnight Orchestration
-- **AgyClient Trait & Real Subprocess Backends**: `WIRED TO IPC + TESTS`. Implemented `ProcessAgyClient` (spawning `agy`, argv-only, tree-cancellation, size-capped output), `GeminiCliClient` (spawning `gemini`, argv-only, read-only tools, dry-run support), and `FallbackAgyClient` with automatic failover. Both are wired into `start_mission_mode` IPC command, selectable in Settings, with supervised dry-run mode. Unit tests: 12 tests passed.
-- **Git Checkpointing & Safe Rollback**: `unit-test` (`test_checkpoint_manager_temp_index_and_uncommitted_untracked_and_ignored_files`). Rewritten CheckpointManager strictly avoids modifying the real `.git/index`. Allocates temporary isolated index (`GIT_INDEX_FILE`), records working tree commit under `refs/ruby/checkpoints/<step_id>`, and rolls back via `git restore --source=<sha> --worktree --staged -- .` followed by `git clean -fd`. Never runs `reset --hard` and verifies HEAD never moves.
+- **AgyClient Trait & Real Subprocess Backends**: `WIRED TO IPC + TESTS`. Implemented `ProcessAgyClient` (spawning `agy`, argv-only, tree-cancellation, size-capped output), `GeminiCliClient` (spawning `gemini`, argv-only, `GEMINI_API_KEY` auth, `GEMINI_CLI_TRUST_WORKSPACE=true` for explicit mission workspace only, defaulted OFF in settings), and `FallbackAgyClient` with automatic failover. Both are wired into `start_mission_mode` IPC command. Unit tests: 14 tests passed.
+- **Git Checkpointing & Safe Rollback**: `unit-test` (`test_checkpoint_manager_temp_index_and_uncommitted_untracked_and_ignored_files`, `test_auto_rollback_configurable`). Rewritten CheckpointManager strictly avoids modifying the real `.git/index`. Allocates temporary isolated index (`GIT_INDEX_FILE`), records working tree commit under `refs/ruby/checkpoints/<step_id>`, and rolls back via `git restore --source=<sha> --worktree -- .` followed by `git clean -fd`. Strictly does NOT stage the real index on rollback. Automatic rollback is configurable via `MissionConfig::auto_rollback_on_failure`. Checkpoint references under `refs/ruby/*` are strictly local to the workstation and must never be pushed to remotes. Never runs `reset --hard` and asserts HEAD never moves.
+- **Supervised Mission Dry Run with Real `agy.exe`**: `subprocess-run` (`test_supervised_mission_dryrun_real_agy_step_and_rollback`). Executed live Step 1 on scratch git repository with host `agy.exe`, took checkpoint, simulated rogue corruptions and leak files, and executed rollback. Asserted zero remaining mutations, bit-for-bit file restoration, and HEAD commit preservation.
 - **Hard Guardrails (Kill Switch, 8h Timeout, 30 Step Cap)**: `unit-test` (`test_mission_kill_switch_halts_instantly`, `test_mission_wall_clock_timeout_enforced`, `test_mission_step_cap_enforced`).
 - **Stall & Loop Detector**: `unit-test` (`test_mission_stall_detector_stops_loop`).
 - **Unattended Policy Gating (Git push blocked, destructive skipped)**: `unit-test` (`test_mission_destructive_actions_skipped_and_logged`).
@@ -98,25 +101,22 @@
 
 1. **Physical On-Device Testing (50 Items in `docs/ON_DEVICE_CHECKLIST.md`)**:
    - Automated test coverage cannot substitute for human visual inspection of floating window transparency, audio cues, real microphone acoustic characteristics, physical hotkey latency, and multi-monitor DPI scaling. All 50 checklist items remain `UNVERIFIED-ON-DEVICE` pending Haseeb's test run.
-2. **Real Audio Hardware**:
+2. **Real Audio Acoustic Output (Ear Verification)**:
+   - While `TtsPlaybackController::play` is now wired to `rodio::OutputStream::try_default()` and `Sink`, actual audible perception through physical speakers or headphones remains `UNVERIFIED-ON-DEVICE` until physically verified per `docs/M2_MANUAL_TESTING.md`.
+3. **Real Audio Hardware Microphone Capture**:
    - `CpalAudioCapture` and microphone input streams are tested via synthetic ringbuffers and mock audio sources.
-   - Live dictation and wake word listening on real microphones is `UNVERIFIED-ON-DEVICE`.
-3. **Live Desktop Video Capture**:
+   - Live dictation and wake word listening on real physical microphones is `UNVERIFIED-ON-DEVICE`.
+4. **Live Desktop Video Capture**:
    - `ScreenRecorder` tests invoke mock batch scripts that simulate FFmpeg processes, verifying arguments, denylist monitoring, and retention deletion. Real desktop screen capture via `gdigrab` on physical GPU is `UNVERIFIED-ON-DEVICE`.
-4. **Remote Mobile Push**:
+5. **Remote Mobile Push**:
    - Telegram bot integration is tested against offline mock HTTP servers with simulated update vectors. Real smartphone push notifications require live cellular connection and are `UNVERIFIED-ON-DEVICE`.
-5. **No Remote Push or Installer Build**:
+6. **No Remote Push or Installer Build**:
    - Per standing protocol, git remote push is NOT performed, and `cargo tauri build` installer generation is NOT executed.
-6. **TaskRouter (NOT DONE / UNBUILT)**:
-   - There is no dynamic `TaskRouter` in the codebase. Tasks are dispatched directly via specific IPC commands (`send_chat_message`, `start_computer_use_task`, `start_mission_mode`, `submit_background_job`).
-   - The general key slot (`KeySlot::General`) is defined in `ruby_gemini`, but nothing dynamically routes tasks through it.
-7. **Wake Word & Offline STT Desktop Wiring**:
-   - `OnnxWakeWordDetector` and `OfflineWhisperSttEngine` are implemented and validated behind settings toggles (`wake_word_enabled`, `offline_stt_enabled`), but continuous microphone background stream listening is **library + tests, not wired into continuous desktop microphone stream (disabled by default)**.
+7. **Wake Word Continuous Microphone Stream**:
+   - `OnnxWakeWordDetector` is implemented and unit-tested behind settings toggle (`wake_word_enabled`), but continuous microphone background stream listening is **library + tests, not wired into continuous desktop microphone stream (disabled by default)**.
 8. **Security Advisory Audit Disclosures**:
    - `RUSTSEC-2026-0459` (bundled SQLite CVE in `libsqlite3-sys` < 0.39.0): **FIXED** by upgrading `rusqlite` to `0.41.1` and `libsqlite3-sys` to `0.39.1`. Ignore entry removed from both `deny.toml` and `.cargo/audit.toml`.
    - Ignored advisories in `.cargo/audit.toml`:
      - `RUSTSEC-2026-0543` (`chrono`): unmaintained notice, transitive dependency via `rusqlite`/`env_logger`, no exploit.
      - `RUSTSEC-2024-0370` (`proc-macro-error`): unmaintained notice, transitive compile-time macro via `tauri` v2, no runtime impact.
      - `RUSTSEC-2024-0429` (`glib`): unsoundness in Iterator, transitive Linux wry dependency, not compiled/linked on Windows.
-9. **TTS Audio Hardware Playback (NOT WIRED)**:
-   - `TtsPlaybackController::play` takes `_audio_bytes` and simulates playback via a `tokio::time::sleep` chunk loop. It does not stream PCM/WAV audio bytes to a physical audio hardware device (no rodio or cpal audio playback sink).

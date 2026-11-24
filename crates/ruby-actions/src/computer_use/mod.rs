@@ -4,6 +4,7 @@ pub mod action;
 pub mod agent_loop;
 pub mod executor;
 pub mod gemini_vision;
+pub mod ocr;
 pub mod uia;
 
 pub use action::{
@@ -17,6 +18,7 @@ pub use agent_loop::{
 };
 pub use executor::{ComputerUseExecutor, HeldInputs, MockComputerUseExecutor, ScreenCapture};
 pub use gemini_vision::GeminiVisionComputerUseModelClient;
+pub use ocr::{format_ocr_elements, OcrElement, OcrEngineTier, WindowsOcrEngine};
 pub use uia::{MockUiaInspector, Observation, UiaInspector, UiaNode, UiaTreeObservation};
 
 #[cfg(windows)]
