@@ -6,7 +6,7 @@ Generated automatically by `scripts/summarize_tests.py` from raw test execution 
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | `ruby-actions` | 57 | 0 | 0 | 57 | PASSED |
 | `ruby-config` | 10 | 0 | 0 | 10 | PASSED |
-| `ruby-core` | 123 | 0 | 3 | 126 | PASSED |
+| `ruby-core` | 128 | 0 | 3 | 131 | PASSED |
 | `ruby-desktop` | 34 | 0 | 0 | 34 | PASSED |
 | `ruby-dictation` | 15 | 0 | 0 | 15 | PASSED |
 | `ruby-e2e-scenarios` | 6 | 0 | 0 | 6 | PASSED |
@@ -20,9 +20,9 @@ Generated automatically by `scripts/summarize_tests.py` from raw test execution 
 | `ruby-platform` | 20 | 0 | 0 | 20 | PASSED |
 | `ruby-policy` | 37 | 0 | 0 | 37 | PASSED |
 | `ruby-prompt-injection-matrix` | 14 | 0 | 0 | 14 | PASSED |
-| `ruby-remote` | 14 | 0 | 0 | 14 | PASSED |
-| `ruby-remote (mock_telegram_tests)` | 30 | 0 | 0 | 30 | PASSED |
+| `ruby-remote` | 15 | 0 | 0 | 15 | PASSED |
+| `ruby-remote (mock_telegram_tests)` | 32 | 0 | 0 | 32 | PASSED |
 | `ruby-task-router-blind-40` | 1 | 0 | 0 | 1 | PASSED |
 | `ruby-voice` | 14 | 0 | 0 | 14 | PASSED |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **GRAND TOTAL** | **444** | **0** | **3** | **447** | **ALL PASSED** |
+| **GRAND TOTAL** | **452** | **0** | **3** | **455** | **ALL PASSED** |

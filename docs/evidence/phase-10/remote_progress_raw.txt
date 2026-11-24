@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.91s
+     Running tests\mock_telegram_tests.rs (target\debug\build\ruby-remote/353fdff6e58061bb\out\mock_telegram_tests-353fdff6e58061bb.exe)
+
+running 1 test
+test test_telegram_live_remote_progress_tracker_lifecycle_mid_query_and_failure ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 31 filtered out; finished in 0.30s
+

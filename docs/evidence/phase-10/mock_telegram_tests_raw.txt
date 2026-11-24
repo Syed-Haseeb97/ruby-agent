@@ -1,0 +1,39 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.91s
+     Running tests\mock_telegram_tests.rs (target\debug\build\ruby-remote/353fdff6e58061bb\out\mock_telegram_tests-353fdff6e58061bb.exe)
+
+running 32 tests
+test test_bot_token_env_fallback ... ok
+test test_code_generators_use_csprng ... ok
+test test_default_remote_screen_capturer_denylist_and_locks ... ok
+test test_bot_token_redaction ... ok
+test test_remote_off_when_no_token_or_disabled ... ok
+test test_restart_offset_persistence ... ok
+test test_m4_consequential_confirmation_uses_unified_confirmation_manager ... ok
+test test_notify_stuck_or_failed_sends_to_paired_user_and_refuses_when_unpaired ... ok
+test test_channel_adapter_send_file_routes_images_to_send_photo ... ok
+test test_confirmation_plumbing ... ok
+test test_session_lock_pauses_mode_a_while_mode_b_continues ... ok
+test test_stale_message_dropped ... ok
+test test_stop_cancels_all_active_tasks ... ok
+test test_telegram_error_classification_types ... ok
+test test_telegram_do_refuses_when_computer_use_disabled ... ok
+test test_pairing_failed_attempts_capped_at_five ... ok
+test test_telegram_do_command_and_consequential_confirmation ... ok
+test test_telegram_remote_quit_command_flow ... ok
+test test_telegram_screen_command_confirmation_flow_and_photo_dispatch ... ok
+test test_pairing_flow_success_expiry_and_wrong_code ... ok
+test test_telegram_screen_command_refuses_when_disabled ... ok
+test test_telegram_screen_command_elevated_or_secure_desktop_refusal ... ok
+test test_telegram_screen_command_session_locked_refusal ... ok
+test test_telegram_screen_command_uninitialized ... ok
+test test_unknown_sender_ignored_silently ... ok
+test test_telegram_screen_command_visible_denylist_refusal ... ok
+test test_telegram_logs_command_redaction_and_metrics_status ... ok
+test test_telegram_stop_command_stops_voice_live_manager ... ok
+test test_telegram_background_job_commands_lifecycle ... ok
+test test_long_output_sent_as_document ... ok
+test test_telegram_live_remote_progress_tracker_lifecycle_mid_query_and_failure ... ok
+test test_telegram_mission_command_confirmation_confinement_and_gemini_gate ... ok
+
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+

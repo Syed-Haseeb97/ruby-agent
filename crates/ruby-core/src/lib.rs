@@ -12,6 +12,7 @@ pub mod doctor;
 pub mod logging;
 pub mod metrics;
 pub mod mission;
+pub mod progress;
 pub mod provider_chain;
 pub mod task_router;
 pub mod tasks;
@@ -24,6 +25,10 @@ pub use mission::{
     create_mission_client, AgyClient, FallbackAgyClient, GeminiCliClient, MissionConfig,
     MissionStatus, MissionStepRecord, MissionSummary, MissionSupervisor, MockAgyClient,
     ProcessAgyClient,
+};
+pub use progress::{
+    ProgressReader, ProgressSnapshot, ProgressStep, ProgressTracker, ProgressUpdater, StepEvent,
+    StepStatus,
 };
 pub use task_router::{TaskClassification, TaskRouter};
 

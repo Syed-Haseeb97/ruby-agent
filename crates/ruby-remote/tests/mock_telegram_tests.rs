@@ -2166,3 +2166,390 @@ async fn test_live_telegram_roundtrip() {
         paired_chat_id, latency
     );
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Live Remote Progress & Mission Orchestration Test Suite (M8-WIP Acceptance)
+// Note: All physical phone displays, haptics, and live push notification
+// delivery to cellular devices are UNVERIFIED-ON-DEVICE.
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn test_telegram_live_remote_progress_tracker_lifecycle_mid_query_and_failure() {
+    let mock = MockTelegramServer::start().await;
+    let temp_dir = tempfile::tempdir().unwrap();
+    let audit_file = temp_dir.path().join("audit.log");
+
+    let client = Arc::new(TelegramClient::with_base_url(
+        "MOCK_BOT_TOKEN".to_string(),
+        mock.base_url.clone(),
+    ));
+
+    let config = Arc::new(Mutex::new(RemoteConfig {
+        enabled: true,
+        keep_awake: false,
+        paired_user_id: Some(12345),
+        allowed_roots: vec![temp_dir.path().to_path_buf()],
+        ..Default::default()
+    }));
+
+    let adapter = Arc::new(TelegramAdapter::with_components(
+        client.clone(),
+        config,
+        PairingManager::new(),
+        TaskManager::new(),
+        ConfirmationManager::new(),
+        AuditLogger::new(audit_file.clone()),
+    ));
+
+    // 1. Initialize ProgressTracker with 4 steps
+    let (updater, reader) = ruby_core::progress::ProgressTracker::new_split(
+        "Deploy production microservice",
+        &[
+            "Compile release binary",
+            "Execute test harness",
+            "Provision container cluster",
+            "Verify health endpoints",
+        ],
+    );
+
+    // Register reader on adapter
+    adapter.set_progress_reader(reader.clone());
+
+    // Register rate-limited listener on updater targeting Telegram client
+    let client_notify = Arc::clone(&client);
+    let rate_limiter = adapter.step_rate_limiter().clone();
+    updater.set_listener(Arc::new(move |ev: ruby_core::progress::StepEvent| {
+        if rate_limiter.should_send() {
+            let client = Arc::clone(&client_notify);
+            let msg = match ev.status {
+                ruby_core::progress::StepStatus::Done => {
+                    format!(
+                        "✅ Step {}/{} done: {}\n• Progress: {} done, {} remaining",
+                        ev.step_index,
+                        ev.total_steps,
+                        ev.step_name,
+                        ev.done_count,
+                        ev.remaining_count
+                    )
+                }
+                ruby_core::progress::StepStatus::Failed => {
+                    let reason = ev.message.as_deref().unwrap_or("error");
+                    format!(
+                        "❌ Step {}/{} failed: {}\n• Reason: {}",
+                        ev.step_index, ev.total_steps, ev.step_name, reason
+                    )
+                }
+                _ => return,
+            };
+            tokio::spawn(async move {
+                let _ = client.send_message(12345, &msg).await;
+            });
+        }
+    }));
+
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+
+    // ── STEP 1: Start and complete step 1 ──────────────────────────────────────
+    updater.start_step(1, Some("Initiating binary compilation"));
+    tokio::time::sleep(tokio::time::Duration::from_millis(10)).await;
+    updater.complete_step(1, Some("Compiled binary in 45ms"));
+    tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+
+    // Verify Step 1 notification was dispatched immediately
+    let messages_after_step1 = mock.sent_messages.lock().unwrap().clone();
+    assert_eq!(
+        messages_after_step1.len(),
+        1,
+        "First step completion notification must be delivered"
+    );
+    let text1 = messages_after_step1[0]["text"].as_str().unwrap();
+    assert!(text1.contains("Step 1/4 done: Compile release binary"));
+    assert!(text1.contains("1 done, 3 remaining"));
+
+    // ── STEP 2: Mid-task status queries while step 2 is running ───────────────
+    updater.start_step(2, Some("Running test harness"));
+    assert_eq!(reader.current_step_index(), Some(2));
+    assert_eq!(reader.done_count(), 1);
+    assert_eq!(reader.remaining_count(), 2);
+
+    // Query 1: plain-text "where are we" arrives mid-step
+    let update_q1 = serde_json::json!({
+        "update_id": 101,
+        "message": {
+            "message_id": 11,
+            "from": { "id": 12345 },
+            "chat": { "id": 12345, "type": "private" },
+            "date": now_secs,
+            "text": "where are we"
+        }
+    });
+    adapter.process_update(update_q1, now_secs).await.unwrap();
+
+    // Query 2: plain-text "status" arrives mid-step
+    let update_q2 = serde_json::json!({
+        "update_id": 102,
+        "message": {
+            "message_id": 12,
+            "from": { "id": 12345 },
+            "chat": { "id": 12345, "type": "private" },
+            "date": now_secs,
+            "text": "status"
+        }
+    });
+    adapter.process_update(update_q2, now_secs).await.unwrap();
+
+    // Query 3: plain-text "kya hua" arrives mid-step
+    let update_q3 = serde_json::json!({
+        "update_id": 103,
+        "message": {
+            "message_id": 13,
+            "from": { "id": 12345 },
+            "chat": { "id": 12345, "type": "private" },
+            "date": now_secs,
+            "text": "kya hua?"
+        }
+    });
+    adapter.process_update(update_q3, now_secs).await.unwrap();
+
+    // Query 4: command /progress (alias) arrives mid-step
+    let update_q4 = serde_json::json!({
+        "update_id": 104,
+        "message": {
+            "message_id": 14,
+            "from": { "id": 12345 },
+            "chat": { "id": 12345, "type": "private" },
+            "date": now_secs,
+            "text": "/progress"
+        }
+    });
+    adapter.process_update(update_q4, now_secs).await.unwrap();
+
+    // Verify all queries returned the live tracker view with done / current / remaining
+    let messages_after_queries = mock.sent_messages.lock().unwrap().clone();
+    assert_eq!(
+        messages_after_queries.len(),
+        5,
+        "1 step notification + 4 progress query responses"
+    );
+
+    for (idx, item) in messages_after_queries[1..=4].iter().enumerate() {
+        let q_text = item["text"].as_str().unwrap();
+        assert!(
+            q_text.contains("1 done / 1 current / 2 remaining"),
+            "Query response {} must contain '1 done / 1 current / 2 remaining': {}",
+            idx + 1,
+            q_text
+        );
+        assert!(
+            q_text.contains("Step 2 (Execute test harness)"),
+            "Query response {} must indicate current step 2: {}",
+            idx + 1,
+            q_text
+        );
+    }
+
+    // CRITICAL GUARANTEE: Mid-step queries did NOT cancel or pause the step!
+    assert_eq!(
+        reader.current_step_index(),
+        Some(2),
+        "Step 2 must still be running despite 4 concurrent status queries"
+    );
+
+    // Complete step 2 cleanly
+    updater.complete_step(2, Some("All test suites passed cleanly"));
+    tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+
+    // Rate limiter check: step 2 completed within < 5s of step 1, so step 2 notification was suppressed!
+    let messages_after_step2 = mock.sent_messages.lock().unwrap().clone();
+    assert_eq!(
+        messages_after_step2.len(),
+        5,
+        "Step 2 notification must be rate-limited by 5s interval"
+    );
+
+    // ── STEP 3: Complete step 3 after advancing rate limiter ───────────────────
+    // Reset rate limiter to simulate 5 seconds elapsed
+    adapter.step_rate_limiter().reset();
+    updater.start_step(3, Some("Deploying container pods"));
+    updater.complete_step(3, Some("Pods running"));
+    tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+
+    let messages_after_step3 = mock.sent_messages.lock().unwrap().clone();
+    assert_eq!(
+        messages_after_step3.len(),
+        6,
+        "Step 3 notification must be sent after rate limiter reset"
+    );
+    let text3 = messages_after_step3[5]["text"].as_str().unwrap();
+    assert!(text3.contains("Step 3/4 done: Provision container cluster"));
+    assert!(text3.contains("3 done, 1 remaining"));
+
+    // ── STEP 4: Failure on final step ─────────────────────────────────────────
+    adapter.step_rate_limiter().reset();
+    updater.start_step(4, Some("Testing health endpoint"));
+    updater.fail_step(4, "HTTP 503 Service Unavailable");
+    tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+
+    let messages_final = mock.sent_messages.lock().unwrap().clone();
+    assert_eq!(messages_final.len(), 7, "Failure notification must be sent");
+    let text_fail = messages_final[6]["text"].as_str().unwrap();
+    assert!(text_fail.contains("Step 4/4 failed: Verify health endpoints"));
+    assert!(text_fail.contains("HTTP 503 Service Unavailable"));
+
+    // Final /status check
+    let update_status = serde_json::json!({
+        "update_id": 105,
+        "message": {
+            "message_id": 15,
+            "from": { "id": 12345 },
+            "chat": { "id": 12345, "type": "private" },
+            "date": now_secs,
+            "text": "/status"
+        }
+    });
+    adapter
+        .process_update(update_status, now_secs)
+        .await
+        .unwrap();
+
+    let final_msgs = mock.sent_messages.lock().unwrap().clone();
+    let status_text = final_msgs.last().unwrap()["text"].as_str().unwrap();
+    assert!(status_text.contains("3 done / 0 current / 0 remaining (total: 4)"));
+    assert!(status_text.contains("Failed"));
+    assert!(status_text.contains("HTTP 503 Service Unavailable"));
+}
+
+#[tokio::test]
+async fn test_telegram_mission_command_confirmation_confinement_and_gemini_gate() {
+    let mock = MockTelegramServer::start().await;
+    let temp_dir = tempfile::tempdir().unwrap();
+    let audit_file = temp_dir.path().join("audit.log");
+
+    let client = Arc::new(TelegramClient::with_base_url(
+        "MOCK_BOT_TOKEN".to_string(),
+        mock.base_url.clone(),
+    ));
+
+    let config = Arc::new(Mutex::new(RemoteConfig {
+        enabled: true,
+        keep_awake: false,
+        paired_user_id: Some(888),
+        allowed_roots: vec![temp_dir.path().to_path_buf()],
+        ..Default::default()
+    }));
+
+    let adapter = Arc::new(TelegramAdapter::with_components(
+        client.clone(),
+        config,
+        PairingManager::new(),
+        TaskManager::new(),
+        ConfirmationManager::new(),
+        AuditLogger::new(audit_file.clone()),
+    ));
+
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+
+    // 1. /mission with empty goal -> Usage
+    let update_empty = serde_json::json!({
+        "update_id": 1,
+        "message": {
+            "message_id": 1,
+            "from": { "id": 888 },
+            "chat": { "id": 888, "type": "private" },
+            "date": now_secs,
+            "text": "/mission"
+        }
+    });
+    adapter
+        .process_update(update_empty, now_secs)
+        .await
+        .unwrap();
+    let msgs1 = mock.sent_messages.lock().unwrap().clone();
+    assert!(msgs1[0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Usage: /mission <goal>"));
+
+    // 2. /mission with valid goal -> registers confirmation code
+    let update_valid = serde_json::json!({
+        "update_id": 2,
+        "message": {
+            "message_id": 2,
+            "from": { "id": 888 },
+            "chat": { "id": 888, "type": "private" },
+            "date": now_secs,
+            "text": "/mission Implement secure remote telemetry"
+        }
+    });
+    adapter
+        .process_update(update_valid, now_secs)
+        .await
+        .unwrap();
+
+    let msgs2 = mock.sent_messages.lock().unwrap().clone();
+    assert_eq!(msgs2.len(), 2);
+    let confirm_text = msgs2[1]["text"].as_str().unwrap();
+    assert!(confirm_text.contains("Mission Mode task requires confirmation"));
+    assert!(confirm_text.contains("Implement secure remote telemetry"));
+    assert!(confirm_text.contains("/yes"));
+
+    // Extract confirmation code
+    let code = confirm_text
+        .split("/yes ")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .expect("Must contain 6-digit confirmation code");
+
+    // 3. Inject MockAgyClient with 3 steps
+    let mock_agy = Arc::new(ruby_core::mission::MockAgyClient::new(vec![
+        Ok("Step 1: Analyzed files and planned changes".to_string()),
+        Ok("Step 2: Applied implementation edits".to_string()),
+        Ok("Step 3: Verification passed. MISSION_COMPLETE".to_string()),
+    ]));
+    adapter.set_mission_client(mock_agy);
+
+    // 4. Confirm with /yes <code>
+    let update_yes = serde_json::json!({
+        "update_id": 3,
+        "message": {
+            "message_id": 3,
+            "from": { "id": 888 },
+            "chat": { "id": 888, "type": "private" },
+            "date": now_secs,
+            "text": format!("/yes {}", code)
+        }
+    });
+    adapter.process_update(update_yes, now_secs).await.unwrap();
+
+    let msgs3 = mock.sent_messages.lock().unwrap().clone();
+    assert!(
+        msgs3.iter().any(|m| m["text"]
+            .as_str()
+            .map(|t| {
+                t.contains("Mission Mode [mission-") && t.contains("Live progress will be reported")
+            })
+            .unwrap_or(false)),
+        "Must send mission initiated confirmation message"
+    );
+    assert!(
+        msgs3.iter().any(|m| m["text"]
+            .as_str()
+            .map(|t| t.contains("Mission Completed Successfully") && t.contains("Steps: 3"))
+            .unwrap_or(false)),
+        "Must send mission completion summary"
+    );
+
+    // Yield to let spawned background mission execute
+    tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
+
+    // Check that tracker was created and can be queried
+    assert!(adapter.get_progress_reader().is_some());
+    let reader = adapter.get_progress_reader().unwrap();
+    assert_eq!(reader.goal(), "Implement secure remote telemetry");
+}

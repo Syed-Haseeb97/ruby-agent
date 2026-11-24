@@ -15,12 +15,12 @@
 | **M0** | **Foundation & Liquid Orb Window** | `unit-test` (18 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
 | **M1** | **Wispr Flow-style System Dictation** | `unit-test` / `mock-level` (17 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
 | **M2** | **Chat Pipeline, TTS & Liquid Orb Emotions** | `unit-test` / `randomized-loop test` (106 tests) | `UNVERIFIED-ON-DEVICE` | **WIRED TO RODIO SINK + TESTS** |
-| **M3** | **Tools, MCP Client, Policy & Remote Hardening** | `unit-test` / `mock-level` (58 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
+| **M3** | **Tools, MCP Client, Policy & Remote Hardening** | `unit-test` / `mock-level` (60 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
 | **M4** | **Mode A: Live Computer Use Operator** | `unit-test` / `mock-level` (57 tests) | `UNVERIFIED-ON-DEVICE` | **WIRED TO IPC + OCR TIER + TESTS** |
 | **M5** | **Mode B: Background Tasks & Action Hierarchy** | `unit-test` / `mock-level` (86 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
 | **M6** | **Feature Parity Gap Closure** | `unit-test` / `headless-test` (46 tests) | `UNVERIFIED-ON-DEVICE` | **TASKROUTER SUGGESTIONS + SETTINGS WIRED** |
 | **M7** | **Mission Mode Overnight Orchestration** | `unit-test` / `subprocess-run` (17 tests) | `UNVERIFIED-ON-DEVICE` | **GEMINI OFF-BY-DEFAULT + AUTO-ROLLBACK TOGGLE + REAL DRY RUN PASS** |
-| **TOTAL** | **Full Workspace Suite** | **444 passed; 0 failed; 3 ignored** | **50 checklist items ready** | **PHASE 10 EVIDENCE FIX COMPLETE** |
+| **TOTAL** | **Full Workspace Suite** | **452 passed; 0 failed; 3 ignored (455 total)** | **52 checklist items ready** | **PHASE 10 LIVE REMOTE PROGRESS COMPLETE** |
 
 ---
 
@@ -57,7 +57,7 @@
 - **`project_context` Instructions**: `unit-test` (`test_project_context_loads_trusted_ruby_md`). Wired into prompt builder; loads `RUBY.md` for explicitly trusted directories only.
 - **Generic MCP Client & Pinned `@playwright/mcp@0.0.84` Sidecar**: `unit-test` / `mock-level` (15 tests in `ruby-mcp`). Real headless browser driving is `mock-level` in tests.
 - **Passive Data Quarantine & Prompt Injection Defenses**: `mock-level` (14 tests in `tests/prompt_injection_matrix.rs`).
-- **Telegram Remote Hardening**: `mock-level` (30 integration tests in `mock_telegram_tests`). Physical smartphone push is `UNVERIFIED-ON-DEVICE`.
+- **Telegram Remote Hardening & Live Remote Progress**: `mock-level` (32 integration tests in `mock_telegram_tests`). Full `ProgressTracker` integration with runner/observer split, 5-second rate limiting on step transitions, `/status` and `/progress` view formatting (`done / current / remaining`), non-disruptive mid-task inquiries (`"where are we"`, `"status"`, `"kya hua"`), and `/mission <goal>` remote orchestration with strict workspace confinement and gemini gate. Physical smartphone push is `UNVERIFIED-ON-DEVICE`.
 - **Antigravity CLI (`agy`) Bridge**: `unit-test` (`test_agy_bridge_argv_only`). Strictly enforces argv array isolation against command injection.
 
 ### Milestone M4: Live Computer Use ("Mode A")

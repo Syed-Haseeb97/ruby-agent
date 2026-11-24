@@ -26,7 +26,7 @@ use crate::types::{RemoteError, RemoteStatus, TaskState};
 
 use self::client::TelegramClient;
 use self::pairing::{PairingManager, PairingResult};
-use self::rate_limiter::SenderRateLimiter;
+use self::rate_limiter::{SenderRateLimiter, StepRateLimiter};
 pub use self::screen::{
     CapturedScreen, DefaultRemoteScreenCapturer, MockRemoteScreenCapturer, RemoteScreenCapturer,
 };
@@ -51,6 +51,9 @@ pub struct TelegramAdapter {
     tool_mgr: Arc<Mutex<Option<Arc<ruby_mcp::PolicyGatedToolManager>>>>,
     screen_capturer: Arc<Mutex<Option<Arc<dyn RemoteScreenCapturer>>>>,
     metrics: Arc<Mutex<Option<Arc<ruby_core::MetricsCollector>>>>,
+    progress_reader: Arc<Mutex<Option<ruby_core::progress::ProgressReader>>>,
+    step_rate_limiter: StepRateLimiter,
+    mission_client_override: Arc<Mutex<Option<Arc<dyn ruby_core::AgyClient>>>>,
 }
 
 impl TelegramAdapter {
@@ -92,6 +95,9 @@ impl TelegramAdapter {
             tool_mgr: Arc::new(Mutex::new(None)),
             screen_capturer: Arc::new(Mutex::new(None)),
             metrics: Arc::new(Mutex::new(None)),
+            progress_reader: Arc::new(Mutex::new(None)),
+            step_rate_limiter: StepRateLimiter::default(),
+            mission_client_override: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -120,6 +126,28 @@ impl TelegramAdapter {
         supervisor: Arc<ruby_core::tasks::BackgroundTaskSupervisor>,
     ) {
         *self.bg_supervisor.lock().unwrap() = Some(supervisor);
+    }
+
+    pub fn set_progress_reader(&self, reader: ruby_core::progress::ProgressReader) {
+        *self.progress_reader.lock().unwrap() = Some(reader);
+    }
+
+    pub fn get_progress_reader(&self) -> Option<ruby_core::progress::ProgressReader> {
+        if let Some(ref r) = *self.progress_reader.lock().unwrap() {
+            return Some(r.clone());
+        }
+        if let Some(ref sup) = *self.bg_supervisor.lock().unwrap() {
+            return sup.active_progress_reader();
+        }
+        None
+    }
+
+    pub fn set_mission_client(&self, client: Arc<dyn ruby_core::AgyClient>) {
+        *self.mission_client_override.lock().unwrap() = Some(client);
+    }
+
+    pub fn step_rate_limiter(&self) -> &StepRateLimiter {
+        &self.step_rate_limiter
     }
 
     pub fn with_confirmation_manager(
@@ -159,6 +187,9 @@ impl TelegramAdapter {
             tool_mgr: Arc::new(Mutex::new(None)),
             screen_capturer: Arc::new(Mutex::new(None)),
             metrics: Arc::new(Mutex::new(None)),
+            progress_reader: Arc::new(Mutex::new(None)),
+            step_rate_limiter: StepRateLimiter::default(),
+            mission_client_override: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -189,6 +220,9 @@ impl TelegramAdapter {
             tool_mgr: Arc::new(Mutex::new(None)),
             screen_capturer: Arc::new(Mutex::new(None)),
             metrics: Arc::new(Mutex::new(None)),
+            progress_reader: Arc::new(Mutex::new(None)),
+            step_rate_limiter: StepRateLimiter::default(),
+            mission_client_override: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -480,11 +514,13 @@ impl TelegramAdapter {
                 Available Commands:\n\
                 • /screen - Capture and receive current desktop screenshot\n\
                 • /do <task> - Start autonomous Mode A Computer Use desktop task\n\
+                • /mission <goal> - Start autonomous Mission Mode developer loop\n\
                 • /jobs - List background tasks in Mode B queue\n\
                 • /job <id> - View detailed status of a background task\n\
                 • /cancel <id> - Cancel a running or queued background task\n\
                 • /logs <id> - Retrieve execution logs for a background task\n\
-                • /status - Laptop power, battery, uptime & active task status\n\
+                • /status - Laptop power, battery, uptime, active tasks & progress (done/current/remaining)\n\
+                • /progress - Direct alias for live task progress tracker view\n\
                 • /tasks - View recent tasks and current states\n\
                 • /stop - Immediately cancel all active and queued tasks\n\
                 • /ag [id] - Inspect Antigravity agent conversations & artifact summaries\n\
@@ -698,6 +734,61 @@ impl TelegramAdapter {
                     }
                 }
             }
+            "/mission" => {
+                let goal = args.trim();
+                if goal.is_empty() {
+                    self.send_redacted_reply(
+                        chat_id,
+                        "Usage: /mission <goal> (e.g. /mission Refactor authentication module)",
+                    )
+                    .await?;
+                } else {
+                    let ws_root = {
+                        let conf = self.config.lock().unwrap();
+                        if !conf.allowed_roots.is_empty() {
+                            conf.allowed_roots[0].clone()
+                        } else {
+                            ruby_config::RubyPaths::resolve().workspace_dir
+                        }
+                    };
+                    let app_config = ruby_config::AppConfig::load();
+                    let backend_choice = "agy";
+
+                    if backend_choice == "gemini" && !app_config.gemini_cli_enabled {
+                        self.send_redacted_reply(
+                            chat_id,
+                            "❌ Gemini CLI backend is disabled in settings (gemini_cli_enabled = false). Enable it in Settings to run Gemini missions.",
+                        )
+                        .await?;
+                        return Ok(Some(update_id));
+                    }
+
+                    let action_desc = format!("Mission Mode: {}", goal);
+                    let code = self
+                        .confirmation_mgr
+                        .register_action("mission_mode", &action_desc);
+                    let expires = crate::confirmation::CONFIRMATION_TTL.as_secs();
+
+                    self.audit_logger
+                        .log_entry(sender_id, None, "mission", "pending_confirmation");
+
+                    let prompt_msg = format!(
+                        "⚠️ Mission Mode task requires confirmation:\n\
+                        • Goal: \"{}\"\n\
+                        • Target Workspace: {}\n\
+                        • Backend: {}\n\
+                        • Auto-Rollback: {}\n\
+                        Reply /yes {} (expires in {}s) or /no to reject.",
+                        goal,
+                        ws_root.display(),
+                        backend_choice,
+                        app_config.auto_rollback_on_failure,
+                        code,
+                        expires
+                    );
+                    self.send_redacted_reply(chat_id, &prompt_msg).await?;
+                }
+            }
             "/ag" => {
                 let ag_reply = crate::antigravity::inspect_antigravity_brain(if args.is_empty() {
                     None
@@ -708,7 +799,7 @@ impl TelegramAdapter {
                     .log_entry(sender_id, None, "ag", "success");
                 self.send_redacted_reply(chat_id, &ag_reply).await?;
             }
-            "/status" => {
+            "/status" | "/progress" => {
                 let power = get_system_power_status();
                 let active_tasks = self.task_mgr.active_task_count();
                 let mut status_reply = format!(
@@ -719,6 +810,14 @@ impl TelegramAdapter {
                     • Active Tasks: {}",
                     power.battery_status_desc, power.uptime_desc, active_tasks
                 );
+                if let Some(reader) = self.get_progress_reader() {
+                    status_reply.push_str("\n\n");
+                    status_reply.push_str(&reader.format_view());
+                } else {
+                    status_reply.push_str(
+                        "\n\n📊 Task Progress:\n• Status: No active task running (idle).",
+                    );
+                }
                 if let Some(ref m) = *self.metrics.lock().unwrap() {
                     status_reply.push_str("\n\n");
                     status_reply.push_str(&m.format_status_report());
@@ -912,6 +1011,211 @@ impl TelegramAdapter {
                                     )
                                     .await?;
                                 }
+                            } else if action.description.starts_with("Mission Mode: ") {
+                                let goal = action
+                                    .description
+                                    .strip_prefix("Mission Mode: ")
+                                    .unwrap_or(&action.description)
+                                    .to_string();
+
+                                let (ws_root, allowed_roots) = {
+                                    let conf = self.config.lock().unwrap();
+                                    if !conf.allowed_roots.is_empty() {
+                                        (conf.allowed_roots[0].clone(), conf.allowed_roots.clone())
+                                    } else {
+                                        let ruby_paths = ruby_config::RubyPaths::resolve();
+                                        let ws = ruby_paths.workspace_dir.clone();
+                                        (
+                                            ws.clone(),
+                                            vec![
+                                                ws,
+                                                std::path::PathBuf::from("D:\\projects"),
+                                                std::path::PathBuf::from("D:\\"),
+                                                std::env::temp_dir(),
+                                            ],
+                                        )
+                                    }
+                                };
+
+                                let app_config = ruby_config::AppConfig::load();
+                                let backend_choice = "agy";
+
+                                if backend_choice == "gemini" && !app_config.gemini_cli_enabled {
+                                    self.send_redacted_reply(
+                                        chat_id,
+                                        "❌ Gemini CLI backend is disabled in settings (gemini_cli_enabled = false).",
+                                    )
+                                    .await?;
+                                    return Ok(Some(update_id));
+                                }
+
+                                let mission_id = format!(
+                                    "mission-{}",
+                                    ruby_policy::UnifiedConfirmationManager::generate_secure_code_6_digits()
+                                );
+
+                                let log_dir = ws_root
+                                    .parent()
+                                    .unwrap_or(std::path::Path::new("."))
+                                    .join("logs");
+
+                                let mission_config = ruby_core::mission::MissionConfig {
+                                    mission_id: mission_id.clone(),
+                                    goal: goal.clone(),
+                                    workspace_root: ws_root.clone(),
+                                    allowed_roots,
+                                    max_steps: 30,
+                                    max_wall_clock_seconds: 8 * 3600,
+                                    max_output_bytes_per_step: 102400,
+                                    dry_run: false,
+                                    auto_rollback_on_failure: app_config.auto_rollback_on_failure,
+                                    ..Default::default()
+                                };
+
+                                let supervisor = ruby_core::mission::MissionSupervisor::new(
+                                    mission_config,
+                                    log_dir,
+                                );
+
+                                if let Err(e) = supervisor.validate_workspace_confinement() {
+                                    self.send_redacted_reply(
+                                        chat_id,
+                                        &format!(
+                                            "❌ Mission rejected by policy: workspace confinement violation ({e})"
+                                        ),
+                                    )
+                                    .await?;
+                                    return Ok(Some(update_id));
+                                }
+
+                                let client_res = if let Some(override_client) =
+                                    self.mission_client_override.lock().unwrap().clone()
+                                {
+                                    Ok(override_client)
+                                } else {
+                                    let gemini_path = std::path::PathBuf::from(
+                                        std::env::var("GEMINI_PATH")
+                                            .unwrap_or_else(|_| "gemini".to_string()),
+                                    );
+                                    let agy_path = std::path::PathBuf::from(
+                                        std::env::var("AGY_PATH")
+                                            .unwrap_or_else(|_| "agy".to_string()),
+                                    );
+                                    ruby_core::mission::create_mission_client(
+                                        Some(backend_choice),
+                                        app_config.gemini_cli_enabled,
+                                        gemini_path,
+                                        agy_path,
+                                    )
+                                };
+
+                                let client = match client_res {
+                                    Ok(c) => c,
+                                    Err(e) => {
+                                        self.send_redacted_reply(
+                                            chat_id,
+                                            &format!("❌ Failed to initialize mission client: {e}"),
+                                        )
+                                        .await?;
+                                        return Ok(Some(update_id));
+                                    }
+                                };
+
+                                let (updater, reader) =
+                                    ruby_core::progress::ProgressTracker::for_mission(&goal, 30);
+                                self.set_progress_reader(reader);
+
+                                let client_notify = Arc::clone(&self.client);
+                                let rate_limiter = self.step_rate_limiter.clone();
+                                updater.set_listener(Arc::new(
+                                    move |ev: ruby_core::progress::StepEvent| {
+                                        if rate_limiter.should_send() {
+                                            let client = Arc::clone(&client_notify);
+                                            let msg = match ev.status {
+                                                ruby_core::progress::StepStatus::Done => {
+                                                    format!(
+                                                        "✅ Step {}/{} done: {}\n• Progress: {} done, {} remaining",
+                                                        ev.step_index,
+                                                        ev.total_steps,
+                                                        ev.step_name,
+                                                        ev.done_count,
+                                                        ev.remaining_count
+                                                    )
+                                                }
+                                                ruby_core::progress::StepStatus::Failed => {
+                                                    let reason = ev
+                                                        .message
+                                                        .as_deref()
+                                                        .unwrap_or("execution error");
+                                                    format!(
+                                                        "❌ Step {}/{} failed: {}\n• Reason: {}",
+                                                        ev.step_index,
+                                                        ev.total_steps,
+                                                        ev.step_name,
+                                                        reason
+                                                    )
+                                                }
+                                                _ => return,
+                                            };
+                                            tokio::spawn(async move {
+                                                let _ = client.send_message(chat_id, &msg).await;
+                                            });
+                                        }
+                                    },
+                                ));
+
+                                let mut sup = supervisor.with_progress_updater(updater);
+                                let client_for_run = Arc::clone(&client);
+                                let client_for_finish = Arc::clone(&self.client);
+                                let audit_for_run = self.audit_logger.clone();
+                                let mission_id_bg = mission_id.clone();
+
+                                tokio::spawn(async move {
+                                    match sup.run_mission(client_for_run.as_ref()).await {
+                                        Ok(summary) => {
+                                            audit_for_run.log_entry(
+                                                sender_id,
+                                                Some(&mission_id_bg),
+                                                "mission",
+                                                "completed",
+                                            );
+                                            let report = format!(
+                                                "🌅 *Mission Completed Successfully*\n• Goal: {}\n• Steps: {}\n• Elapsed: {}s",
+                                                summary.goal,
+                                                summary.total_steps,
+                                                summary.elapsed_seconds
+                                            );
+                                            let _ = client_for_finish
+                                                .send_message(chat_id, &report)
+                                                .await;
+                                        }
+                                        Err(e) => {
+                                            audit_for_run.log_entry(
+                                                sender_id,
+                                                Some(&mission_id_bg),
+                                                "mission",
+                                                "failed",
+                                            );
+                                            let report = format!("❌ *Mission Failed*: {}", e);
+                                            let _ = client_for_finish
+                                                .send_message(chat_id, &report)
+                                                .await;
+                                        }
+                                    }
+                                });
+
+                                self.audit_logger.log_entry(
+                                    sender_id,
+                                    Some(&mission_id),
+                                    "mission",
+                                    "confirmed_started",
+                                );
+                                let start_reply = format!(
+                                    "🚀 Mission Mode [{}] initiated.\nGoal: \"{}\"\n\
+                                    Live progress will be reported. Send /status or /progress to inspect tracker.",
+                                    mission_id, goal
+                                );
+                                self.send_redacted_reply(chat_id, &start_reply).await?;
                             } else {
                                 let reply = format!("✅ Confirmed action: {}", action.description);
                                 self.send_redacted_reply(chat_id, &reply).await?;
@@ -949,6 +1253,31 @@ impl TelegramAdapter {
                 self.send_redacted_reply(chat_id, &reply).await?;
             }
             "plain_text" => {
+                let lower = args.trim().to_lowercase();
+                let stripped = lower.trim_end_matches(['?', '.', '!', ' ']);
+                let is_query = matches!(stripped, "where are we" | "status" | "kya hua");
+
+                if is_query {
+                    if let Some(reader) = self.get_progress_reader() {
+                        self.audit_logger.log_entry(
+                            sender_id,
+                            None,
+                            "plain_text_progress_query",
+                            "success",
+                        );
+                        let view = reader.format_view();
+                        self.send_redacted_reply(chat_id, &view).await?;
+                        return Ok(Some(update_id));
+                    } else {
+                        self.send_redacted_reply(
+                            chat_id,
+                            "📊 Task Progress:\n• Status: No active task running (idle).",
+                        )
+                        .await?;
+                        return Ok(Some(update_id));
+                    }
+                }
+
                 let task = self.task_mgr.create_task(sender_id, args);
                 let incoming = crate::types::IncomingMessage {
                     update_id,

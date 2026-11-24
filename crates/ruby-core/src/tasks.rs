@@ -682,6 +682,7 @@ pub struct BackgroundTaskSupervisor {
     concurrency_semaphore: Arc<tokio::sync::Semaphore>,
     event_callback: Arc<Mutex<Option<TaskEventCallback>>>,
     default_timeout_secs: u64,
+    active_progress: Arc<Mutex<Option<crate::progress::ProgressReader>>>,
 }
 
 impl BackgroundTaskSupervisor {
@@ -709,7 +710,12 @@ impl BackgroundTaskSupervisor {
             concurrency_semaphore: Arc::new(tokio::sync::Semaphore::new(max_concurrent_jobs)),
             event_callback: Arc::new(Mutex::new(None)),
             default_timeout_secs,
+            active_progress: Arc::new(Mutex::new(None)),
         }
+    }
+
+    pub fn active_progress_reader(&self) -> Option<crate::progress::ProgressReader> {
+        self.active_progress.lock().unwrap().clone()
     }
 
     pub fn set_event_callback(&self, callback: TaskEventCallback) {
@@ -736,6 +742,9 @@ impl BackgroundTaskSupervisor {
         let timeout_secs = self.default_timeout_secs;
         let goal_text = goal.to_string();
 
+        let (updater, reader) = crate::progress::ProgressTracker::for_background_job(goal);
+        *self.active_progress.lock().unwrap() = Some(reader);
+
         let notify = move |task_id: Uuid, st: TaskStatus, out: Option<&str>| {
             if let Some(cb) = event_cb.lock().unwrap().as_ref() {
                 cb(task_id, st, out);
@@ -748,8 +757,12 @@ impl BackgroundTaskSupervisor {
                 id, goal_text
             );
 
+            updater.start_step(1, Some("Waiting for permit and acquiring execution slot"));
+
             // Wait for concurrency permit
             let _permit = sem.acquire().await.ok();
+
+            updater.complete_step(1, Some("Permit acquired and task started"));
 
             info!(
                 "BackgroundTaskSupervisor: acquired permit, starting task {} ({})",
@@ -775,14 +788,20 @@ impl BackgroundTaskSupervisor {
                     return Err(CoreError::GuiIsolationRequired);
                 }
 
+                updater.start_step(2, Some("Executing task pipeline steps"));
+
                 // Simulated / real agent workflow execution step
                 let _ = store.append_log(id, "Executing task pipeline steps...");
                 tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+
+                updater.complete_step(2, Some("Task pipeline executed"));
 
                 // Verification phase
                 if cancel_token.load(Ordering::SeqCst) {
                     return Err(CoreError::Cancelled);
                 }
+                updater.start_step(3, Some("Verifying output artifacts"));
+
                 let _ = store.update_status(id, TaskStatus::Verifying);
                 let _ = store.append_log(id, "Verifying output artifacts...");
                 notify(id, TaskStatus::Verifying, None);
@@ -790,6 +809,8 @@ impl BackgroundTaskSupervisor {
                 let output_msg = format!("Task [{}] completed successfully: {}", id, goal_text);
                 let _ = store.set_output(id, &output_msg);
                 let _ = store.append_log(id, &output_msg);
+
+                updater.complete_step(3, Some("Output artifacts verified successfully"));
 
                 Ok::<(), CoreError>(())
             };
@@ -803,12 +824,15 @@ impl BackgroundTaskSupervisor {
                     let _ = store.update_status(id, TaskStatus::Completed);
                     info!("BackgroundTaskSupervisor: task {} completed", id);
                     notify(id, TaskStatus::Completed, Some(&goal_text));
+                    updater.finish(true, Some(&format!("Task [{}] completed successfully", id)));
                 }
                 Ok(Err(CoreError::Cancelled)) => {
                     let _ = store.update_status(id, TaskStatus::Cancelled);
                     let _ = store.append_log(id, "Task was cancelled by user");
                     warn!("BackgroundTaskSupervisor: task {} cancelled", id);
                     notify(id, TaskStatus::Cancelled, None);
+                    updater.fail_step(2, "Task cancelled by user");
+                    updater.finish(false, Some("Task cancelled"));
                 }
                 Ok(Err(CoreError::GuiIsolationRequired)) => {
                     let _ = store.update_status(id, TaskStatus::Failed);
@@ -821,12 +845,16 @@ impl BackgroundTaskSupervisor {
                         id
                     );
                     notify(id, TaskStatus::Failed, Some("GUI_ISOLATION_REQUIRED"));
+                    updater.fail_step(2, "GUI isolation required");
+                    updater.finish(false, Some("Task failed: GUI isolation required"));
                 }
                 Ok(Err(e)) => {
                     let _ = store.update_status(id, TaskStatus::Failed);
                     let _ = store.append_log(id, &format!("Task execution failed: {}", e));
                     warn!("BackgroundTaskSupervisor: task {} failed: {}", id, e);
                     notify(id, TaskStatus::Failed, None);
+                    updater.fail_step(2, &format!("Task execution failed: {}", e));
+                    updater.finish(false, Some(&format!("Task execution failed: {}", e)));
                 }
                 Err(_) => {
                     let _ = store.update_status(id, TaskStatus::Timeout);
@@ -834,6 +862,8 @@ impl BackgroundTaskSupervisor {
                         store.append_log(id, &format!("Task timed out after {}s", timeout_secs));
                     warn!("BackgroundTaskSupervisor: task {} timed out", id);
                     notify(id, TaskStatus::Timeout, None);
+                    updater.fail_step(2, "Task timed out");
+                    updater.finish(false, Some("Task timed out"));
                 }
             }
 

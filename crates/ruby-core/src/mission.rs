@@ -126,12 +126,16 @@ pub struct MissionSupervisor {
     pub audit_log_path: PathBuf,
     pub skipped_destructive_count: usize,
     pub checkpoint_manager: Arc<crate::checkpoint::CheckpointManager>,
+    pub progress_updater: Option<crate::progress::ProgressUpdater>,
+    pub progress_reader: Option<crate::progress::ProgressReader>,
 }
 
 impl MissionSupervisor {
     pub fn new(config: MissionConfig, log_dir: PathBuf) -> Self {
         let audit_log_path = log_dir.join(format!("mission_{}.jsonl", config.mission_id));
         let logger = RedactedJsonLogger::new(log_dir);
+        let (updater, reader) =
+            crate::progress::ProgressTracker::for_mission(&config.goal, config.max_steps);
         Self {
             config,
             status: MissionStatus::Created,
@@ -141,7 +145,19 @@ impl MissionSupervisor {
             audit_log_path,
             skipped_destructive_count: 0,
             checkpoint_manager: Arc::new(crate::checkpoint::CheckpointManager::new()),
+            progress_updater: Some(updater),
+            progress_reader: Some(reader),
         }
+    }
+
+    pub fn with_progress_updater(mut self, updater: crate::progress::ProgressUpdater) -> Self {
+        self.progress_reader = Some(updater.reader());
+        self.progress_updater = Some(updater);
+        self
+    }
+
+    pub fn progress_reader(&self) -> Option<crate::progress::ProgressReader> {
+        self.progress_reader.clone()
     }
 
     pub fn with_checkpoint_manager(
@@ -269,6 +285,11 @@ impl MissionSupervisor {
         // Supervised dry-run mode:
         // Previews the initial prompt and target workspace without executing live changes
         if self.config.dry_run {
+            if let Some(ref updater) = self.progress_updater {
+                updater.start_step(1, Some("Preparing supervised dry run preview"));
+                updater.complete_step(1, Some("Supervised dry run preview ready"));
+                updater.finish(true, Some("Supervised dry run preview complete"));
+            }
             let dry_run_preview = format!(
                 "[SUPERVISED DRY RUN]: Prepared step 1 for goal '{}'.\n\
                 Target workspace: {}\n\
@@ -298,12 +319,18 @@ impl MissionSupervisor {
             // Check Kill Switch
             if self.kill_switch.load(Ordering::SeqCst) {
                 self.status = MissionStatus::CancelledKillSwitch;
+                if let Some(ref updater) = self.progress_updater {
+                    updater.finish(false, Some("Mission cancelled via emergency kill switch"));
+                }
                 break;
             }
 
             // Check Wall Clock Timeout
             if start_time.elapsed().as_secs() >= self.config.max_wall_clock_seconds {
                 self.status = MissionStatus::FailedTimeout;
+                if let Some(ref updater) = self.progress_updater {
+                    updater.finish(false, Some("Mission halted: Wall clock timeout exceeded"));
+                }
                 break;
             }
 
@@ -329,6 +356,10 @@ impl MissionSupervisor {
                 continue;
             }
 
+            if let Some(ref updater) = self.progress_updater {
+                updater.start_step(step, Some(&format!("Executing mission step {}", step)));
+            }
+
             let step_start = Instant::now();
             let step_checkpoint_id = format!("mission_{}_step_{}", self.config.mission_id, step);
             let _ = self
@@ -345,6 +376,13 @@ impl MissionSupervisor {
                         "Mission step {} failed: {}. Evaluating rollback policy...",
                         step, e
                     );
+                    if let Some(ref updater) = self.progress_updater {
+                        updater.fail_step(step, &format!("Step {} execution failed: {}", step, e));
+                        updater.finish(
+                            false,
+                            Some(&format!("Mission halted due to step {} failure", step)),
+                        );
+                    }
                     if self.config.auto_rollback_on_failure {
                         info!("Auto-rollback enabled: rolling back last step checkpoint...");
                         let _ = self
@@ -371,6 +409,13 @@ impl MissionSupervisor {
                     (raw_reply, "Success")
                 };
 
+            if let Some(ref updater) = self.progress_updater {
+                updater.complete_step(
+                    step,
+                    Some(&format!("Step {} finished ({})", step, reply_status)),
+                );
+            }
+
             // Compute reply signature for stall/loop detection
             let reply_hash = compute_simple_hash(bounded_reply.as_bytes());
 
@@ -396,6 +441,12 @@ impl MissionSupervisor {
             // Stall / Loop Detection abort
             if consecutive_stalls >= self.config.max_consecutive_failures {
                 self.status = MissionStatus::FailedStuck;
+                if let Some(ref updater) = self.progress_updater {
+                    updater.finish(
+                        false,
+                        Some("Mission aborted: Consecutive stalls/loops detected"),
+                    );
+                }
                 break;
             }
 
@@ -403,6 +454,9 @@ impl MissionSupervisor {
             if bounded_reply.contains("MISSION_COMPLETE") || bounded_reply.contains("GOAL_REACHED")
             {
                 self.status = MissionStatus::Completed;
+                if let Some(ref updater) = self.progress_updater {
+                    updater.finish(true, Some("Mission completed: Goal reached"));
+                }
                 break;
             }
 
@@ -416,6 +470,9 @@ impl MissionSupervisor {
             // If we reached max steps without completing
             if step == self.config.max_steps {
                 self.status = MissionStatus::FailedStepCap;
+                if let Some(ref updater) = self.progress_updater {
+                    updater.finish(false, Some("Mission halted: Reached max configured steps"));
+                }
             }
         }
 

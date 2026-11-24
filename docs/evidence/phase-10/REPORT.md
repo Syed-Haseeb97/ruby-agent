@@ -299,7 +299,7 @@ Similarly, entry 2 (`c6552b7f...`) points to `AIzaSyTestSecretKey-1234567890`, w
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | `ruby-actions` | 57 | 0 | 0 | 57 | PASSED |
 | `ruby-config` | 10 | 0 | 0 | 10 | PASSED |
-| `ruby-core` | 123 | 0 | 3 | 126 | PASSED |
+| `ruby-core` | 128 | 0 | 3 | 131 | PASSED |
 | `ruby-desktop` | 34 | 0 | 0 | 34 | PASSED |
 | `ruby-dictation` | 15 | 0 | 0 | 15 | PASSED |
 | `ruby-e2e-scenarios` | 6 | 0 | 0 | 6 | PASSED |
@@ -313,12 +313,12 @@ Similarly, entry 2 (`c6552b7f...`) points to `AIzaSyTestSecretKey-1234567890`, w
 | `ruby-platform` | 20 | 0 | 0 | 20 | PASSED |
 | `ruby-policy` | 37 | 0 | 0 | 37 | PASSED |
 | `ruby-prompt-injection-matrix` | 14 | 0 | 0 | 14 | PASSED |
-| `ruby-remote` | 14 | 0 | 0 | 14 | PASSED |
-| `ruby-remote (mock_telegram_tests)` | 30 | 0 | 0 | 30 | PASSED |
+| `ruby-remote` | 15 | 0 | 0 | 15 | PASSED |
+| `ruby-remote (mock_telegram_tests)` | 32 | 0 | 0 | 32 | PASSED |
 | `ruby-task-router-blind-40` | 1 | 0 | 0 | 1 | PASSED |
 | `ruby-voice` | 14 | 0 | 0 | 14 | PASSED |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **GRAND TOTAL** | **444** | **0** | **3** | **447** | **ALL PASSED** |
+| **GRAND TOTAL** | **452** | **0** | **3** | **455** | **ALL PASSED** |
 
 *Note: The 3 ignored tests in `ruby-core` are `test_live_real_clients_transcript` (manual CLI check), `test_supervised_mission_dryrun_real_agy_step_and_rollback` (verified live separately via `dryrun_raw.txt`), and `test_supervised_mission_dryrun_real_agy_mutations_and_rollback` (verified live separately via `dryrun_agy_mutations_raw.txt`).*
 
@@ -326,17 +326,41 @@ Similarly, entry 2 (`c6552b7f...`) points to `AIzaSyTestSecretKey-1234567890`, w
 
 | Tool / Check | Command Line | Exit Code | Result |
 | :--- | :--- | :---: | :--- |
-| `cargo test` | `--workspace --no-fail-fast` | **0** | 444 passed, 0 failed, 3 ignored |
+| `cargo test` | `--workspace --no-fail-fast` | **0** | 452 passed, 0 failed, 3 ignored (455 total) |
 | `cargo clippy` | `--workspace --all-targets -- -D warnings` | **0** | 0 errors, 0 warnings |
 | `cargo fmt` | `--check` | **0** | Clean formatting across all crates |
 | `cargo-deny` | `& D:\tools\cargo-deny.exe check` | **0** | Advisories, bans, licenses, and sources ok |
 | `cargo-audit` | `& D:\tools\cargo-audit.exe audit` | **0** | 1,566 advisories loaded, 564 crates scanned |
-| `gitleaks` | `& D:\tools\gitleaks.exe git --verbose` | **0** | 140 commits scanned, ~9.75 MB, zero leaks |
+| `gitleaks` | `& D:\tools\gitleaks.exe git --verbose` | **0** | 171 commits scanned, ~11.34 MB, zero leaks |
 | `vitest` | `npm test -- --run` in `ruby-desktop/frontend` | **0** | 10 passed, 0 failed |
 
 ---
 
-## 7. Claims in REPORT.md Not Verified at HEAD (Item 6)
+## 7. Live Remote Progress Tracker, Rate Limiting & Telegram Orchestration (Item 7)
+
+### Architecture & Design
+1. **Shared `ProgressTracker` (`crates/ruby-core/src/progress.rs`)**:
+   - Provides a strict runner/observer split: `ProgressUpdater` held by runners (Computer Use, Background Jobs, Mission Mode) and `ProgressReader` exposed to observers (Telegram Remote, UI).
+   - Snapshot contains: `goal`, `steps` (`index`, `name`, `status` in pending/running/done/failed), `current_step`, elapsed wall-clock duration (`Duration`), and bounded last 3 events (`VecDeque<StepEvent>`).
+   - Standard view formatter strictly renders: `<done> done / <current> current / <remaining> remaining (total: <total>)` with elapsed time in seconds and the last 3 chronological event descriptions.
+
+2. **5-Second Notification Rate-Limiting (`crates/ruby-remote/src/telegram/rate_limiter.rs`)**:
+   - Implements `StepRateLimiter` ensuring automatic step notification pushes (`✅ Step x/y done: ...` or `❌ Step x/y failed: ...`) are capped at a maximum of 1 message per 5 seconds.
+
+3. **Remote Commands & Aliases (`crates/ruby-remote/src/telegram/mod.rs`)**:
+   - `/status`: Formats and returns the active `ProgressReader` snapshot view.
+   - `/progress`: Added as a direct alias to `/status`.
+   - Mid-Task Inquiries: Intercepts plain-text phrases (`"where are we"`, `"status"`, `"kya hua"`), returning the progress view immediately without canceling, pausing, or restarting the task.
+   - `/mission <goal>`: Dispatches Mission Mode through `MissionSupervisor`. Strictly validates workspace confinement, enforces the `gemini_cli_enabled` gate, generates a unified confirmation code, and executes upon `/yes <code>`.
+
+4. **Integration Testing (`crates/ruby-remote/tests/mock_telegram_tests.rs`)**:
+   - `test_telegram_live_remote_progress_tracker_lifecycle_mid_query_and_failure`: Validates task start, 3 successful steps, mid-task status queries (`"where are we"`, `"status"`, `"kya hua"`, `/progress`) proving the running step still completes safely, followed by step failure and final status view.
+   - `test_telegram_mission_command_confirmation_confinement_and_gemini_gate`: Validates workspace confinement refusal, Gemini CLI disabled refusal, confirmation generation, and execution.
+   - Raw output saved to `docs/evidence/phase-10/mock_telegram_tests_raw.txt` and `docs/evidence/phase-10/remote_progress_raw.txt`.
+
+---
+
+## 8. Claims in REPORT.md Not Verified at HEAD (Item 8)
 
 In strict accordance with the project's evidence and hardware verification standards, the following capabilities mentioned in documentation and tests have **NOT been verified on live hardware at HEAD**:
 
