@@ -1,4 +1,11 @@
-export type OperationalState = "Idle" | "Listening" | "Thinking" | "Speaking" | "Acting" | "Error";
+export type OperationalState =
+  | "Idle"
+  | "Listening"
+  | "Transcribing"
+  | "Thinking"
+  | "Speaking"
+  | "Acting"
+  | "Error";
 
 export type Emotion =
   | "Neutral"

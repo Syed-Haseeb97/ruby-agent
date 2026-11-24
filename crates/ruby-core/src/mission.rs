@@ -278,7 +278,7 @@ impl MissionSupervisor {
         let mut last_reply_hash = String::new();
 
         let mut current_prompt = format!(
-            "Mission Goal: {}. Step 1: Inspect repository state and plan initial changes.",
+            "Mission Goal: {}. Step 1: Output a numbered plan first (1. ..., 2. ..., ...) of the concrete steps needed, then inspect repository state.",
             self.config.goal
         );
 
@@ -410,6 +410,12 @@ impl MissionSupervisor {
                 };
 
             if let Some(ref updater) = self.progress_updater {
+                if step == 1 {
+                    let parsed_plan = parse_numbered_plan(&bounded_reply);
+                    if !parsed_plan.is_empty() {
+                        updater.set_plan(parsed_plan);
+                    }
+                }
                 updater.complete_step(
                     step,
                     Some(&format!("Step {} finished ({})", step, reply_status)),
@@ -524,6 +530,32 @@ impl MissionSupervisor {
             formatted_telegram_report: report,
         }
     }
+}
+
+/// Parses numbered plan items (`1. ...`, `2) ...`) from step 1 output (D1).
+pub fn parse_numbered_plan(output: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        let mut digits = 0usize;
+        for b in trimmed.bytes() {
+            if b.is_ascii_digit() {
+                digits += 1;
+            } else {
+                break;
+            }
+        }
+        if digits > 0 && digits <= 2 {
+            let rest = &trimmed[digits..];
+            if let Some(after_sep) = rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")) {
+                let title = after_sep.trim();
+                if !title.is_empty() {
+                    items.push(title.to_string());
+                }
+            }
+        }
+    }
+    items
 }
 
 /// Simple deterministic folded hash for loop signature detection.

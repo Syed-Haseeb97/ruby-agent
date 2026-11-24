@@ -17,6 +17,7 @@ export interface AppConfigPayload {
   auto_rollback_on_failure?: boolean;
   computer_use_primary_model?: string;
   computer_use_fallback_model?: string;
+  orb_size?: "Small" | "Medium" | "Large";
 }
 
 export interface ProviderDescriptor {
@@ -87,6 +88,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
   const [newApiKey, setNewApiKey] = useState("");
   const [newVision, setNewVision] = useState(false);
   const [newAudio, setNewAudio] = useState(false);
+
+  // Advanced: Orb Debug & Voice Test State (A2, A3, A6)
+  const [allowRubyScreenshots, setAllowRubyScreenshots] = useState(false);
+  const [orbPreviewActive, setOrbPreviewActive] = useState<string | null>(null);
+  const [voiceTestLog, setVoiceTestLog] = useState<string[]>([]);
+  const [voiceTestError, setVoiceTestError] = useState<string | null>(null);
+  const [voiceTesting, setVoiceTesting] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
@@ -721,6 +729,205 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   Add to Chain
                 </button>
               </div>
+            </div>
+          </div>
+
+          {/* Advanced: Orb Window, Debug Screenshot, Orb Preview & Test Voice (A2, A3, A6) */}
+          <div className="space-y-4 pt-2 border-t border-[#C8C2B5]">
+            <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#5F626A]">
+              Advanced — Orb &amp; Voice Diagnostics
+            </h3>
+
+            {/* A2: Debug Screenshot Toggle */}
+            <div className="flex items-center justify-between py-2 border-b border-[#C8C2B5]/50">
+              <div>
+                <span className="text-sm font-semibold text-[#16181D]">
+                  Allow screenshots of Ruby (debug)
+                </span>
+                <p className="text-xs text-[#5F626A]">
+                  Clears WDA_EXCLUDEFROMCAPTURE on the orb window live so you can screenshot it. Default OFF.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="Allow screenshots of Ruby (debug)"
+                checked={allowRubyScreenshots}
+                onChange={async (e) => {
+                  const allow = e.target.checked;
+                  setAllowRubyScreenshots(allow);
+                  try {
+                    await invoke("set_allow_screenshots", { allow });
+                    setStatusMessage(`Orb capture exclusion ${allow ? "cleared (screenshottable)" : "restored"}.`);
+                  } catch (err: any) {
+                    setErrorMessage(`Failed to toggle orb screenshot affinity: ${err}`);
+                  }
+                }}
+                className="w-4 h-4 accent-[#16181D]"
+              />
+            </div>
+
+            {/* A3: Orb Size S / M / L */}
+            <div className="flex items-center justify-between py-2 border-b border-[#C8C2B5]/50">
+              <div>
+                <span className="text-sm font-semibold text-[#16181D]">Orb Size</span>
+                <p className="text-xs text-[#5F626A]">
+                  Logical diameter (DPI-scaled): S = 56px, M = 72px (default), L = 104px.
+                </p>
+              </div>
+              <div className="flex gap-1.5">
+                {(["Small", "Medium", "Large"] as const).map((preset) => {
+                  const active = (config.orb_size || "Medium") === preset;
+                  const label = preset === "Small" ? "S (56)" : preset === "Medium" ? "M (72)" : "L (104)";
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={async () => {
+                        setConfig((prev) => ({ ...prev, orb_size: preset }));
+                        try {
+                          await invoke("set_orb_size", { preset });
+                        } catch (err: any) {
+                          setErrorMessage(`Failed to resize orb: ${err}`);
+                        }
+                      }}
+                      className={`rounded-full px-3 py-1 text-xs font-mono border ${
+                        active
+                          ? "bg-[#16181D] text-[#F5F3EE] border-[#16181D]"
+                          : "bg-[#FFFFFF] text-[#16181D] border-[#C8C2B5]"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* A6: Orb Preview (force state/emotion for 5s, no AI call) */}
+            <div className="space-y-2 py-2 border-b border-[#C8C2B5]/50">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-sm font-semibold text-[#16181D]">
+                    Orb Preview (5s live override, no AI call)
+                  </span>
+                  <p className="text-xs text-[#5F626A]">
+                    Force each operational state or emotion on the floating orb for 5 seconds.
+                  </p>
+                </div>
+                {orbPreviewActive && (
+                  <span className="font-mono text-[11px] uppercase px-2.5 py-0.5 rounded-full border border-[#C8C2B5] bg-[#E3EFE8] text-[#1D6B52]">
+                    Previewing: {orbPreviewActive}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(["Idle", "Listening", "Transcribing", "Thinking", "Speaking", "Acting", "Error"] as const).map(
+                  (op) => (
+                    <button
+                      key={op}
+                      type="button"
+                      onClick={async () => {
+                        setOrbPreviewActive(op);
+                        try {
+                          await invoke("force_orb_preview_state", { operational: op, emotion: "Neutral" });
+                        } catch (err: any) {
+                          setErrorMessage(`Preview failed: ${err}`);
+                        } finally {
+                          setOrbPreviewActive(null);
+                        }
+                      }}
+                      className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-mono text-[#16181D] hover:bg-[#F5F3EE]"
+                    >
+                      {op}
+                    </button>
+                  )
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(["Neutral", "Happy", "Excited", "Sad", "Empathetic", "Curious", "Surprised"] as const).map(
+                  (emo) => (
+                    <button
+                      key={emo}
+                      type="button"
+                      onClick={async () => {
+                        setOrbPreviewActive(emo);
+                        try {
+                          await invoke("force_orb_preview_state", { operational: "Idle", emotion: emo });
+                        } catch (err: any) {
+                          setErrorMessage(`Emotion preview failed: ${err}`);
+                        } finally {
+                          setOrbPreviewActive(null);
+                        }
+                      }}
+                      className="rounded-full border border-[#C8C2B5] bg-[#F5F3EE] px-2.5 py-1 text-[11px] font-mono text-[#5F626A] hover:text-[#16181D]"
+                    >
+                      {emo}
+                    </button>
+                  )
+                )}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setOrbPreviewActive("Speaking (no audio)");
+                    try {
+                      await invoke("force_orb_preview_state", { operational: "Speaking", emotion: "Neutral" });
+                    } catch (err: any) {
+                      setErrorMessage(`Speaking animation test failed: ${err}`);
+                    } finally {
+                      setOrbPreviewActive(null);
+                    }
+                  }}
+                  className="rounded-full border border-[#1D6B52] bg-[#E3EFE8] px-3 py-1 text-[11px] font-mono font-semibold text-[#1D6B52]"
+                >
+                  Test Speaking Animation (No Audio)
+                </button>
+              </div>
+            </div>
+
+            {/* A6: Test Voice */}
+            <div className="space-y-2 py-2">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-sm font-semibold text-[#16181D]">Test Voice (Real TTS Path)</span>
+                  <p className="text-xs text-[#5F626A]">
+                    Default chain: Edge-TTS → Gemini-TTS → Windows Speech. Logs every stage and any error.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={voiceTesting}
+                  onClick={async () => {
+                    setVoiceTesting(true);
+                    setVoiceTestError(null);
+                    setVoiceTestLog(["Starting TTS pipeline test..."]);
+                    try {
+                      const res = await invoke<{ engine: string; bytes_synthesized: number; steps: string[] }>(
+                        "test_voice_pipeline"
+                      );
+                      setVoiceTestLog(res.steps || ["Completed"]);
+                    } catch (err: any) {
+                      setVoiceTestError(String(err));
+                    } finally {
+                      setVoiceTesting(false);
+                    }
+                  }}
+                  className="rounded-full bg-[#16181D] text-[#F5F3EE] px-4 py-1.5 text-xs font-mono disabled:opacity-50"
+                >
+                  {voiceTesting ? "Testing..." : "Test voice"}
+                </button>
+              </div>
+              {voiceTestLog.length > 0 && (
+                <div className="rounded-lg border border-[#C8C2B5] bg-[#F5F3EE] p-2.5 font-mono text-[11px] text-[#16181D] space-y-0.5">
+                  {voiceTestLog.map((line, i) => (
+                    <div key={i}>• {line}</div>
+                  ))}
+                </div>
+              )}
+              {voiceTestError && (
+                <div className="rounded-lg border border-[#B53A26] bg-[#F8E9E4] p-2.5 font-mono text-[11px] text-[#B53A26]">
+                  TTS Error: {voiceTestError}
+                </div>
+              )}
             </div>
           </div>
 

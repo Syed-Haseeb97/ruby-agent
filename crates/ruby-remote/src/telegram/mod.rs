@@ -34,6 +34,56 @@ pub use self::screen::{
 pub const TELEGRAM_MAX_MESSAGE_CHARS: usize = 4000;
 pub const STALENESS_THRESHOLD_SECS: u64 = 120;
 
+/// Intent matcher for plain-text status queries (D3).
+/// Matches where/till where/how far/progress/status/update/kya hua
+/// case- and punctuation-insensitively, so they return the tracker view
+/// and NEVER create a task.
+pub fn is_plain_text_status_query(text: &str) -> bool {
+    let normalized: String = text
+        .chars()
+        .map(|c| {
+            if c.is_ascii_punctuation() {
+                ' '
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    if normalized.is_empty() {
+        return false;
+    }
+
+    let exact_phrases = [
+        "where",
+        "where are we",
+        "till where",
+        "how far",
+        "progress",
+        "status",
+        "update",
+        "kya hua",
+    ];
+    if exact_phrases.contains(&normalized.as_str()) {
+        return true;
+    }
+
+    let subphrases = [
+        "where are we",
+        "till where",
+        "how far",
+        "kya hua",
+        "what s the status",
+        "whats the status",
+        "any update",
+        "task progress",
+    ];
+    subphrases.iter().any(|p| normalized.contains(p))
+}
+
 pub struct TelegramAdapter {
     client: Arc<TelegramClient>,
     config: Arc<Mutex<RemoteConfig>>,
@@ -513,7 +563,6 @@ impl TelegramAdapter {
                 let help_text = "Ruby Assistant Remote (Mode A & Mode B Background)\n\n\
                 Available Commands:\n\
                 • /screen - Capture and receive current desktop screenshot\n\
-                • /do <task> - Start autonomous Mode A Computer Use desktop task\n\
                 • /mission <goal> - Start autonomous Mission Mode developer loop\n\
                 • /jobs - List background tasks in Mode B queue\n\
                 • /job <id> - View detailed status of a background task\n\
@@ -682,57 +731,8 @@ impl TelegramAdapter {
                 }
             }
             "/do" => {
-                let task_prompt = args.trim();
-                if !self.is_computer_use_enabled() {
-                    self.send_redacted_reply(
-                        chat_id,
-                        "❌ Mode A Computer Use is disabled by default in configuration. To enable, set computer_use.enabled = true in config or export RUBY_COMPUTER_USE_ENABLED=true.",
-                    )
+                self.send_redacted_reply(chat_id, "not available remotely yet")
                     .await?;
-                } else if task_prompt.is_empty() {
-                    self.send_redacted_reply(
-                        chat_id,
-                        "Usage: /do <task> (e.g. /do open notepad and draft notes)",
-                    )
-                    .await?;
-                } else {
-                    let task = self.task_mgr.create_task(sender_id, task_prompt);
-                    self.task_mgr
-                        .update_task_state(&task.id, TaskState::Running, None, None);
-                    self.audit_logger
-                        .log_entry(sender_id, Some(&task.id), "do", "started");
-
-                    // Check for consequential intents
-                    if let Some(kind) =
-                        ruby_policy::computer_policy::detect_consequential_intent(task_prompt)
-                    {
-                        let code = self.confirmation_mgr.register_action(
-                            "mode_a_task",
-                            &format!("Mode A Task: {}", task_prompt),
-                        );
-                        let expires = crate::confirmation::CONFIRMATION_TTL.as_secs();
-                        self.task_mgr.update_task_state(
-                            &task.id,
-                            TaskState::NeedsInput,
-                            Some(format!("Requires confirmation: {:?}", kind)),
-                            None,
-                        );
-                        let prompt_msg = format!(
-                            "⚠️ Consequential action detected ({:?}) in task [{}].\n\
-                            Confirmation required to proceed:\n\
-                            Type /yes {} (expires in {}s) or /no to reject.",
-                            kind, task.id, code, expires
-                        );
-                        self.send_redacted_reply(chat_id, &prompt_msg).await?;
-                    } else {
-                        let start_msg = format!(
-                            "🚀 Mode A Computer Use task [{}] initiated.\nGoal: \"{}\"\n\
-                            Running live operator with kill switch active. Message /stop at any time to cancel.",
-                            task.id, task_prompt
-                        );
-                        self.send_redacted_reply(chat_id, &start_msg).await?;
-                    }
-                }
             }
             "/mission" => {
                 let goal = args.trim();
@@ -1129,24 +1129,49 @@ impl TelegramAdapter {
                                 let rate_limiter = self.step_rate_limiter.clone();
                                 updater.set_listener(Arc::new(
                                     move |ev: ruby_core::progress::StepEvent| {
-                                        if rate_limiter.should_send() {
-                                            let client = Arc::clone(&client_notify);
-                                            let msg = match ev.status {
-                                                ruby_core::progress::StepStatus::Done => {
+                                        let client = Arc::clone(&client_notify);
+                                        match ev.status {
+                                            ruby_core::progress::StepStatus::Done => {
+                                                let line = if ev.total_unknown {
                                                     format!(
-                                                        "✅ Step {}/{} done: {}\n• Progress: {} done, {} remaining",
+                                                        "✅ Step {} done: {} (step {} done, total unknown)",
+                                                        ev.step_index, ev.step_name, ev.done_count
+                                                    )
+                                                } else {
+                                                    format!(
+                                                        "✅ Step {}/{} done: {} ({} done, {} remaining)",
                                                         ev.step_index,
                                                         ev.total_steps,
                                                         ev.step_name,
                                                         ev.done_count,
                                                         ev.remaining_count
                                                     )
+                                                };
+                                                if let Some(batched) = rate_limiter.enqueue_or_flush(line) {
+                                                    tokio::spawn(async move {
+                                                        let _ = client.send_message(chat_id, &batched).await;
+                                                    });
+                                                } else {
+                                                    let rl_flush = rate_limiter.clone();
+                                                    tokio::spawn(async move {
+                                                        tokio::time::sleep(Duration::from_secs(5)).await;
+                                                        if let Some(batched) = rl_flush.flush_if_ready() {
+                                                            let _ = client.send_message(chat_id, &batched).await;
+                                                        }
+                                                    });
                                                 }
-                                                ruby_core::progress::StepStatus::Failed => {
-                                                    let reason = ev
-                                                        .message
-                                                        .as_deref()
-                                                        .unwrap_or("execution error");
+                                            }
+                                            ruby_core::progress::StepStatus::Failed => {
+                                                let reason = ev
+                                                    .message
+                                                    .as_deref()
+                                                    .unwrap_or("execution error");
+                                                let fail_line = if ev.total_unknown {
+                                                    format!(
+                                                        "❌ Step {} failed: {}\n• Reason: {}",
+                                                        ev.step_index, ev.step_name, reason
+                                                    )
+                                                } else {
                                                     format!(
                                                         "❌ Step {}/{} failed: {}\n• Reason: {}",
                                                         ev.step_index,
@@ -1154,12 +1179,16 @@ impl TelegramAdapter {
                                                         ev.step_name,
                                                         reason
                                                     )
+                                                };
+                                                if let Some(immediate) =
+                                                    rate_limiter.flush_bypass_for_urgent(Some(fail_line))
+                                                {
+                                                    tokio::spawn(async move {
+                                                        let _ = client.send_message(chat_id, &immediate).await;
+                                                    });
                                                 }
-                                                _ => return,
-                                            };
-                                            tokio::spawn(async move {
-                                                let _ = client.send_message(chat_id, &msg).await;
-                                            });
+                                            }
+                                            _ => {}
                                         }
                                     },
                                 ));
@@ -1169,6 +1198,7 @@ impl TelegramAdapter {
                                 let client_for_finish = Arc::clone(&self.client);
                                 let audit_for_run = self.audit_logger.clone();
                                 let mission_id_bg = mission_id.clone();
+                                let rl_finish = self.step_rate_limiter.clone();
 
                                 tokio::spawn(async move {
                                     match sup.run_mission(client_for_run.as_ref()).await {
@@ -1185,9 +1215,13 @@ impl TelegramAdapter {
                                                 summary.total_steps,
                                                 summary.elapsed_seconds
                                             );
-                                            let _ = client_for_finish
-                                                .send_message(chat_id, &report)
-                                                .await;
+                                            if let Some(final_msg) =
+                                                rl_finish.flush_bypass_for_urgent(Some(report))
+                                            {
+                                                let _ = client_for_finish
+                                                    .send_message(chat_id, &final_msg)
+                                                    .await;
+                                            }
                                         }
                                         Err(e) => {
                                             audit_for_run.log_entry(
@@ -1253,9 +1287,7 @@ impl TelegramAdapter {
                 self.send_redacted_reply(chat_id, &reply).await?;
             }
             "plain_text" => {
-                let lower = args.trim().to_lowercase();
-                let stripped = lower.trim_end_matches(['?', '.', '!', ' ']);
-                let is_query = matches!(stripped, "where are we" | "status" | "kya hua");
+                let is_query = is_plain_text_status_query(args);
 
                 if is_query {
                     if let Some(reader) = self.get_progress_reader() {

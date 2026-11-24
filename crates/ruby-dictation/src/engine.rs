@@ -160,6 +160,19 @@ impl SystemDictationEngine {
         &self,
         foreground_process: Option<String>,
     ) -> Result<DictationLatencyBudget, DictationError> {
+        let (budget, _) = self.finish_and_route(foreground_process, true).await?;
+        Ok(budget)
+    }
+
+    /// Stops audio capture, trims silence, encodes WAV, calls dictation client, and
+    /// optionally injects text into the focused app (`paste_into_target = true`), or
+    /// returns the transcript without pasting (`paste_into_target = false`, e.g. when
+    /// Ruby's own console is focused so it can be routed directly to chat).
+    pub async fn finish_and_route(
+        &self,
+        foreground_process: Option<String>,
+        paste_into_target: bool,
+    ) -> Result<(DictationLatencyBudget, String), DictationError> {
         let t_total_start = Instant::now();
 
         // 1. Stop audio capture
@@ -173,13 +186,16 @@ impl SystemDictationEngine {
 
         if raw_samples.is_empty() {
             self.set_state(DictationState::Idle).await;
-            return Ok(DictationLatencyBudget {
-                vad_millis: 0,
-                encode_millis: 0,
-                network_model_millis: 0,
-                insertion_millis: 0,
-                total_millis: t_total_start.elapsed().as_millis() as u64,
-            });
+            return Ok((
+                DictationLatencyBudget {
+                    vad_millis: 0,
+                    encode_millis: 0,
+                    network_model_millis: 0,
+                    insertion_millis: 0,
+                    total_millis: t_total_start.elapsed().as_millis() as u64,
+                },
+                String::new(),
+            ));
         }
 
         // 2. Local Energy VAD
@@ -190,13 +206,16 @@ impl SystemDictationEngine {
         if trimmed_samples.is_empty() {
             info!("VAD detected only silence; discarding audio without API call");
             self.set_state(DictationState::Idle).await;
-            return Ok(DictationLatencyBudget {
-                vad_millis,
-                encode_millis: 0,
-                network_model_millis: 0,
-                insertion_millis: 0,
-                total_millis: t_total_start.elapsed().as_millis() as u64,
-            });
+            return Ok((
+                DictationLatencyBudget {
+                    vad_millis,
+                    encode_millis: 0,
+                    network_model_millis: 0,
+                    insertion_millis: 0,
+                    total_millis: t_total_start.elapsed().as_millis() as u64,
+                },
+                String::new(),
+            ));
         }
 
         // 3. Encode to 16 kHz mono WAV
@@ -224,7 +243,7 @@ impl SystemDictationEngine {
         {
             Ok(text) => text,
             Err(e) => {
-                error!("Gemini dictation API failed: {:?}", e);
+                error!("Dictation API failed: {:?}", e);
                 self.set_state(DictationState::Error).await;
                 return Err(DictationError::Model(e.to_string()));
             }
@@ -232,9 +251,9 @@ impl SystemDictationEngine {
 
         let network_model_millis = t_model_start.elapsed().as_millis() as u64;
 
-        // 5. Text Insertion via DesktopController
+        // 5. Text Insertion via DesktopController (only if paste_into_target is true)
         let t_ins_start = Instant::now();
-        if !transcribed_text.is_empty() {
+        if paste_into_target && !transcribed_text.is_empty() {
             self.set_state(DictationState::Inserting).await;
             if let Err(e) = self.desktop_controller.type_text(&transcribed_text) {
                 error!("Text insertion failed: {:?}", e);
@@ -261,11 +280,12 @@ impl SystemDictationEngine {
             model_ms = budget.network_model_millis,
             insert_ms = budget.insertion_millis,
             total_ms = budget.total_millis,
+            paste_into_target,
             within_target = budget.is_within_target(),
             "Dictation pipeline completed successfully"
         );
 
-        Ok(budget)
+        Ok((budget, transcribed_text))
     }
 
     /// Retries the last failed dictation using retained in-memory audio buffer without re-recording.

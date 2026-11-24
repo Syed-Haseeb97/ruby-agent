@@ -12,8 +12,10 @@
       {
         "label": "orb",
         "title": "Ruby Orb",
-        "width": 300,
-        "height": 280,
+        "width": 72,
+        "height": 72,
+        "minWidth": 56,
+        "minHeight": 56,
         "transparent": true,
         "decorations": false,
         "alwaysOnTop": true,
@@ -35,7 +37,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self'; img-src 'self' data: blob:;"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src 'self' data: blob:;"
     }
   },
   "bundle": {

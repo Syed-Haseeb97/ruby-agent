@@ -43,11 +43,14 @@ impl SenderRateLimiter {
     }
 }
 
-/// Rate limiter for task step progress notifications.
-/// Enforces at most 1 short notification message per 5 seconds.
+/// Rate limiter & batch queue for task step progress notifications (D2).
+/// Enforces at most 1 notification message per 5 seconds for normal step completions
+/// by queueing & batching intermediate steps (never dropping them).
+/// Failures and completion bypass the rate limiter and flush immediately.
 #[derive(Clone)]
 pub struct StepRateLimiter {
     last_sent: Arc<Mutex<Option<Instant>>>,
+    pending_batch: Arc<Mutex<Vec<String>>>,
     interval: Duration,
 }
 
@@ -61,11 +64,12 @@ impl StepRateLimiter {
     pub fn new(interval: Duration) -> Self {
         Self {
             last_sent: Arc::new(Mutex::new(None)),
+            pending_batch: Arc::new(Mutex::new(Vec::new())),
             interval,
         }
     }
 
-    /// Checks if a step progress message is allowed to be sent.
+    /// Checks if a step progress message is allowed to be sent immediately.
     /// Returns true and updates the timestamp if at least `interval` has elapsed.
     pub fn should_send(&self) -> bool {
         let now = Instant::now();
@@ -79,9 +83,69 @@ impl StepRateLimiter {
         true
     }
 
-    /// Resets the rate limiter for a fresh task or testing.
+    /// Queues a normal step completion line. If `interval` has elapsed since the last send,
+    /// drains all queued lines into one batched message and returns `Some(msg)`.
+    /// Otherwise keeps it queued and returns `None` (never dropped).
+    pub fn enqueue_or_flush(&self, line: String) -> Option<String> {
+        let mut batch = self.pending_batch.lock().unwrap();
+        batch.push(line);
+
+        let now = Instant::now();
+        let mut last = self.last_sent.lock().unwrap();
+        let can_send = match *last {
+            Some(prev) => now.duration_since(prev) >= self.interval,
+            None => true,
+        };
+        if can_send {
+            *last = Some(now);
+            let drained: Vec<String> = batch.drain(..).collect();
+            Some(drained.join("\n"))
+        } else {
+            None
+        }
+    }
+
+    /// Flushes any queued step lines if `interval` has elapsed since `last_sent`.
+    pub fn flush_if_ready(&self) -> Option<String> {
+        let mut batch = self.pending_batch.lock().unwrap();
+        if batch.is_empty() {
+            return None;
+        }
+        let now = Instant::now();
+        let mut last = self.last_sent.lock().unwrap();
+        let can_send = match *last {
+            Some(prev) => now.duration_since(prev) >= self.interval,
+            None => true,
+        };
+        if can_send {
+            *last = Some(now);
+            let drained: Vec<String> = batch.drain(..).collect();
+            Some(drained.join("\n"))
+        } else {
+            None
+        }
+    }
+
+    /// Bypasses the 5s rate limit for failures and completion (D2):
+    /// drains any queued step lines, appends `urgent_line` if present,
+    /// updates `last_sent`, and returns the combined message immediately.
+    pub fn flush_bypass_for_urgent(&self, urgent_line: Option<String>) -> Option<String> {
+        let mut batch = self.pending_batch.lock().unwrap();
+        let mut lines: Vec<String> = batch.drain(..).collect();
+        if let Some(u) = urgent_line {
+            lines.push(u);
+        }
+        if lines.is_empty() {
+            return None;
+        }
+        *self.last_sent.lock().unwrap() = Some(Instant::now());
+        Some(lines.join("\n"))
+    }
+
+    /// Resets the rate limiter and clears any pending batch for a fresh task or testing.
     pub fn reset(&self) {
         *self.last_sent.lock().unwrap() = None;
+        self.pending_batch.lock().unwrap().clear();
     }
 }
 

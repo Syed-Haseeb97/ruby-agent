@@ -51,6 +51,7 @@ pub struct StepEvent {
     pub done_count: usize,
     pub remaining_count: usize,
     pub total_steps: usize,
+    pub total_unknown: bool,
 }
 
 /// Read-only snapshot of current progress tracker state.
@@ -66,6 +67,7 @@ pub struct ProgressSnapshot {
     pub done_count: usize,
     pub remaining_count: usize,
     pub failed_count: usize,
+    pub total_unknown: bool,
 }
 
 struct ProgressTrackerState {
@@ -76,6 +78,7 @@ struct ProgressTrackerState {
     events: VecDeque<String>,
     is_active: bool,
     is_completed: bool,
+    total_unknown: bool,
     listener: Option<Arc<dyn Fn(StepEvent) + Send + Sync>>,
 }
 
@@ -103,6 +106,7 @@ impl ProgressTracker {
             events: VecDeque::new(),
             is_active: true,
             is_completed: false,
+            total_unknown: false,
             listener: None,
         }));
 
@@ -136,18 +140,27 @@ impl ProgressTracker {
     }
 
     /// Convenience constructor pre-configured for Mission Mode orchestration.
-    pub fn for_mission(goal: &str, max_steps: usize) -> (ProgressUpdater, ProgressReader) {
-        let step_names: Vec<String> = (1..=max_steps)
-            .map(|i| {
-                if i == 1 {
-                    "Step 1: Inspect repository & plan initial changes".to_string()
-                } else {
-                    format!("Step {}: Execute development iteration", i)
-                }
-            })
-            .collect();
-        let refs: Vec<&str> = step_names.iter().map(|s| s.as_str()).collect();
-        Self::new_split(goal, &refs)
+    /// Starts with `total_unknown = true` and zero pre-allocated steps so it never
+    /// reports a fake "30 remaining" before `agy` outputs a numbered plan (D1).
+    pub fn for_mission(goal: &str, _max_steps: usize) -> (ProgressUpdater, ProgressReader) {
+        let state = Arc::new(RwLock::new(ProgressTrackerState {
+            goal: goal.to_string(),
+            steps: Vec::new(),
+            current_step: None,
+            start_time: Instant::now(),
+            events: VecDeque::new(),
+            is_active: true,
+            is_completed: false,
+            total_unknown: true,
+            listener: None,
+        }));
+
+        (
+            ProgressUpdater {
+                state: Arc::clone(&state),
+            },
+            ProgressReader { state },
+        )
     }
 }
 
@@ -158,6 +171,41 @@ pub struct ProgressUpdater {
 }
 
 impl ProgressUpdater {
+    /// Sets a concrete plan of step names (e.g. parsed from agy's numbered plan),
+    /// clearing `total_unknown` so remaining counts are exact (D1).
+    pub fn set_plan(&self, plan_steps: Vec<String>) {
+        if plan_steps.is_empty() {
+            return;
+        }
+        let mut state = self.state.write().unwrap();
+        let done_count = state
+            .steps
+            .iter()
+            .filter(|s| s.status == StepStatus::Done)
+            .count();
+        state.steps = plan_steps
+            .into_iter()
+            .enumerate()
+            .map(|(idx, name)| ProgressStep {
+                index: idx + 1,
+                name,
+                status: if idx < done_count {
+                    StepStatus::Done
+                } else {
+                    StepStatus::Pending
+                },
+            })
+            .collect();
+        state.total_unknown = false;
+        let total = state.steps.len();
+        state
+            .events
+            .push_back(format!("Plan established: {} steps", total));
+        if state.events.len() > 30 {
+            state.events.pop_front();
+        }
+    }
+
     /// Appends a new step dynamically to the end of the tracker.
     pub fn add_step(&self, name: &str) -> usize {
         let mut state = self.state.write().unwrap();
@@ -187,6 +235,13 @@ impl ProgressUpdater {
         let mut state = self.state.write().unwrap();
         state.is_active = true;
         state.current_step = Some(index);
+        if !state.steps.iter().any(|s| s.index == index) {
+            state.steps.push(ProgressStep {
+                index,
+                name: format!("Step {}", index),
+                status: StepStatus::Running,
+            });
+        }
         let mut step_name = format!("Step {}", index);
         if let Some(step) = state.steps.iter_mut().find(|s| s.index == index) {
             step.status = StepStatus::Running;
@@ -206,6 +261,13 @@ impl ProgressUpdater {
         let mut event_to_fire = None;
         {
             let mut state = self.state.write().unwrap();
+            if !state.steps.iter().any(|s| s.index == index) {
+                state.steps.push(ProgressStep {
+                    index,
+                    name: format!("Step {}", index),
+                    status: StepStatus::Done,
+                });
+            }
             let mut step_name = format!("Step {}", index);
             if let Some(step) = state.steps.iter_mut().find(|s| s.index == index) {
                 step.status = StepStatus::Done;
@@ -246,6 +308,7 @@ impl ProgressUpdater {
                         done_count: done,
                         remaining_count: remaining,
                         total_steps: total,
+                        total_unknown: state.total_unknown,
                     },
                 ));
             }
@@ -260,6 +323,13 @@ impl ProgressUpdater {
         let mut event_to_fire = None;
         {
             let mut state = self.state.write().unwrap();
+            if !state.steps.iter().any(|s| s.index == index) {
+                state.steps.push(ProgressStep {
+                    index,
+                    name: format!("Step {}", index),
+                    status: StepStatus::Failed,
+                });
+            }
             let mut step_name = format!("Step {}", index);
             if let Some(step) = state.steps.iter_mut().find(|s| s.index == index) {
                 step.status = StepStatus::Failed;
@@ -299,6 +369,7 @@ impl ProgressUpdater {
                         done_count: done,
                         remaining_count: remaining,
                         total_steps: total,
+                        total_unknown: state.total_unknown,
                     },
                 ));
             }
@@ -473,11 +544,13 @@ impl ProgressReader {
             done_count,
             remaining_count,
             failed_count,
+            total_unknown: state.total_unknown,
         }
     }
 
     /// Formats the tracker status view required for remote /status, /progress, and query responses.
-    /// Strictly includes (done / current / remaining) counts, elapsed time, and last 3 events.
+    /// When `total_unknown` is true (no numbered plan yet), reports "step N done, total unknown"
+    /// instead of a fake remaining count (D1).
     pub fn format_view(&self) -> String {
         let snap = self.snapshot();
         let current_desc = match snap.current_step {
@@ -502,20 +575,25 @@ impl ProgressReader {
         };
 
         let current_count = if snap.current_step.is_some() { 1 } else { 0 };
+        let steps_line = if snap.total_unknown {
+            format!("step {} done, total unknown", snap.done_count)
+        } else {
+            format!(
+                "{} done / {} current / {} remaining (total: {})",
+                snap.done_count,
+                current_count,
+                snap.remaining_count,
+                snap.steps.len()
+            )
+        };
 
         let mut out = format!(
             "📊 Task Progress:\n\
             • Goal: \"{}\"\n\
-            • Steps: {} done / {} current / {} remaining (total: {})\n\
+            • Steps: {}\n\
             • Current: {}\n\
             • Elapsed: {}s",
-            snap.goal,
-            snap.done_count,
-            current_count,
-            snap.remaining_count,
-            snap.steps.len(),
-            current_desc,
-            snap.elapsed_secs
+            snap.goal, steps_line, current_desc, snap.elapsed_secs
         );
 
         if !snap.last_3_events.is_empty() {
@@ -524,7 +602,6 @@ impl ProgressReader {
                 out.push_str(&format!("\n  - {}", ev));
             }
         }
-
         out
     }
 }
@@ -666,9 +743,10 @@ mod tests {
         assert_eq!(bg_reader.steps()[1].name, "Execute Task Pipeline");
 
         let (_, mission_reader) = ProgressTracker::for_mission("Overnight feature build", 4);
-        assert_eq!(mission_reader.steps().len(), 4);
-        assert!(mission_reader.steps()[0]
-            .name
-            .contains("Inspect repository"));
+        assert!(
+            mission_reader.steps().is_empty(),
+            "Mission tracker starts with 0 steps until numbered plan is parsed (D1)"
+        );
+        assert!(mission_reader.snapshot().total_unknown);
     }
 }

@@ -357,6 +357,47 @@ impl TtsPlaybackController {
         self.is_speaking.store(false, Ordering::SeqCst);
         on_end();
     }
+
+    /// Plays audio bytes through rodio and returns a stage-by-stage diagnostic log,
+    /// or `Err(exact_stage_error)` if any stage fails (no silent fallback).
+    pub async fn play_with_diagnostics(&self, audio_bytes: &[u8]) -> Result<Vec<String>, String> {
+        self.cancel_token.store(false, Ordering::SeqCst);
+        self.is_speaking.store(true, Ordering::SeqCst);
+        let cancel_flag = Arc::clone(&self.cancel_token);
+        let audio_vec = audio_bytes.to_vec();
+
+        let res = tokio::task::spawn_blocking(move || -> Result<Vec<String>, String> {
+            let mut stages = Vec::new();
+            let (_stream, stream_handle) = rodio::OutputStream::try_default()
+                .map_err(|e| format!("OutputStream::try_default failed: {e}"))?;
+            stages.push("Default audio output stream opened".to_string());
+
+            let sink = rodio::Sink::try_new(&stream_handle)
+                .map_err(|e| format!("Sink::try_new failed: {e}"))?;
+            stages.push("Audio sink created".to_string());
+
+            let source = rodio::Decoder::new(std::io::Cursor::new(audio_vec))
+                .map_err(|e| format!("Decoder::new failed (invalid/empty audio bytes): {e}"))?;
+            sink.append(source);
+            stages.push("Playback started".to_string());
+
+            while !sink.empty() {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    sink.stop();
+                    stages.push("Playback cancelled".to_string());
+                    return Ok(stages);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            stages.push("Playback finished".to_string());
+            Ok(stages)
+        })
+        .await
+        .map_err(|e| format!("Playback task panicked: {e}"))?;
+
+        self.is_speaking.store(false, Ordering::SeqCst);
+        res
+    }
 }
 
 #[cfg(test)]

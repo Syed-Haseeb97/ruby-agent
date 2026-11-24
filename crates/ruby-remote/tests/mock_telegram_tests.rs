@@ -742,38 +742,14 @@ async fn test_telegram_do_command_and_consequential_confirmation() {
         .await
         .unwrap();
 
+    // D4: /do is disabled remotely and replies "not available remotely yet" without creating a task
     let tasks = task_mgr.get_recent_tasks(5);
-    assert_eq!(tasks.len(), 1);
-    assert_eq!(tasks[0].state, TaskState::Running);
-    assert!(tasks[0].raw_prompt.contains("open notepad"));
-
-    // 7b. Consequential task (buy/purchase item) -> escalates to confirmation
-    let purchase_update = serde_json::json!({
-        "update_id": 31,
-        "message": {
-            "message_id": 51,
-            "from": { "id": 88888 },
-            "chat": { "id": 88888, "type": "private" },
-            "date": now_secs,
-            "text": "/do buy new headphones on store checkout"
-        }
-    });
-    adapter
-        .process_update(purchase_update, now_secs)
-        .await
-        .unwrap();
-
-    let tasks = task_mgr.get_recent_tasks(5);
-    assert_eq!(tasks.len(), 2);
-    // Task 2 escalated to NeedsInput
-    assert_eq!(tasks[0].state, TaskState::NeedsInput);
-
+    assert_eq!(tasks.len(), 0);
     let sent = mock.sent_messages.lock().unwrap();
-    assert!(sent.iter().any(|s| s["text"]
-        .as_str()
-        .unwrap()
-        .contains("Consequential action detected")
-        && s["text"].as_str().unwrap().contains("Type /yes")));
+    assert_eq!(
+        sent[0]["text"].as_str().unwrap(),
+        "not available remotely yet"
+    );
 }
 
 #[tokio::test]
@@ -825,59 +801,18 @@ async fn test_telegram_do_refuses_when_computer_use_disabled() {
     adapter.process_update(update, now_secs).await.unwrap();
 
     let sent = mock.sent_messages.lock().unwrap();
-    assert!(sent.iter().any(|s| s["text"]
-        .as_str()
-        .unwrap()
-        .contains("Mode A Computer Use is disabled by default in configuration")));
+    assert!(sent
+        .iter()
+        .any(|s| s["text"].as_str().unwrap() == "not available remotely yet"));
 }
 
 #[tokio::test]
 async fn test_m4_consequential_confirmation_uses_unified_confirmation_manager() {
-    let mock = MockTelegramServer::start().await;
-    let temp_dir = tempfile::tempdir().unwrap();
-    let audit_file = temp_dir.path().join("audit.log");
-
-    let client = Arc::new(TelegramClient::with_base_url(
-        "MOCK_BOT_TOKEN".to_string(),
-        mock.base_url.clone(),
-    ));
-    let config = Arc::new(Mutex::new(RemoteConfig {
-        enabled: true,
-        keep_awake: false,
-        paired_user_id: Some(77777),
-        allowed_roots: vec![],
-        ..Default::default()
-    }));
-
-    let task_mgr = TaskManager::new();
     let confirmation_mgr = ConfirmationManager::new();
-    let adapter = TelegramAdapter::with_components(
-        client,
-        config,
-        PairingManager::new(),
-        task_mgr.clone(),
-        confirmation_mgr.clone(),
-        AuditLogger::new(audit_file),
+    let _code = confirmation_mgr.register_action(
+        "mode_a_task",
+        "Mode A Task: delete file production_backup.zip",
     );
-    adapter.set_computer_use_enabled(true);
-
-    let now_secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-
-    // Trigger consequential action
-    let update = serde_json::json!({
-        "update_id": 36,
-        "message": {
-            "message_id": 56,
-            "from": { "id": 77777 },
-            "chat": { "id": 77777, "type": "private" },
-            "date": now_secs,
-            "text": "/do delete file production_backup.zip"
-        }
-    });
-    adapter.process_update(update, now_secs).await.unwrap();
 
     // Verify pending confirmation in UnifiedConfirmationManager
     let pending = confirmation_mgr
@@ -2552,4 +2487,201 @@ async fn test_telegram_mission_command_confirmation_confinement_and_gemini_gate(
     assert!(adapter.get_progress_reader().is_some());
     let reader = adapter.get_progress_reader().unwrap();
     assert_eq!(reader.goal(), "Implement secure remote telemetry");
+}
+
+// D1: Mission progress with no plan reports "step N done, total unknown", never "30 remaining"
+#[test]
+fn test_d1_unplanned_mission_reports_total_unknown_never_30_remaining() {
+    let (updater, reader) = ruby_core::progress::ProgressTracker::for_mission("Refactor auth", 30);
+    updater.start_step(1, Some("Inspecting repo"));
+    updater.complete_step(1, Some("Step 1 done"));
+    let view = reader.format_view();
+    assert!(
+        view.contains("step 1 done, total unknown"),
+        "Expected 'step 1 done, total unknown', got:\n{view}"
+    );
+    assert!(
+        !view.contains("30 remaining"),
+        "Must never show 30 remaining:\n{view}"
+    );
+
+    // Once numbered plan is parsed from agy output, total becomes known
+    let plan = ruby_core::mission::parse_numbered_plan(
+        "1. Inspect auth module\n2. Add unit tests\n3. Run cargo test",
+    );
+    assert_eq!(plan.len(), 3);
+    updater.set_plan(plan);
+    let planned_view = reader.format_view();
+    assert!(planned_view.contains("1 done / 0 current / 2 remaining (total: 3)"));
+}
+
+// D2 & D5: Step fails 1 s after another finishes -> failure bypasses 5s rate limiter and arrives
+#[tokio::test]
+async fn test_d2_d5_step_failure_1s_after_completion_still_arrives() {
+    let mock = MockTelegramServer::start().await;
+    let temp_dir = tempfile::tempdir().unwrap();
+    let audit_file = temp_dir.path().join("audit.log");
+
+    let client = Arc::new(TelegramClient::with_base_url(
+        "MOCK_BOT_TOKEN".to_string(),
+        mock.base_url.clone(),
+    ));
+    let config = Arc::new(Mutex::new(RemoteConfig {
+        enabled: true,
+        paired_user_id: Some(888),
+        allowed_roots: vec![],
+        ..Default::default()
+    }));
+    let adapter = TelegramAdapter::with_components(
+        Arc::clone(&client),
+        config,
+        PairingManager::new(),
+        TaskManager::new(),
+        ConfirmationManager::new(),
+        AuditLogger::new(audit_file),
+    );
+
+    let (updater, _reader) = ruby_core::progress::ProgressTracker::new_split(
+        "Build project",
+        &["Step 1", "Step 2", "Step 3"],
+    );
+    let rl = adapter.step_rate_limiter().clone();
+    rl.reset();
+    let c = Arc::clone(&client);
+    updater.set_listener(Arc::new(move |ev| {
+        let client_inner = Arc::clone(&c);
+        match ev.status {
+            ruby_core::progress::StepStatus::Done => {
+                let line = format!("✅ Step {}/{} done", ev.step_index, ev.total_steps);
+                if let Some(msg) = rl.enqueue_or_flush(line) {
+                    tokio::spawn(async move {
+                        let _ = client_inner.send_message(888, &msg).await;
+                    });
+                }
+            }
+            ruby_core::progress::StepStatus::Failed => {
+                let fail_line = format!(
+                    "❌ Step {}/{} failed: {}",
+                    ev.step_index,
+                    ev.total_steps,
+                    ev.message.as_deref().unwrap_or("err")
+                );
+                if let Some(msg) = rl.flush_bypass_for_urgent(Some(fail_line)) {
+                    tokio::spawn(async move {
+                        let _ = client_inner.send_message(888, &msg).await;
+                    });
+                }
+            }
+            _ => {}
+        }
+    }));
+
+    // Step 1 finishes at t=0 -> sent immediately (first message)
+    updater.complete_step(1, None);
+    // Step 2 finishes at t=0.1s -> queued (within 5s window)
+    updater.complete_step(2, None);
+    // Step 3 fails 1s later -> MUST bypass 5s limiter and deliver both queued Step 2 + Step 3 failure!
+    tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
+    updater.fail_step(3, "build failed with exit code 1");
+    tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+
+    let sent = mock.sent_messages.lock().unwrap().clone();
+    assert!(
+        sent.iter()
+            .any(|m| m["text"].as_str().unwrap_or("").contains("Step 1/3 done")),
+        "Step 1 done should arrive"
+    );
+    assert!(
+        sent.iter().any(|m| {
+            let t = m["text"].as_str().unwrap_or("");
+            t.contains("Step 2/3 done") && t.contains("Step 3/3 failed")
+        }),
+        "Failure 1s after Step 1 must bypass 5s limiter and include queued Step 2 + Step 3 failure: {:?}",
+        sent
+    );
+}
+
+// D3: Plain-text status queries match intent case/punctuation-insensitively and never create a task
+#[tokio::test]
+async fn test_d3_plain_text_status_queries_never_create_task() {
+    use ruby_remote::telegram::is_plain_text_status_query;
+
+    for q in [
+        "where are we?",
+        "WHERE",
+        "till where!",
+        "How far...",
+        "Progress?",
+        "STATUS",
+        "update!",
+        "Kya hua??",
+    ] {
+        assert!(
+            is_plain_text_status_query(q),
+            "Should match status query: {q}"
+        );
+    }
+    assert!(!is_plain_text_status_query("create a new rust module"));
+}
+
+// D4: /do is removed from /help and replies "not available remotely yet"
+#[tokio::test]
+async fn test_d4_do_command_removed_from_help_and_replies_not_available() {
+    let mock = MockTelegramServer::start().await;
+    let temp_dir = tempfile::tempdir().unwrap();
+    let audit_file = temp_dir.path().join("audit.log");
+    let client = Arc::new(TelegramClient::with_base_url(
+        "MOCK_BOT_TOKEN".to_string(),
+        mock.base_url.clone(),
+    ));
+    let config = Arc::new(Mutex::new(RemoteConfig {
+        enabled: true,
+        paired_user_id: Some(777),
+        allowed_roots: vec![],
+        ..Default::default()
+    }));
+    let adapter = TelegramAdapter::with_components(
+        client,
+        config,
+        PairingManager::new(),
+        TaskManager::new(),
+        ConfirmationManager::new(),
+        AuditLogger::new(audit_file),
+    );
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+
+    adapter
+        .process_update(
+            serde_json::json!({
+                "update_id": 100,
+                "message": { "message_id": 1, "from": { "id": 777 }, "chat": { "id": 777, "type": "private" }, "date": now_secs, "text": "/help" }
+            }),
+            now_secs,
+        )
+        .await
+        .unwrap();
+    adapter
+        .process_update(
+            serde_json::json!({
+                "update_id": 101,
+                "message": { "message_id": 2, "from": { "id": 777 }, "chat": { "id": 777, "type": "private" }, "date": now_secs, "text": "/do open notepad" }
+            }),
+            now_secs,
+        )
+        .await
+        .unwrap();
+
+    let sent = mock.sent_messages.lock().unwrap().clone();
+    let help_msg = sent[0]["text"].as_str().unwrap();
+    assert!(
+        !help_msg.contains("/do "),
+        "/help must not list /do: {help_msg}"
+    );
+    assert_eq!(
+        sent[1]["text"].as_str().unwrap(),
+        "not available remotely yet"
+    );
 }

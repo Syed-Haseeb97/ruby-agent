@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State, Window};
+use tauri::{AppHandle, Emitter, Manager, State, Window};
 use windows::Win32::{
     Foundation::HWND,
     UI::WindowsAndMessaging::{GetWindowLongW, SetWindowLongW, GWL_EXSTYLE, WS_EX_TRANSPARENT},
@@ -1149,6 +1149,313 @@ pub fn check_and_format_freellmapi_notice(served_backend: &str) -> Option<&'stat
     }
 }
 
+// ─── A2: Debug Screenshot Toggle ─────────────────────────────────────────────
+
+/// Clears or restores WDA_EXCLUDEFROMCAPTURE on the orb window.
+/// Default: OFF (orb is excluded). When `allow` = true, the orb can be screenshotted.
+/// UNVERIFIED-ON-DEVICE: requires a live Windows session.
+#[tauri::command]
+pub fn set_allow_screenshots(app: AppHandle, allow: bool) -> Result<(), String> {
+    let window = app
+        .get_webview_window("orb")
+        .ok_or("orb window not found")?;
+    crate::set_window_display_affinity_live(&window.as_ref().window(), allow);
+    Ok(())
+}
+
+// ─── A3: Orb Size Setting ─────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub enum OrbSizePreset {
+    Small,  // 56 × 56 logical px
+    Medium, // 72 × 72 logical px (default)
+    Large,  // 104 × 104 logical px
+}
+
+impl OrbSizePreset {
+    pub fn logical_px(self) -> u32 {
+        match self {
+            OrbSizePreset::Small => 56,
+            OrbSizePreset::Medium => 72,
+            OrbSizePreset::Large => 104,
+        }
+    }
+}
+
+/// Resizes the orb window to the given preset.
+/// UNVERIFIED-ON-DEVICE: DPI scaling must be tested on a physical display.
+#[tauri::command]
+pub fn set_orb_size(app: AppHandle, preset: OrbSizePreset) -> Result<u32, String> {
+    let window = app
+        .get_webview_window("orb")
+        .ok_or("orb window not found")?;
+    let px = preset.logical_px();
+    window
+        .set_size(tauri::Size::Logical(tauri::LogicalSize {
+            width: px as f64,
+            height: px as f64,
+        }))
+        .map_err(|e| format!("set_size failed: {e}"))?;
+    let _ = app.emit("orb_size_changed", serde_json::json!({ "size": px }));
+    Ok(px)
+}
+
+// ─── A4: Drag + Snap to Corner ───────────────────────────────────────────────
+
+/// Gets the work area of the monitor that contains the given point, using Win32 MonitorFromPoint.
+/// Falls back to the primary monitor work area on failure.
+/// UNVERIFIED-ON-DEVICE.
+#[cfg(windows)]
+fn get_work_area_for_point(x: i32, y: i32) -> crate::WorkArea {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+
+    unsafe {
+        let pt = POINT { x, y };
+        let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            crate::WorkArea {
+                left: mi.rcWork.left,
+                top: mi.rcWork.top,
+                right: mi.rcWork.right,
+                bottom: mi.rcWork.bottom,
+            }
+        } else {
+            // Fallback to primary
+            crate::WorkArea {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1040,
+            }
+        }
+    }
+}
+
+/// Moves the orb window to physical coordinates `(x, y)` using `set_position`
+/// without activating the window or stealing focus.
+/// UNVERIFIED-ON-DEVICE.
+#[tauri::command]
+pub fn move_orb_window(app: AppHandle, x: i32, y: i32) -> Result<(), String> {
+    let window = app
+        .get_webview_window("orb")
+        .ok_or("orb window not found")?;
+    window
+        .set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }))
+        .map_err(|e| format!("set_position failed: {e}"))?;
+    Ok(())
+}
+
+/// Toggles the main console window visibility on a clean orb click (<4 px movement).
+/// UNVERIFIED-ON-DEVICE.
+#[tauri::command]
+pub fn toggle_console_window(app: AppHandle) -> Result<bool, String> {
+    let win = app
+        .get_webview_window("main")
+        .or_else(|| app.get_webview_window("console"))
+        .ok_or("console window not found")?;
+    let visible = win.is_visible().unwrap_or(false);
+    if visible {
+        win.hide().map_err(|e| e.to_string())?;
+        Ok(false)
+    } else {
+        win.show().map_err(|e| e.to_string())?;
+        let _ = win.set_focus();
+        Ok(true)
+    }
+}
+
+/// Called when user releases the orb after dragging. Computes the nearest corner
+/// on the monitor's work area (with 16px margin, respecting taskbar & DPI),
+/// animates smoothly over ~200ms ease-out (no bounce/pulse) via `set_position`,
+/// and persists the chosen corner + monitor name to `config.json`.
+/// UNVERIFIED-ON-DEVICE: focus-stealing behavior must be verified live.
+#[tauri::command]
+pub async fn finish_orb_drag(
+    app: AppHandle,
+    drag_x: i32,
+    drag_y: i32,
+) -> Result<serde_json::Value, String> {
+    let window = app
+        .get_webview_window("orb")
+        .ok_or("orb window not found")?;
+    let pos = window.outer_position().map_err(|e| e.to_string())?;
+    let size = window.outer_size().map_err(|e| e.to_string())?;
+
+    let orb_x = pos.x;
+    let orb_y = pos.y;
+    let orb_w = size.width as i32;
+    let orb_h = size.height as i32;
+
+    let scale_factor = window.scale_factor().unwrap_or(1.0);
+    let margin_phys = (16.0 * scale_factor).round() as i32;
+
+    #[cfg(windows)]
+    let work = get_work_area_for_point(drag_x, drag_y);
+
+    #[cfg(not(windows))]
+    let work = crate::WorkArea {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1040,
+    };
+
+    let (corner, snap_x, snap_y) =
+        crate::snap_corner_position(orb_x, orb_y, orb_w, orb_h, work, margin_phys);
+
+    // ~200ms cubic ease-out animation (12 steps * ~16ms) with zero bounce/pulse
+    let steps = 12;
+    for i in 1..=steps {
+        let t = i as f64 / steps as f64;
+        let ease = 1.0 - (1.0 - t).powi(3);
+        let cur_x = (orb_x as f64 + (snap_x - orb_x) as f64 * ease).round() as i32;
+        let cur_y = (orb_y as f64 + (snap_y - orb_y) as f64 * ease).round() as i32;
+        let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition {
+            x: cur_x,
+            y: cur_y,
+        }));
+        if i < steps {
+            tokio::time::sleep(std::time::Duration::from_millis(16)).await;
+        }
+    }
+
+    // Persist corner + monitor identifier
+    let monitor_id = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .and_then(|m| m.name().map(|n| n.to_string()));
+    if let Ok(mut cfg) = get_app_config() {
+        cfg.orb_corner = Some(corner);
+        cfg.orb_monitor = monitor_id.clone();
+        let paths = ruby_config::RubyPaths::resolve();
+        let config_path = paths
+            .workspace_dir
+            .parent()
+            .unwrap_or(std::path::Path::new("."))
+            .join("config.json");
+        if let Ok(json) = serde_json::to_string_pretty(&cfg) {
+            let _ = std::fs::write(&config_path, json);
+        }
+    }
+
+    tracing::info!(corner = ?corner, snap_x, snap_y, monitor = ?monitor_id, "orb_snapped_to_corner");
+
+    Ok(serde_json::json!({
+        "corner": corner,
+        "x": snap_x,
+        "y": snap_y,
+        "monitor": monitor_id,
+    }))
+}
+
+// ─── A5/A6: Orb Preview (force state for 5 s, test voice) ───────────────────
+
+/// Forces the orb to a specific state/emotion for 5 seconds for visual verification.
+/// Does NOT make any AI call. After 5 s the orb returns to Idle/Neutral.
+/// UNVERIFIED-ON-DEVICE.
+#[tauri::command]
+pub async fn force_orb_preview_state(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    operational: OperationalState,
+    emotion: Emotion,
+) -> Result<(), String> {
+    {
+        let mut orb = state.orb_state.lock().unwrap();
+        orb.operational = operational;
+        orb.emotion = emotion;
+        orb.thinking_spin_active = operational == OperationalState::Thinking;
+        orb.speaking_active = operational == OperationalState::Speaking;
+        let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+    }
+
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+
+    {
+        let mut orb = state.orb_state.lock().unwrap();
+        orb.operational = OperationalState::Idle;
+        orb.emotion = Emotion::Neutral;
+        orb.thinking_spin_active = false;
+        orb.speaking_active = false;
+        let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+    }
+
+    Ok(())
+}
+
+/// Runs a full TTS test: selects engine → synthesizes fixed text → plays audio → returns log.
+/// UNVERIFIED-ON-DEVICE: audio output requires a physical speaker.
+#[tauri::command]
+pub async fn test_voice_pipeline(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    let test_text = "Hello, I am Ruby. This is a voice test.";
+    let mut log_steps: Vec<String> = Vec::new();
+
+    // 1. Find the first available TTS engine
+    let engine_name = {
+        let engines = &state.tts_chain.engines;
+        if engines.is_empty() {
+            return Err("TTS chain is empty — no engines configured".to_string());
+        }
+        log_steps.push(format!("Engine selected: {}", engines[0].engine_name()));
+        engines[0].engine_name().to_string()
+    };
+
+    // 2. Synthesize
+    let cancel = state.tts_playback.cancel_token();
+    let (wav_bytes, used_engine) = match state.tts_chain.synthesize(test_text, None, &cancel).await
+    {
+        Ok((bytes, used_engine)) => {
+            log_steps.push(format!(
+                "Synthesized {} bytes via '{}'",
+                bytes.len(),
+                used_engine
+            ));
+            (bytes, used_engine.to_string())
+        }
+        Err(e) => {
+            let msg = format!("Synthesis failed: {e}");
+            log_steps.push(msg.clone());
+            let _ = app.emit("test_voice_error", &serde_json::json!({"error": msg}));
+            return Err(msg);
+        }
+    };
+
+    // 3. Play via rodio sink with explicit per-stage diagnostics
+    log_steps.push("Opening audio sink...".to_string());
+    match state.tts_playback.play_with_diagnostics(&wav_bytes).await {
+        Ok(mut stages) => {
+            log_steps.append(&mut stages);
+        }
+        Err(e) => {
+            let msg = format!("Playback failed: {e}");
+            log_steps.push(msg.clone());
+            let _ = app.emit("test_voice_error", &serde_json::json!({"error": msg}));
+            return Err(msg);
+        }
+    }
+
+    Ok(serde_json::json!({
+        "engine": used_engine,
+        "default_engine": engine_name,
+        "bytes_synthesized": wav_bytes.len(),
+        "steps": log_steps,
+        "note": "UNVERIFIED-ON-DEVICE: audio output requires a physical speaker"
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1421,6 +1728,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_orb_size() -> String {
+    "Medium".to_string()
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct AppConfigPayload {
     pub allowed_roots: Vec<String>,
@@ -1444,6 +1755,12 @@ pub struct AppConfigPayload {
     pub computer_use_primary_model: String,
     #[serde(default = "default_computer_use_fallback_model")]
     pub computer_use_fallback_model: String,
+    #[serde(default = "default_orb_size")]
+    pub orb_size: String,
+    #[serde(default)]
+    pub orb_corner: Option<crate::SnapCorner>,
+    #[serde(default)]
+    pub orb_monitor: Option<String>,
 }
 
 pub type AppConfig = AppConfigPayload;
@@ -1468,6 +1785,9 @@ impl Default for AppConfigPayload {
             auto_rollback_on_failure: true,
             computer_use_primary_model: default_computer_use_primary_model(),
             computer_use_fallback_model: default_computer_use_fallback_model(),
+            orb_size: default_orb_size(),
+            orb_corner: Some(crate::SnapCorner::BottomRight),
+            orb_monitor: None,
         }
     }
 }

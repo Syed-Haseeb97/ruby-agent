@@ -8,8 +8,10 @@ use tauri::{Emitter, Manager, Window};
 use windows::Win32::{
     Foundation::HWND,
     Graphics::Dwm::{
-        DwmSetWindowAttribute, DWMNCRENDERINGPOLICY, DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY,
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMNCRENDERINGPOLICY,
+        DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
     },
+    UI::Controls::MARGINS,
     UI::WindowsAndMessaging::{
         GetWindowLongW, SetWindowDisplayAffinity, SetWindowLongW, GWL_EXSTYLE,
         WINDOW_DISPLAY_AFFINITY, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
@@ -60,20 +62,36 @@ pub struct SequencedOrbEvent {
     pub state: OrbVisualState,
 }
 
+/// Corner preference constant: DWMWCP_DONOTROUND = 1
+const DWMWCP_DONOTROUND: u32 = 1;
+
+/// Configures the orb window for full per-pixel transparency, no frame, no border, no shadow,
+/// no rounded corners, excluded from Alt+Tab and taskbar, non-activating.
+///
+/// Root cause of white box (A1):
+///   - WebView2 background defaults to opaque white. Tauri `transparent: true` sets the
+///     WebView2Controller background via ICoreWebView2Controller::put_DefaultBackgroundColor
+///     but only if the window is composited. DWMNCRP_DISABLED alone is insufficient.
+///   - DWMWA_WINDOW_CORNER_PREFERENCE must be set to DWMWCP_DONOTROUND so Windows 11
+///     does not clip the transparent region with rounded borders.
+///   - DwmExtendFrameIntoClientArea with all margins = -1 enables per-pixel alpha blending.
+///
+/// UNVERIFIED-ON-DEVICE: visual result requires a live Windows session with DWM active.
 pub fn configure_orb_window_win32(window: &Window) {
     if let Ok(hwnd_val) = window.hwnd() {
         let hwnd = HWND(hwnd_val.0 as *mut _);
         unsafe {
-            // Apply WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, and strictly CLEAR WS_EX_APPWINDOW
+            // 1. Window style: TOOLWINDOW (no Alt+Tab) | NOACTIVATE | LAYERED; clear APPWINDOW
             let current_ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
             let target_ex = (current_ex & !(WS_EX_APPWINDOW.0 as i32))
                 | (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_LAYERED.0) as i32;
             SetWindowLongW(hwnd, GWL_EXSTYLE, target_ex);
 
-            // Exclude from captures using WDA_EXCLUDEFROMCAPTURE (0x00000011)
-            let _ = SetWindowDisplayAffinity(hwnd, WINDOW_DISPLAY_AFFINITY(0x00000011));
+            // 2. Exclude from screen captures (WDA_EXCLUDEFROMCAPTURE = 0x11)
+            //    Default: ON. Settings toggle calls set_window_display_affinity_live().
+            let _ = SetWindowDisplayAffinity(hwnd, WINDOW_DISPLAY_AFFINITY(0x11));
 
-            // Disable DWM non-client rendering policy to ensure zero shadow
+            // 3. Disable DWM non-client rendering (removes all shadow/border chrome)
             let disable_nc: DWMNCRENDERINGPOLICY = DWMNCRP_DISABLED;
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -81,6 +99,169 @@ pub fn configure_orb_window_win32(window: &Window) {
                 &disable_nc as *const _ as *const _,
                 std::mem::size_of::<DWMNCRENDERINGPOLICY>() as u32,
             );
+
+            // 4. Disable rounded corners (Windows 11) - prevents clipping of transparent area
+            let no_round: u32 = DWMWCP_DONOTROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &no_round as *const _ as *const _,
+                std::mem::size_of::<u32>() as u32,
+            );
+
+            // 5. Extend DWM frame into client area (all margins = -1) for per-pixel alpha.
+            //    This is the critical fix: without it WebView2 compositing doesn't blend alpha.
+            let margins = MARGINS {
+                cxLeftWidth: -1,
+                cxRightWidth: -1,
+                cyTopHeight: -1,
+                cyBottomHeight: -1,
+            };
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        }
+
+        tracing::info!(
+            transparent = true,
+            decorations = false,
+            shadow = false,
+            skip_taskbar = true,
+            dwm_nc_disabled = true,
+            dwm_corner_donotround = true,
+            dwm_frame_extended = true,
+            wda_exclude_from_capture = true,
+            "orb_window_win32_configured"
+        );
+    }
+}
+
+/// Updates the window display affinity live (for the debug screenshot toggle).
+/// affinity=0 → normal (screenshottable); affinity=0x11 → excluded from capture.
+pub fn set_window_display_affinity_live(window: &Window, allow_screenshots: bool) {
+    if let Ok(hwnd_val) = window.hwnd() {
+        let hwnd = HWND(hwnd_val.0 as *mut _);
+        let affinity: u32 = if allow_screenshots { 0x00 } else { 0x11 };
+        unsafe {
+            let _ = SetWindowDisplayAffinity(hwnd, WINDOW_DISPLAY_AFFINITY(affinity));
+        }
+        tracing::info!(allow_screenshots, "orb_capture_affinity_updated");
+    }
+}
+
+/// Snap corner enum for drag+snap logic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SnapCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+/// Work-area bounds for a monitor (logical pixels, DPI-independent on Windows).
+#[derive(Debug, Clone, Copy)]
+pub struct WorkArea {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+/// Computes which corner is nearest to `(orb_x, orb_y)` within `work_area`,
+/// then returns the final orb position (top-left of the window) with `margin` pixels inset.
+/// Pure function: no Win32 calls, fully unit-testable.
+pub fn snap_corner_position(
+    orb_x: i32,
+    orb_y: i32,
+    orb_w: i32,
+    orb_h: i32,
+    work: WorkArea,
+    margin: i32,
+) -> (SnapCorner, i32, i32) {
+    let orb_cx = orb_x + orb_w / 2;
+    let orb_cy = orb_y + orb_h / 2;
+
+    let work_cx = (work.left + work.right) / 2;
+    let work_cy = (work.top + work.bottom) / 2;
+
+    let corner = match (orb_cx < work_cx, orb_cy < work_cy) {
+        (true, true) => SnapCorner::TopLeft,
+        (false, true) => SnapCorner::TopRight,
+        (true, false) => SnapCorner::BottomLeft,
+        (false, false) => SnapCorner::BottomRight,
+    };
+
+    let (snap_x, snap_y) = match corner {
+        SnapCorner::TopLeft => (work.left + margin, work.top + margin),
+        SnapCorner::TopRight => (work.right - orb_w - margin, work.top + margin),
+        SnapCorner::BottomLeft => (work.left + margin, work.bottom - orb_h - margin),
+        SnapCorner::BottomRight => (work.right - orb_w - margin, work.bottom - orb_h - margin),
+    };
+
+    (corner, snap_x, snap_y)
+}
+
+/// Returns true if the current Windows foreground window is Ruby's own console window (B3).
+pub fn is_foreground_ruby_console(console_hwnd: &std::sync::atomic::AtomicIsize) -> bool {
+    let target = console_hwnd.load(Ordering::SeqCst);
+    if target == 0 {
+        return false;
+    }
+    #[cfg(windows)]
+    unsafe {
+        let fg = windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow();
+        (fg.0 as isize) == target
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Finishes dictation and either routes the transcript to Ruby's console chat (B3)
+/// when Ruby's console is focused, or pastes/types it into the active external app.
+/// Any failure is logged and emitted visibly to both orb and console (B4).
+async fn handle_dictation_finish(
+    dictation_engine: &SystemDictationEngine,
+    app_handle: &tauri::AppHandle,
+    console_hwnd: &std::sync::atomic::AtomicIsize,
+) {
+    let target_proc = ruby_platform::elevation_check::get_foreground_process_name();
+    let in_ruby_console = is_foreground_ruby_console(console_hwnd);
+    let paste_into_target = !in_ruby_console;
+
+    match dictation_engine
+        .finish_and_route(target_proc, paste_into_target)
+        .await
+    {
+        Ok((_budget, transcript)) => {
+            if in_ruby_console && !transcript.trim().is_empty() {
+                tracing::info!(len = transcript.len(), "dictation_routed_to_console_chat");
+                let _ = app_handle.emit(
+                    "dictation_chat_message",
+                    serde_json::json!({ "text": transcript }),
+                );
+            }
+            if let Some(backend) = dictation_engine.last_served_backend() {
+                if backend.starts_with("freellmapi") {
+                    let _ = app_handle.emit("console_notice", "served via FreeLLMAPI");
+                    let _ = app_handle.emit("toast_notification", "served via FreeLLMAPI");
+                }
+            }
+        }
+        Err(ruby_dictation::DictationError::Insertion(ref s))
+            if s.contains("ElevatedTargetBlocked") =>
+        {
+            let msg = "Target window is elevated (Administrator). Run Ruby as Administrator to dictate into elevated prompts.";
+            tracing::warn!("dictation_elevated_target_blocked");
+            let _ = app_handle.emit("dictation_error", serde_json::json!({ "message": msg }));
+            let _ = app_handle.emit("console_notice", msg);
+            let _ = app_handle.emit("toast_notification", msg);
+        }
+        Err(e) => {
+            let msg = format!("Dictation error: {e}");
+            tracing::error!(error = %e, "dictation_pipeline_failed");
+            let _ = app_handle.emit("dictation_error", serde_json::json!({ "message": msg }));
+            let _ = app_handle.emit("console_notice", &msg);
+            let _ = app_handle.emit("toast_notification", &msg);
         }
     }
 }
@@ -281,7 +462,14 @@ pub fn run() {
         commands::set_provider_enabled,
         commands::add_custom_provider,
         commands::remove_custom_provider,
-        commands::test_provider
+        commands::test_provider,
+        commands::set_allow_screenshots,
+        commands::set_orb_size,
+        commands::move_orb_window,
+        commands::finish_orb_drag,
+        commands::toggle_console_window,
+        commands::force_orb_preview_state,
+        commands::test_voice_pipeline
     ]);
 
     #[cfg(not(feature = "test-capture"))]
@@ -328,7 +516,14 @@ pub fn run() {
         commands::set_provider_enabled,
         commands::add_custom_provider,
         commands::remove_custom_provider,
-        commands::test_provider
+        commands::test_provider,
+        commands::set_allow_screenshots,
+        commands::set_orb_size,
+        commands::move_orb_window,
+        commands::finish_orb_drag,
+        commands::toggle_console_window,
+        commands::force_orb_preview_state,
+        commands::test_voice_pipeline
     ]);
 
     let remote_adapter_bg = Arc::clone(&remote_adapter);
@@ -371,11 +566,79 @@ pub fn run() {
 
     builder
         .setup(move |app| {
+            let app_cfg = commands::get_app_config().unwrap_or_default();
             if let Some(orb_win) = app.get_webview_window("orb") {
+                // Set WebView2 DefaultBackgroundColor to fully transparent (A=0)
+                let bg_res = orb_win.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+                tracing::info!(webview_bg_transparent = bg_res.is_ok(), "orb_webview_bg_configured");
+
                 configure_orb_window_win32(&orb_win.as_ref().window());
+
+                // Apply saved orb_size (A3: S=56, M=72, L=104)
+                let size_px = match app_cfg.orb_size.as_str() {
+                    "Small" => 56,
+                    "Large" => 104,
+                    _ => 72,
+                };
+                let _ = orb_win.set_size(tauri::Size::Logical(tauri::LogicalSize {
+                    width: size_px as f64,
+                    height: size_px as f64,
+                }));
+
+                // Restore saved corner & monitor, or re-snap if monitor layout changed (A4)
+                let scale = orb_win.scale_factor().unwrap_or(1.0);
+                let phys_sz = (size_px as f64 * scale).round() as i32;
+                let margin_phys = (16.0 * scale).round() as i32;
+                let monitors = orb_win.available_monitors().unwrap_or_default();
+                let target_mon = app_cfg
+                    .orb_monitor
+                    .as_ref()
+                    .and_then(|saved| {
+                        monitors
+                            .iter()
+                            .find(|m| m.name().map(|n| n == saved).unwrap_or(false))
+                    })
+                    .or_else(|| orb_win.primary_monitor().ok().flatten().as_ref().and_then(|pm| {
+                        monitors.iter().find(|m| m.position() == pm.position())
+                    }))
+                    .or_else(|| monitors.first());
+                if let Some(mon) = target_mon {
+                    let wa = mon.work_area();
+                    let work = WorkArea {
+                        left: wa.position.x,
+                        top: wa.position.y,
+                        right: wa.position.x + wa.size.width as i32,
+                        bottom: wa.position.y + wa.size.height as i32,
+                    };
+                    let corner = app_cfg.orb_corner.unwrap_or(SnapCorner::BottomRight);
+                    let (sx, sy) = match corner {
+                        SnapCorner::TopLeft => (work.left + margin_phys, work.top + margin_phys),
+                        SnapCorner::TopRight => (work.right - phys_sz - margin_phys, work.top + margin_phys),
+                        SnapCorner::BottomLeft => (work.left + margin_phys, work.bottom - phys_sz - margin_phys),
+                        SnapCorner::BottomRight => (work.right - phys_sz - margin_phys, work.bottom - phys_sz - margin_phys),
+                    };
+                    let _ = orb_win.set_position(tauri::Position::Physical(tauri::PhysicalPosition {
+                        x: sx,
+                        y: sy,
+                    }));
+                    tracing::info!(
+                        orb_size = size_px,
+                        orb_corner = ?corner,
+                        orb_monitor = ?mon.name(),
+                        allow_screenshots = app_cfg.allow_screenshots,
+                        "orb_startup_effective_config"
+                    );
+                }
+
+                if app_cfg.allow_screenshots {
+                    set_window_display_affinity_live(&orb_win.as_ref().window(), true);
+                }
             }
+
+            let console_hwnd_val = Arc::new(std::sync::atomic::AtomicIsize::new(0));
             if let Some(console_win) = app.get_webview_window("console").or_else(|| app.get_webview_window("main")) {
                 if let Ok(hwnd_val) = console_win.as_ref().window().hwnd() {
+                    console_hwnd_val.store(hwnd_val.0 as isize, Ordering::SeqCst);
                     let hwnd = HWND(hwnd_val.0 as *mut _);
                     unsafe {
                         let _ = SetWindowDisplayAffinity(hwnd, WINDOW_DISPLAY_AFFINITY(0x00000011));
@@ -405,6 +668,7 @@ pub fn run() {
             let seq_counter_thread = Arc::clone(&seq_counter_setup);
             let orb_state_thread = Arc::clone(&orb_state_setup);
             let provider_chain_thread = Arc::clone(&provider_chain_setup);
+            let console_hwnd_thread = Arc::clone(&console_hwnd_val);
 
             std::thread::spawn(move || {
                 let kill_switch = Arc::new(AtomicBool::new(false));
@@ -421,6 +685,7 @@ pub fn run() {
                         let op_str = dict_state.to_orb_operational_label();
                         let op = match op_str {
                             "Listening" => OperationalState::Listening,
+                            "Transcribing" => OperationalState::Transcribing,
                             "Thinking" => OperationalState::Thinking,
                             "Speaking" => OperationalState::Speaking,
                             "Error" => OperationalState::Error,
@@ -429,6 +694,7 @@ pub fn run() {
                         let seq = seq_counter_cb.fetch_add(1, Ordering::SeqCst) + 1;
                         let mut orb = orb_state_cb.lock().unwrap();
                         orb.operational = op;
+                        orb.thinking_spin_active = op == OperationalState::Thinking;
                         let payload = SequencedOrbEvent { seq, state: *orb };
                         let _ = app_handle_cb.emit("orb_state_changed", payload);
                     })),
@@ -456,55 +722,23 @@ pub fn run() {
                                     let _ = dictation_engine.commit_pre_roll().await;
                                 }
                                 HotKeyAction::HoldReleased { .. } => {
-                                    let target_proc =
-                                        ruby_platform::elevation_check::get_foreground_process_name();
-                                    let res = dictation_engine.finish_and_insert(target_proc).await;
-                                    if res.is_ok() {
-                                        if let Some(backend) = dictation_engine.last_served_backend() {
-                                            if backend.starts_with("freellmapi") {
-                                                let _ = app_handle
-                                                    .emit("console_notice", "served via FreeLLMAPI");
-                                                let _ = app_handle.emit(
-                                                    "toast_notification",
-                                                    "served via FreeLLMAPI",
-                                                );
-                                            }
-                                        }
-                                    } else if let Err(ruby_dictation::DictationError::Insertion(
-                                        ref s,
-                                    )) = res
-                                    {
-                                        if s.contains("ElevatedTargetBlocked") {
-                                            let _ = app_handle.emit("toast_notification", "Target window is elevated (Administrator). Run Ruby as Administrator to dictate into elevated prompts.");
-                                        }
-                                    }
+                                    handle_dictation_finish(
+                                        &dictation_engine,
+                                        &app_handle,
+                                        &console_hwnd_thread,
+                                    )
+                                    .await;
                                 }
                                 HotKeyAction::DoubleTapToggled { active } => {
                                     if active {
                                         let _ = dictation_engine.start_recording().await;
                                     } else {
-                                        let target_proc =
-                                            ruby_platform::elevation_check::get_foreground_process_name();
-                                        let res = dictation_engine.finish_and_insert(target_proc).await;
-                                        if res.is_ok() {
-                                            if let Some(backend) = dictation_engine.last_served_backend() {
-                                                if backend.starts_with("freellmapi") {
-                                                    let _ = app_handle
-                                                        .emit("console_notice", "served via FreeLLMAPI");
-                                                    let _ = app_handle.emit(
-                                                        "toast_notification",
-                                                        "served via FreeLLMAPI",
-                                                    );
-                                                }
-                                            }
-                                        } else if let Err(ruby_dictation::DictationError::Insertion(
-                                            ref s,
-                                        )) = res
-                                        {
-                                            if s.contains("ElevatedTargetBlocked") {
-                                                let _ = app_handle.emit("toast_notification", "Target window is elevated (Administrator). Run Ruby as Administrator to dictate into elevated prompts.");
-                                            }
-                                        }
+                                        handle_dictation_finish(
+                                            &dictation_engine,
+                                            &app_handle,
+                                            &console_hwnd_thread,
+                                        )
+                                        .await;
                                     }
                                 }
                                 HotKeyAction::Cancelled => {
@@ -565,4 +799,118 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running ruby application");
+}
+
+#[cfg(test)]
+mod snap_tests {
+    use super::*;
+
+    fn wa(left: i32, top: i32, right: i32, bottom: i32) -> WorkArea {
+        WorkArea {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn test_snap_top_left() {
+        let (corner, x, y) = snap_corner_position(10, 10, 72, 72, wa(0, 0, 1920, 1040), 16);
+        assert_eq!(corner, SnapCorner::TopLeft);
+        assert_eq!(x, 16);
+        assert_eq!(y, 16);
+    }
+
+    #[test]
+    fn test_snap_top_right() {
+        let (corner, x, y) = snap_corner_position(1800, 10, 72, 72, wa(0, 0, 1920, 1040), 16);
+        assert_eq!(corner, SnapCorner::TopRight);
+        assert_eq!(x, 1920 - 72 - 16);
+        assert_eq!(y, 16);
+    }
+
+    #[test]
+    fn test_snap_bottom_left() {
+        let (corner, x, y) = snap_corner_position(10, 1000, 72, 72, wa(0, 0, 1920, 1040), 16);
+        assert_eq!(corner, SnapCorner::BottomLeft);
+        assert_eq!(x, 16);
+        assert_eq!(y, 1040 - 72 - 16);
+    }
+
+    #[test]
+    fn test_snap_bottom_right() {
+        let (corner, x, y) = snap_corner_position(1800, 1000, 72, 72, wa(0, 0, 1920, 1040), 16);
+        assert_eq!(corner, SnapCorner::BottomRight);
+        assert_eq!(x, 1920 - 72 - 16);
+        assert_eq!(y, 1040 - 72 - 16);
+    }
+
+    #[test]
+    fn test_snap_negative_coordinates() {
+        let (corner, x, y) = snap_corner_position(-1850, 20, 72, 72, wa(-1920, 0, 0, 1080), 16);
+        assert_eq!(corner, SnapCorner::TopLeft);
+        assert_eq!(x, -1920 + 16);
+        assert_eq!(y, 16);
+    }
+
+    #[test]
+    fn test_snap_taskbar_on_right() {
+        let (corner, x, y) = snap_corner_position(1800, 20, 72, 72, wa(0, 0, 1840, 1080), 16);
+        assert_eq!(corner, SnapCorner::TopRight);
+        assert_eq!(x, 1840 - 72 - 16);
+        assert_eq!(y, 16);
+    }
+
+    #[test]
+    fn test_snap_taskbar_on_top() {
+        let (corner, x, y) = snap_corner_position(100, 50, 72, 72, wa(0, 40, 1920, 1080), 16);
+        assert_eq!(corner, SnapCorner::TopLeft);
+        assert_eq!(x, 16);
+        assert_eq!(y, 40 + 16);
+    }
+
+    #[test]
+    fn test_snap_taskbar_on_left() {
+        let (corner, x, y) = snap_corner_position(100, 900, 72, 72, wa(80, 0, 1920, 1080), 16);
+        assert_eq!(corner, SnapCorner::BottomLeft);
+        assert_eq!(x, 80 + 16);
+        assert_eq!(y, 1080 - 72 - 16);
+    }
+
+    #[test]
+    fn test_snap_taskbar_on_bottom() {
+        let (corner, x, y) = snap_corner_position(1750, 950, 72, 72, wa(0, 0, 1920, 1032), 16);
+        assert_eq!(corner, SnapCorner::BottomRight);
+        assert_eq!(x, 1920 - 72 - 16);
+        assert_eq!(y, 1032 - 72 - 16);
+    }
+
+    #[test]
+    fn test_snap_secondary_monitor_right_high_dpi() {
+        let (corner, x, y) = snap_corner_position(4200, 1300, 90, 90, wa(1920, 0, 4480, 1390), 20);
+        assert_eq!(corner, SnapCorner::BottomRight);
+        assert_eq!(x, 4480 - 90 - 20);
+        assert_eq!(y, 1390 - 90 - 20);
+    }
+
+    #[test]
+    fn test_tauri_conf_orb_flags() {
+        let conf_str = include_str!("../tauri.conf.json");
+        let val: serde_json::Value = serde_json::from_str(conf_str).expect("valid tauri.conf.json");
+        let windows = val["app"]["windows"].as_array().expect("windows array");
+        let orb = windows
+            .iter()
+            .find(|w| w["label"] == "orb")
+            .expect("orb window config");
+        assert_eq!(orb["transparent"], true);
+        assert_eq!(orb["decorations"], false);
+        assert_eq!(orb["shadow"], false);
+        assert_eq!(orb["skipTaskbar"], true);
+        assert_eq!(orb["width"], 72);
+        assert_eq!(orb["height"], 72);
+        let csp = val["app"]["security"]["csp"].as_str().unwrap_or("");
+        assert!(!csp.contains("fonts.googleapis.com"));
+        assert!(!csp.contains("fonts.gstatic.com"));
+    }
 }

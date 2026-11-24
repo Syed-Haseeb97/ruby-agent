@@ -1121,20 +1121,41 @@ impl ruby_gemini::DictationClient for ProviderChainDictationClient {
     async fn transcribe_and_cleanup(
         &self,
         wav_data: &[u8],
-        prompt_override: Option<&str>,
+        target_process_name: Option<&str>,
     ) -> Result<String, ruby_gemini::GeminiError> {
-        let prompt = prompt_override.unwrap_or(
-            "Transcribe and clean up this dictation audio. Remove filler words, stuttering, and repetitions. Fix punctuation."
+        let app_context = match target_process_name {
+            Some(proc) => format!("Active application: {}", proc),
+            None => "Active application: generic text editor".to_string(),
+        };
+        let prompt = format!(
+            "{}\nTranscribe the speech in this audio clip. Output only the spoken words.",
+            app_context
         );
         // Note: audio_wav_bytes is supplied here. ProviderChain strictly skips any provider where !caps.supports_audio
-        let req = ModelRequest::new_text(prompt).with_audio(wav_data.to_vec());
+        let mut req = ModelRequest::new_text(prompt).with_audio(wav_data.to_vec());
+        req.system_instruction =
+            Some(ruby_gemini::dictation_client::DICTATION_SYSTEM_PROMPT.to_string());
+        req.temperature = Some(0.0);
+
         let resp = self.chain.execute_with_failover(&req).await.map_err(|e| {
             ruby_gemini::GeminiError::Api(format!(
                 "ProviderChain dictation transcription failed: {e}"
             ))
         })?;
 
-        Ok(resp.text)
+        let audio_secs = ruby_gemini::dictation_client::calculate_audio_duration_secs(wav_data);
+        ruby_gemini::dictation_client::sanity_check_transcription(resp.text.trim(), audio_secs)
+            .map_err(|reason| {
+                tracing::warn!(
+                    reason = %reason,
+                    raw_len = resp.text.len(),
+                    audio_secs,
+                    "provider_chain_dictation_sanity_guard_rejected"
+                );
+                ruby_gemini::GeminiError::Api(format!(
+                    "Dictation rejected by sanity guard ({reason})"
+                ))
+            })
     }
 
     fn last_served_backend(&self) -> Option<String> {

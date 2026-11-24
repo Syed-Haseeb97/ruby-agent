@@ -19,6 +19,7 @@ interface Props {
 const COLOR_MAP: Record<string, [string, string]> = {
   Idle: ["#8b5cf6", "#2563eb"],
   Listening: ["#22d3ee", "#2563eb"],
+  Transcribing: ["#38bdf8", "#6366f1"],
   Thinking: ["#a78bfa", "#4f46e5"],
   Speaking: ["#60a5fa", "#7c3aed"],
   Acting: ["#86560D", "#B45309"],
@@ -35,6 +36,7 @@ const COLOR_MAP: Record<string, [string, string]> = {
 const MOOD_EXACT_LIGHTER: Record<string, [string, string]> = {
   Idle: ["#ffffff", "#c6acff"],
   Listening: ["#c6f7ff", "#67ebff"],
+  Transcribing: ["#e0f2fe", "#93c5fd"],
   Thinking: ["#ffffff", "#e8e0ff"],
   Speaking: ["#ffffff", "#b4d6ff"],
   Acting: ["#F6ECD9", "#E8D5B5"],
@@ -48,7 +50,12 @@ const MOOD_EXACT_LIGHTER: Record<string, [string, string]> = {
 };
 
 export function usesBlackCore(state: OrbVisualState): boolean {
-  if (state.operational === "Thinking" || state.operational === "Error" || state.operational === "Acting") {
+  if (
+    state.operational === "Thinking" ||
+    state.operational === "Transcribing" ||
+    state.operational === "Error" ||
+    state.operational === "Acting"
+  ) {
     return false;
   }
   if (state.emotion !== "Neutral") {
@@ -318,6 +325,8 @@ export function renderLiquidOrbFrame(
   const effectiveMood: string =
     state.operational === "Thinking"
       ? "Thinking"
+      : state.operational === "Transcribing"
+      ? "Transcribing"
       : state.operational === "Error"
       ? "Error"
       : state.emotion !== "Neutral"
@@ -436,8 +445,8 @@ export function renderLiquidOrbFrame(
   ctx.stroke();
   ctx.restore();
 
-  // 4. Thinking Faceless Rotating Sphere Meridian Shading
-  if (effectiveMood === "Thinking") {
+  // 4. Thinking / Transcribing Faceless Rotating Sphere Meridian Shading (slow continuous flow, zero pulse/blink)
+  if (effectiveMood === "Thinking" || effectiveMood === "Transcribing") {
     ctx.save();
     const yaw = (spinAngle * Math.PI) / 180;
     const side = Math.sin(yaw);
@@ -512,8 +521,8 @@ export function renderLiquidOrbFrame(
     ctx.restore();
   }
 
-  // 6. Facial Expressions (Thinking is strictly faceless)
-  if (effectiveMood !== "Thinking") {
+  // 6. Facial Expressions (Thinking and Transcribing are strictly faceless)
+  if (effectiveMood !== "Thinking" && effectiveMood !== "Transcribing") {
     const faceRadius = hasCore ? coreRadius * 0.88 : radius;
     drawFace(ctx, cx, cy, faceRadius, t, effectiveMood, state.speaking_active);
   }
@@ -554,9 +563,14 @@ export const LiquidOrbCanvas: React.FC<Props> = ({
       const dt = Math.min(0.05, Math.max(0, nowSec - lastTickRef.current));
       lastTickRef.current = nowSec;
 
-      // Thinking 300 deg/sec yaw spin
-      if (state.operational === "Thinking" && state.thinking_spin_active && dt > 0) {
-        spinAngleRef.current = (spinAngleRef.current + 300.0 * dt) % 360.0;
+      // Thinking / Transcribing: slow continuous 90 deg/sec meridian rotation (never pulsing or blinking)
+      if (
+        (state.operational === "Thinking" ||
+          state.operational === "Transcribing" ||
+          state.thinking_spin_active) &&
+        dt > 0
+      ) {
+        spinAngleRef.current = (spinAngleRef.current + 90.0 * dt) % 360.0;
       }
 
       const t = deterministicTime !== undefined ? deterministicTime : nowSec - startedAtRef.current;

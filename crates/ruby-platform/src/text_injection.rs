@@ -169,8 +169,9 @@ pub fn paste_text_with_clipboard_restore(text: &str) -> Result<(), PlatformError
         // 4. Send Ctrl+V input
         send_ctrl_v();
 
-        // 5. Brief delay to allow target application to consume paste
-        std::thread::sleep(Duration::from_millis(80));
+        // 5. Delay to allow target application (including WebView2/Electron) to consume WM_PASTE
+        //    before restoring the original clipboard (fixes B2 race where 80ms was too short).
+        std::thread::sleep(Duration::from_millis(250));
 
         // 6. Restore ALL previous clipboard formats exactly as they were
         if OpenClipboard(HWND(std::ptr::null_mut())).is_ok() {

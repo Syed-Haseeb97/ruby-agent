@@ -76,7 +76,7 @@ impl DictationState {
         match self {
             DictationState::Idle => "Idle",
             DictationState::Recording => "Listening",
-            DictationState::Processing => "Thinking",
+            DictationState::Processing => "Transcribing",
             DictationState::Inserting => "Speaking",
             DictationState::Error => "Error",
         }
@@ -202,7 +202,7 @@ mod tests {
         );
         assert_eq!(
             DictationState::Processing.to_orb_operational_label(),
-            "Thinking"
+            "Transcribing"
         );
         assert_eq!(
             DictationState::Inserting.to_orb_operational_label(),
