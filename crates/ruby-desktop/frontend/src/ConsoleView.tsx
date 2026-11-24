@@ -70,6 +70,7 @@ export const ConsoleView: React.FC = () => {
   const [inputText, setInputText] = useState("");
   const [isThinking, setIsThinking] = useState(false);
   const [selectedTts, setSelectedTts] = useState("Edge-TTS");
+  const [currentProviderModel, setCurrentProviderModel] = useState("gemini-primary/gemini-3.8-flash");
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // Milestone M4: Computer Use Operator State
@@ -293,6 +294,10 @@ export const ConsoleView: React.FC = () => {
         message: trimmed,
         ttsEngine: selectedTts,
       });
+
+      if (result.served_backend) {
+        setCurrentProviderModel(result.served_backend);
+      }
 
       const assistantMsg: MessageItem = {
         id: `asst-${Date.now()}`,
@@ -628,10 +633,10 @@ export const ConsoleView: React.FC = () => {
               Model Routing
             </div>
             <div style={{ fontSize: "1.125rem", fontWeight: 600, color: "#16181D" }}>
-              gemini-3.8-flash
+              using: {currentProviderModel}
             </div>
             <p style={{ margin: "0.25rem 0 0", color: "#5F626A", fontSize: "0.8125rem" }}>
-              Fallback: 3-flash-preview
+              Failover provider chain active
             </p>
           </div>
 
@@ -802,7 +807,7 @@ export const ConsoleView: React.FC = () => {
                         border: "1px solid #C8C2B5",
                       }}
                     >
-                      {msg.servedBackend.toUpperCase()}
+                      using: {msg.servedBackend}
                     </span>
                   )}
                 </div>

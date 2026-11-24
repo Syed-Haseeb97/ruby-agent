@@ -1,7 +1,12 @@
 //! Fail-closed security boundaries, path traversal prevention, SSRF filtering,
 //! and the ConfirmationBroker for Ruby Assistant.
 
+pub mod approval_mode;
+pub mod browser_policy;
 pub mod computer_policy;
+
+pub use approval_mode::{evaluate_tool_approval, ApprovalMode, ToolActionClass};
+pub use browser_policy::BrowserSafetyPolicy;
 
 use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
 use std::path::{Path, PathBuf};

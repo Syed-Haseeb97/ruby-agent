@@ -623,6 +623,40 @@ pub fn wipe_all_memories(
     wipe_all_memories_core(&*state.memory_store, &conf_mgr, confirmation_code)
 }
 
+pub fn default_computer_use_primary_model() -> String {
+    "gemini-3.8-flash".to_string()
+}
+
+pub fn default_computer_use_fallback_model() -> String {
+    "gemini-3-flash-preview".to_string()
+}
+
+pub fn build_computer_use_model_client(
+    api_key: String,
+    _dry_run: bool,
+) -> ruby_actions::computer_use::GeminiVisionComputerUseModelClient {
+    let (primary, fallback) = get_app_config()
+        .map(|cfg| {
+            (
+                cfg.computer_use_primary_model,
+                cfg.computer_use_fallback_model,
+            )
+        })
+        .unwrap_or_else(|_| {
+            (
+                default_computer_use_primary_model(),
+                default_computer_use_fallback_model(),
+            )
+        });
+
+    ruby_actions::computer_use::GeminiVisionComputerUseModelClient::new(
+        primary,
+        fallback,
+        Some(api_key),
+        false, // dry_run must NEVER enable third-party fallback
+    )
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ComputerUseStatus {
     pub is_acting: bool,
@@ -672,16 +706,8 @@ pub async fn start_computer_use_task(
     };
 
     // 3. Resolve model client. No mock fallback in non-test builds.
-    let model_client: Arc<dyn ruby_actions::computer_use::ComputerUseModelClient> = {
-        Arc::new(
-            ruby_actions::computer_use::GeminiVisionComputerUseModelClient::new(
-                "gemini-2.5-flash",
-                api_key,
-                None,
-                dry_run,
-            ),
-        )
-    };
+    let model_client: Arc<dyn ruby_actions::computer_use::ComputerUseModelClient> =
+        { Arc::new(build_computer_use_model_client(api_key, dry_run)) };
 
     *state.computer_use_active_goal.lock().unwrap() = Some(trimmed.to_string());
 
@@ -810,109 +836,125 @@ pub async fn start_mission_mode(
     goal: String,
     max_steps: Option<usize>,
     max_hours: Option<u64>,
+    dry_run: Option<bool>,
+    client_backend: Option<String>,
 ) -> Result<String, String> {
     let trimmed = goal.trim();
     if trimmed.is_empty() {
         return Err("Mission goal cannot be empty".into());
     }
 
-    // Mission Mode real process execution requires an AgyClient that spawns `agy` argv-only.
-    // In this codebase, only MockAgyClient exists (library + tests only).
-    // In non-test builds, reject with an explicit not-wired error.
-    #[cfg(not(test))]
+    let mission_id = format!(
+        "mission-{}",
+        ruby_policy::UnifiedConfirmationManager::generate_secure_code_6_digits()
+    );
+
+    let ruby_paths = ruby_config::RubyPaths::resolve();
+    let log_dir = ruby_paths
+        .workspace_dir
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .join("logs");
+
+    let allowed_roots = vec![
+        ruby_paths.workspace_dir.clone(),
+        std::path::PathBuf::from("D:\\projects"),
+        std::path::PathBuf::from("D:\\"),
+    ];
+
+    let config = ruby_core::mission::MissionConfig {
+        mission_id: mission_id.clone(),
+        goal: trimmed.to_string(),
+        workspace_root: ruby_paths.workspace_dir.clone(),
+        allowed_roots,
+        max_steps: max_steps.unwrap_or(30),
+        max_wall_clock_seconds: max_hours.unwrap_or(8) * 3600,
+        max_output_bytes_per_step: 102400,
+        dry_run: dry_run.unwrap_or(false),
+        ..Default::default()
+    };
+
+    state.mission_kill_switch.store(false, Ordering::SeqCst);
+    let mut supervisor = ruby_core::mission::MissionSupervisor::new(config, log_dir);
+
+    // Update orb state to Acting
     {
-        let _ = (&app, &state, max_steps, max_hours);
-        Err("Mission Mode is not wired to a live Antigravity CLI process: no real AgyClient (spawning agy argv-only) exists in the codebase (library + tests only).".into())
+        let mut orb = state.orb_state.lock().unwrap();
+        orb.operational = OperationalState::Acting;
+        orb.emotion = Emotion::Neutral;
+        let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
     }
 
-    #[cfg(test)]
-    {
-        let mission_id = format!(
-            "mission-{}",
-            ruby_policy::UnifiedConfirmationManager::generate_secure_code_6_digits()
-        );
+    let _ = app.emit(
+        "mission_started",
+        serde_json::json!({
+            "mission_id": mission_id,
+            "goal": trimmed,
+            "dry_run": dry_run.unwrap_or(false)
+        }),
+    );
 
-        let ruby_paths = ruby_config::RubyPaths::resolve();
-        let log_dir = ruby_paths
-            .workspace_dir
-            .parent()
-            .unwrap_or(std::path::Path::new("."))
-            .join("logs");
+    let summary_ref = Arc::clone(&state.mission_active_summary);
+    let app_clone = app.clone();
+    let state_orb = Arc::clone(&state.orb_state);
+    let seq_counter = Arc::clone(&state.seq_counter);
+    let mission_id_clone = mission_id.clone();
 
-        let allowed_roots = vec![
-            ruby_paths.workspace_dir.clone(),
-            std::path::PathBuf::from("D:\\projects"),
-            std::path::PathBuf::from("D:\\"),
-        ];
-
-        let config = ruby_core::mission::MissionConfig {
-            mission_id: mission_id.clone(),
-            goal: trimmed.to_string(),
-            workspace_root: ruby_paths.workspace_dir.clone(),
-            allowed_roots,
-            max_steps: max_steps.unwrap_or(30),
-            max_wall_clock_seconds: max_hours.unwrap_or(8) * 3600,
-            max_output_bytes_per_step: 102400,
-            ..Default::default()
-        };
-
-        state.mission_kill_switch.store(false, Ordering::SeqCst);
-        let mut supervisor = ruby_core::mission::MissionSupervisor::new(config, log_dir);
-
-        // Update orb state to Acting
+    // Client backend resolution: ProcessAgyClient, GeminiCliClient, or FallbackAgyClient
+    let client: Arc<dyn ruby_core::mission::AgyClient> = {
+        #[cfg(test)]
         {
-            let mut orb = state.orb_state.lock().unwrap();
-            orb.operational = OperationalState::Acting;
-            orb.emotion = Emotion::Neutral;
-            let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-            let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+            let _ = client_backend;
+            Arc::new(ruby_core::mission::MockAgyClient::new(vec![
+                Ok("Step 1: Inspecting repository structure. Done.".into()),
+                Ok("Step 2: Verification complete. MISSION_COMPLETE".into()),
+            ]))
+        }
+        #[cfg(not(test))]
+        {
+            let agy_path = std::path::PathBuf::from("D:\\ADMIN\\bin\\agy.exe");
+            let gemini_path =
+                std::path::PathBuf::from("C:\\Users\\ADMIN\\AppData\\Roaming\\npm\\gemini.cmd");
+
+            let backend = client_backend.as_deref().unwrap_or("auto");
+            match backend {
+                "agy" => Arc::new(ruby_core::mission::ProcessAgyClient::new(agy_path)),
+                "gemini" => Arc::new(ruby_core::mission::GeminiCliClient::new(gemini_path)),
+                _ => {
+                    let agy = Arc::new(ruby_core::mission::ProcessAgyClient::new(agy_path));
+                    let gemini = Arc::new(ruby_core::mission::GeminiCliClient::new(gemini_path));
+                    Arc::new(ruby_core::mission::FallbackAgyClient::new(agy, gemini))
+                }
+            }
+        }
+    };
+
+    tokio::spawn(async move {
+        let summary_res = supervisor.run_mission(&*client).await;
+        if let Ok(ref s) = summary_res {
+            *summary_ref.lock().unwrap() = Some(s.clone());
         }
 
-        let _ = app.emit(
-            "mission_started",
+        let _ = app_clone.emit(
+            "mission_finished",
             serde_json::json!({
-                "mission_id": mission_id,
-                "goal": trimmed
+                "mission_id": mission_id_clone,
+                "status": match &summary_res {
+                    Ok(s) => format!("{:?}", s.final_status),
+                    Err(e) => format!("Error: {e}"),
+                },
             }),
         );
 
-        let summary_ref = Arc::clone(&state.mission_active_summary);
-        let app_clone = app.clone();
-        let state_orb = Arc::clone(&state.orb_state);
-        let seq_counter = Arc::clone(&state.seq_counter);
-        let mission_id_clone = mission_id.clone();
+        let mut orb = state_orb.lock().unwrap();
+        orb.operational = OperationalState::Idle;
+        orb.emotion = Emotion::Neutral;
+        let seq = seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = app_clone.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+    });
 
-        tokio::spawn(async move {
-            let mock_client = ruby_core::mission::MockAgyClient::new(vec![
-                Ok("Step 1: Inspecting repository structure. Done.".into()),
-                Ok("Step 2: Verification complete. MISSION_COMPLETE".into()),
-            ]);
-
-            let summary_res = supervisor.run_mission(&mock_client).await;
-            if let Ok(ref s) = summary_res {
-                *summary_ref.lock().unwrap() = Some(s.clone());
-            }
-
-            let _ = app_clone.emit(
-                "mission_finished",
-                serde_json::json!({
-                    "mission_id": mission_id_clone,
-                    "status": match &summary_res {
-                        Ok(s) => format!("{:?}", s.final_status),
-                        Err(e) => format!("Error: {e}"),
-                    },
-                }),
-            );
-
-            let mut orb = state_orb.lock().unwrap();
-            orb.operational = OperationalState::Idle;
-            orb.emotion = Emotion::Neutral;
-            let seq = seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-            let _ = app_clone.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
-        });
-
-        Ok(mission_id)
-    }
+    Ok(mission_id)
 }
 
 #[tauri::command]
@@ -1310,6 +1352,10 @@ pub struct AppConfigPayload {
     pub wake_word_enabled: bool,
     #[serde(default)]
     pub offline_stt_enabled: bool,
+    #[serde(default = "default_computer_use_primary_model")]
+    pub computer_use_primary_model: String,
+    #[serde(default = "default_computer_use_fallback_model")]
+    pub computer_use_fallback_model: String,
 }
 
 impl Default for AppConfigPayload {
@@ -1328,6 +1374,8 @@ impl Default for AppConfigPayload {
             voice_session_limit_minutes: 10,
             wake_word_enabled: false,
             offline_stt_enabled: false,
+            computer_use_primary_model: default_computer_use_primary_model(),
+            computer_use_fallback_model: default_computer_use_fallback_model(),
         }
     }
 }
@@ -2010,5 +2058,117 @@ mod voice_live_tests {
         assert_eq!(json["mission_id"], "mission-test-01");
         assert_eq!(json["status"], "Completed");
         assert_eq!(json["step_count"], 2);
+    }
+
+    #[test]
+    fn test_build_computer_use_model_client_field_assignment() {
+        let test_key = "AIzaSyTestSecretKey-1234567890".to_string();
+        for dry_run in [true, false] {
+            let client = build_computer_use_model_client(test_key.clone(), dry_run);
+            assert_eq!(client.api_key.as_deref(), Some(test_key.as_str()));
+            assert_ne!(
+                client.fallback_model, test_key,
+                "fallback_model must never be the api key!"
+            );
+            assert_eq!(client.fallback_model, "gemini-3-flash-preview");
+            assert_eq!(client.primary_model, "gemini-3.8-flash");
+            assert!(
+                !client.allow_third_party_fallback,
+                "dry_run must never enable third party fallback"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_computer_use_model_client_mock_http_header_and_no_key_logged() {
+        use ruby_actions::computer_use::{ComputerUseModelClient, ScreenCapture};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mock_url = format!("http://127.0.0.1:{port}");
+        let test_key = "AIzaSySecretMockHeaderKey999".to_string();
+
+        let server_task = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = socket.read(&mut buf).await.unwrap();
+            let req_str = String::from_utf8_lossy(&buf[..n]).to_string();
+
+            // (b) Local mock HTTP server receives x-goog-api-key header through real call path
+            assert!(
+                req_str.contains("x-goog-api-key: AIzaSySecretMockHeaderKey999"),
+                "Missing x-goog-api-key header: {}",
+                req_str
+            );
+            assert!(
+                !req_str.split("\r\n").next().unwrap().contains("?key="),
+                "Key leaked in query parameters: {}",
+                req_str
+            );
+
+            let mock_resp = serde_json::json!({
+                "candidates": [{
+                    "content": {
+                        "parts": [{ "text": r#"{"action":"wait","ms":50}"# }]
+                    }
+                }]
+            });
+            let body = serde_json::to_string(&mock_resp).unwrap();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let client =
+            build_computer_use_model_client(test_key.clone(), false).with_base_url(mock_url);
+        let screen = ScreenCapture {
+            width: 1920,
+            height: 1080,
+            jpeg_bytes: vec![1, 2, 3, 4],
+        };
+
+        let action = client
+            .propose_action("Click submit", 1, &[], &screen)
+            .await
+            .expect("propose_action failed");
+        assert_eq!(action.action_type_str(), "wait");
+        server_task.await.unwrap();
+    }
+
+    #[test]
+    fn test_computer_use_no_key_in_logs() {
+        use ruby_core::logging::RedactedJsonLogger;
+        use tempfile::tempdir;
+
+        let tmp = tempdir().unwrap();
+        let logger = RedactedJsonLogger::new(tmp.path().to_path_buf());
+        let secret_key = format!("AIza{}", "A".repeat(35));
+
+        // Write a log entry simulating an internal action or tracing
+        logger.log(
+            "INFO",
+            "ruby_actions::computer_use",
+            &format!("Executing step with key {secret_key}"),
+        );
+
+        let entries = logger.get_recent_logs(None, 50);
+        assert!(!entries.is_empty());
+        for entry in &entries {
+            assert!(
+                !entry.message.contains(&secret_key),
+                "Secret key leaked in log message: {}",
+                entry.message
+            );
+            assert!(
+                entry.message.contains("[REDACTED]"),
+                "Secret key was not redacted: {}",
+                entry.message
+            );
+        }
     }
 }

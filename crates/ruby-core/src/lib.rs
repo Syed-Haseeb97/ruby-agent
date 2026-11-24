@@ -7,18 +7,21 @@
 
 pub mod action_hierarchy;
 pub mod chat;
+pub mod checkpoint;
 pub mod doctor;
 pub mod logging;
 pub mod metrics;
 pub mod mission;
+pub mod provider_chain;
 pub mod tasks;
 pub mod tts;
 pub mod voice_live;
 
 pub use action_hierarchy::{classify_goal_tier, ActionHierarchyResolver, ActionStep, ActionTier};
+pub use checkpoint::{CheckpointManager, CheckpointRecord};
 pub use mission::{
-    AgyClient, MissionConfig, MissionStatus, MissionStepRecord, MissionSummary, MissionSupervisor,
-    MockAgyClient,
+    AgyClient, FallbackAgyClient, GeminiCliClient, MissionConfig, MissionStatus, MissionStepRecord,
+    MissionSummary, MissionSupervisor, MockAgyClient, ProcessAgyClient,
 };
 
 pub use doctor::{DiagnosticItem, DiagnosticStatus, DoctorReport, RubyDoctor};

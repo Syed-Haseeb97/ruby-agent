@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::PlatformError;
 
 const EM_GETPASSWORDCHAR: u32 = 0x00D2;
-const ES_PASSWORD: i32 = 0x0020;
+pub const ES_PASSWORD: i32 = 0x0020;
 
 /// Check if a process token has elevated privileges.
 unsafe fn is_token_elevated(token: HANDLE) -> bool {
@@ -164,6 +164,40 @@ pub fn is_focused_element_password_uia() -> Result<bool, PlatformError> {
     }
 }
 
+/// Pure decision function for password control detection based on Win32 style, password char, and window class name.
+pub fn is_password_control(style: i32, pw_char: u32, class_name: &str) -> bool {
+    if (style & ES_PASSWORD) != 0 {
+        return true;
+    }
+    if pw_char != 0 {
+        return true;
+    }
+    class_name.to_lowercase().contains("password")
+}
+
+/// Evaluates password guardrails given Win32 parameters and a UI Automation check closure.
+/// Returns Ok(()) if safe, Err(PlatformError::PasswordFieldDetected) if a password field is detected,
+/// or Err(PlatformError::SecurityCheckFailed(...)) if UIA fails (fail-closed).
+pub fn evaluate_password_guards_with_uia<F>(
+    style: i32,
+    pw_char: u32,
+    class_name: &str,
+    uia_check: F,
+) -> Result<(), PlatformError>
+where
+    F: FnOnce() -> Result<bool, PlatformError>,
+{
+    if is_password_control(style, pw_char, class_name) {
+        return Err(PlatformError::PasswordFieldDetected);
+    }
+
+    match uia_check() {
+        Ok(true) => Err(PlatformError::PasswordFieldDetected),
+        Ok(false) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// Inspect foreground window and focused control using Win32 and UI Automation.
 /// Returns Ok(()) if safe, or Err(PlatformError) if a password field is detected
 /// or if security checks fail closed.
@@ -190,44 +224,24 @@ pub fn check_password_guardrails() -> Result<(), PlatformError> {
             hwnd_foreground
         };
 
-        // 1. Check Win32 window style for ES_PASSWORD
+        // 1. Read Win32 style, password char, and class name
         let style = GetWindowLongW(focused_hwnd, GWL_STYLE);
-        if (style & ES_PASSWORD) != 0 {
-            return Err(PlatformError::PasswordFieldDetected);
-        }
-
-        // 2. Check EM_GETPASSWORDCHAR
         let pw_char = SendMessageW(focused_hwnd, EM_GETPASSWORDCHAR, WPARAM(0), LPARAM(0));
-        if pw_char.0 != 0 {
-            return Err(PlatformError::PasswordFieldDetected);
-        }
-
-        // 3. Check class name for known password boxes
         let mut class_buf = [0u16; 128];
         let class_len = GetClassNameW(focused_hwnd, &mut class_buf);
-        if class_len > 0 {
-            let class_name =
-                String::from_utf16_lossy(&class_buf[..class_len as usize]).to_lowercase();
-            if class_name.contains("password") {
-                return Err(PlatformError::PasswordFieldDetected);
-            }
-        }
+        let class_name = if class_len > 0 {
+            String::from_utf16_lossy(&class_buf[..class_len as usize])
+        } else {
+            String::new()
+        };
 
-        // 4. Check UI Automation IsPassword (covers Edge/Chrome/Electron)
-        // If UIA reports password, refuse!
-        // If UIA returns an error (fail-closed requirement), refuse!
-        match is_focused_element_password_uia() {
-            Ok(true) => return Err(PlatformError::PasswordFieldDetected),
-            Ok(false) => {}
-            Err(e) => {
-                debug!("UIA check failed closed: {:?}", e);
-                // When in headless testing or automated shell without desktop focus,
-                // fallback to Win32 checks if Win32 verified non-password, but in production fail closed.
-                return Err(e);
-            }
-        }
-
-        Ok(())
+        // 2. Evaluate Win32 guardrails and UI Automation (fail-closed)
+        evaluate_password_guards_with_uia(
+            style,
+            pw_char.0 as u32,
+            &class_name,
+            is_focused_element_password_uia,
+        )
     }
 }
 
@@ -237,68 +251,101 @@ mod tests {
 
     #[test]
     fn test_is_password_field_guard() {
-        // 1. Password detection bitmask and message checks:
-        // ES_PASSWORD (0x0020) must be correctly detected as password field
-        let style_with_password = 0x14000000 | ES_PASSWORD;
-        assert_ne!(
-            style_with_password & ES_PASSWORD,
-            0,
-            "ES_PASSWORD flag bitmask check failed"
+        // 1. Real Win32 cases for pure decision function is_password_control:
+        // (a) ES_PASSWORD style flag set
+        assert!(
+            is_password_control(ES_PASSWORD, 0, "Edit"),
+            "ES_PASSWORD alone must be detected as password control"
         );
-        let style_without_password = 0x14000000;
-        assert_eq!(
-            style_without_password & ES_PASSWORD,
-            0,
-            "Non-password style incorrectly matched ES_PASSWORD"
+        assert!(
+            is_password_control(0x14000000 | ES_PASSWORD, 0, "Edit"),
+            "Window style with ES_PASSWORD must be detected"
         );
 
-        // 2. Class name heuristic check:
-        let password_classes = [
-            "PasswordBox",
-            "Windows.UI.Xaml.Controls.PasswordBox",
-            "EditPassword",
-            "MyCustomPasswordInput",
-        ];
-        for class_name in &password_classes {
-            let lower = class_name.to_lowercase();
-            assert!(
-                lower.contains("password"),
-                "Password class heuristic failed for {}",
-                class_name
-            );
-        }
-        let normal_classes = [
-            "Edit",
-            "TextBox",
-            "RichEdit20W",
-            "Chrome_RenderWidgetHostHWND",
-        ];
-        for class_name in &normal_classes {
-            let lower = class_name.to_lowercase();
-            assert!(
-                !lower.contains("password"),
-                "Normal class incorrectly matched password heuristic: {}",
-                class_name
-            );
-        }
+        // (b) Non-zero password character (e.g. EM_GETPASSWORDCHAR returned asterisk '*' or bullet)
+        assert!(
+            is_password_control(0x14000000, 0x002A, "Edit"),
+            "Non-zero password char '*' (0x2A) must be detected as password control"
+        );
+        assert!(
+            is_password_control(0x14000000, 0x2022, "Edit"),
+            "Non-zero password char bullet (0x2022) must be detected as password control"
+        );
 
-        // 3. Execution of full guardrail query:
-        // In headless testing or CI environments without active desktop UI focus,
-        // check_password_guardrails MUST fail-closed with Err(PlatformError)
-        // rather than blindly allowing input injection.
-        let res = check_password_guardrails();
-        if let Err(e) = res {
-            match e {
-                PlatformError::PasswordFieldDetected => {}
-                PlatformError::SecurityCheckFailed(msg) => {
-                    assert!(
-                        !msg.is_empty(),
-                        "Security check failure reason must be non-empty"
-                    );
-                }
-                other => panic!("Unexpected error type from password guard: {:?}", other),
-            }
-        }
+        // (c) Password class name heuristics
+        assert!(
+            is_password_control(0x14000000, 0, "PasswordBox"),
+            "PasswordBox class name must be detected"
+        );
+        assert!(
+            is_password_control(0x14000000, 0, "Windows.UI.Xaml.Controls.PasswordBox"),
+            "XAML PasswordBox must be detected"
+        );
+        assert!(
+            is_password_control(0x14000000, 0, "MyCustomPasswordInput"),
+            "Custom class name containing password must be detected"
+        );
+
+        // (d) Safe standard controls
+        assert!(
+            !is_password_control(0x14000000, 0, "Edit"),
+            "Standard Edit control without password style/char must be safe"
+        );
+        assert!(
+            !is_password_control(0x14000000, 0, "TextBox"),
+            "TextBox control must be safe"
+        );
+        assert!(
+            !is_password_control(0x14000000, 0, "RichEdit20W"),
+            "RichEdit control must be safe"
+        );
+        assert!(
+            !is_password_control(0x14000000, 0, "Chrome_RenderWidgetHostHWND"),
+            "Chrome render host must be safe at Win32 level (deferred to UIA)"
+        );
+
+        // 2. Real scenarios with UI Automation mock via evaluate_password_guards_with_uia:
+        // (a) Win32 safe, UIA mock reports web password field (<input type="password"> in Chrome/Edge)
+        let web_pw_res =
+            evaluate_password_guards_with_uia(0x14000000, 0, "Chrome_RenderWidgetHostHWND", || {
+                Ok(true)
+            });
+        assert!(
+            matches!(web_pw_res, Err(PlatformError::PasswordFieldDetected)),
+            "UIA reporting password element must return PasswordFieldDetected error"
+        );
+
+        // (b) Win32 safe, UIA mock reports standard input element
+        let safe_res = evaluate_password_guards_with_uia(0x14000000, 0, "Edit", || Ok(false));
+        assert!(
+            safe_res.is_ok(),
+            "Non-password Win32 and non-password UIA must pass"
+        );
+
+        // (c) Win32 password control, UIA mock returns false -> Win32 guard catches it immediately
+        let win32_pw_res = evaluate_password_guards_with_uia(ES_PASSWORD, 0, "Edit", || Ok(false));
+        assert!(
+            matches!(win32_pw_res, Err(PlatformError::PasswordFieldDetected)),
+            "Win32 ES_PASSWORD must trigger PasswordFieldDetected even if UIA says false"
+        );
+
+        // (d) Win32 safe, UIA mock encounters error -> fails closed
+        let uia_err_res = evaluate_password_guards_with_uia(0x14000000, 0, "Edit", || {
+            Err(PlatformError::SecurityCheckFailed("COM error".to_string()))
+        });
+        assert!(
+            matches!(uia_err_res, Err(PlatformError::SecurityCheckFailed(_))),
+            "UIA error must fail closed with SecurityCheckFailed"
+        );
+
+        // (e) Win32 password control, UIA is not invoked (short-circuits)
+        let short_circuit_res = evaluate_password_guards_with_uia(0, 0x2A, "Edit", || {
+            panic!("UIA closure must not be called when Win32 password check already triggers")
+        });
+        assert!(
+            matches!(short_circuit_res, Err(PlatformError::PasswordFieldDetected)),
+            "Win32 password char must short-circuit before UIA check"
+        );
     }
 
     #[test]

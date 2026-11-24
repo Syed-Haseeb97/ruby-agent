@@ -6,6 +6,11 @@
 use std::path::PathBuf;
 use thiserror::Error;
 
+pub mod project_context;
+pub use project_context::{
+    is_folder_trusted, load_project_instructions, PROJECT_INSTRUCTIONS_FILENAME,
+};
+
 #[derive(Debug, Error)]
 pub enum ConfigError {
     #[error("Keyring error: {0}")]

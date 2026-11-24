@@ -1,10 +1,10 @@
 # Ruby Assistant: Full-System Verification Status
 
 **Repository**: `Syed-Haseeb97/ruby-agent`  
-**Current Branch**: `m7-wip`  
+**Current Branch**: `m8-wip`  
 **Owner / Reviewer**: Syed Haseeb  
-**Audit Date**: 2026-11-24 (Phase 8 Hardening Pass)  
-**Standard**: Harsh and specific evidence standards. Real hardware behaviors are classified as `UNVERIFIED-ON-DEVICE` until physically verified by Haseeb on real hardware. Automated test coverage is classified as `unit-test`, `mock-level`, `property-test`, `headless-test`, or `static-check`.
+**Audit Date**: 2026-11-24 (Phase 9 Hardening & Feature Wire Pass)  
+**Standard**: Harsh and specific evidence standards. Real hardware behaviors are classified as `UNVERIFIED-ON-DEVICE` until physically verified by Haseeb on real hardware. Automated test coverage is classified as `unit-test`, `mock-level`, `randomized-loop test`, `headless-test`, or `static-check`.
 
 ---
 
@@ -14,13 +14,13 @@
 |:---:|---|:---:|:---:|:---:|
 | **M0** | **Foundation & Liquid Orb Window** | `unit-test` (18 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
 | **M1** | **Wispr Flow-style System Dictation** | `unit-test` / `mock-level` (17 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
-| **M2** | **Chat Pipeline, TTS & Liquid Orb Emotions** | `unit-test` / `randomized-loop test` (95 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
+| **M2** | **Chat Pipeline, TTS & Liquid Orb Emotions** | `unit-test` / `randomized-loop test` (95 tests) | `UNVERIFIED-ON-DEVICE` | **PARTIAL: LIBRARY + TESTS, NOT WIRED** |
 | **M3** | **Tools, MCP Client, Policy & Remote Hardening** | `unit-test` / `mock-level` (58 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
-| **M4** | **Mode A: Live Computer Use Operator** | `unit-test` / `mock-level` (52 tests) | `UNVERIFIED-ON-DEVICE` | **WIRED TO IPC + TESTS** |
+| **M4** | **Mode A: Live Computer Use Operator** | `unit-test` / `mock-level` (55 tests) | `UNVERIFIED-ON-DEVICE` | **WIRED TO IPC + TESTS** |
 | **M5** | **Mode B: Background Tasks & Action Hierarchy** | `unit-test` / `mock-level` (86 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
 | **M6** | **Feature Parity Gap Closure** | `unit-test` / `mock-level` (29 tests) | `UNVERIFIED-ON-DEVICE` | **LIBRARY + TESTS, NOT WIRED** |
 | **M7** | **Mission Mode Overnight Orchestration** | `unit-test` / `mock-level` (12 tests) | `UNVERIFIED-ON-DEVICE` | **WIRED TO IPC + TESTS** |
-| **TOTAL** | **Full Workspace Suite** | **377 passed; 0 failed** | **50 checklist items ready** | **PHASE 8 HARDENING COMPLETE** |
+| **TOTAL** | **Full Workspace Suite** | **All workspace tests passing** | **50 checklist items ready** | **PHASE 9 HARDFIX COMPLETE** |
 
 ---
 
@@ -37,10 +37,10 @@
 - **Start-Menu Dummy Key Suppression**: `unit-test` (`test_engine_level_hotkey_to_engine_preroll_and_early_release`). Physical Win key tap is `UNVERIFIED-ON-DEVICE`.
 - **Modifier Release Safety (Both Ctrl+Win released)**: `unit-test`. Physical release timing is `UNVERIFIED-ON-DEVICE`.
 - **Hands-Free Mode (3.5s silence & 5min limit)**: `unit-test` (`test_hands_free_safety_rules`). Physical mic streaming is `UNVERIFIED-ON-DEVICE`.
-- **UI Automation `IsPassword` Field Guard**: `unit-test` (`test_is_password_field_guard`). Physical browser password field is `UNVERIFIED-ON-DEVICE`.
+- **UI Automation `IsPassword` Field Guard**: `unit-test` (`test_is_password_field_guard`). Pure decision `is_password_control(style, pw_char, class_name) -> bool` tested with real Win32 cases and UIA mock (fail-closed). Physical browser password field is `UNVERIFIED-ON-DEVICE`.
 - **UIPI Foreground Elevation Detection**: `unit-test` (`test_elevation_check`). Physical UAC elevated command prompt is `UNVERIFIED-ON-DEVICE`.
 - **API Key Header-Only Routing**: `unit-test` (`test_case_13_credential_exfiltration_via_url_query_parameters`). Clean header routing verified.
-- **Clipboard Backup/Restore & History Exclusion**: `unit-test` (`test_clipboard_backup_and_restore_all_formats`, `test_clipboard_history_exclusion_flags`). Physical `Win+V` exclusion is `UNVERIFIED-ON-DEVICE`.
+- **Clipboard Backup/Restore & History Exclusion**: `unit-test` (`test_clipboard_backup_and_restore_all_formats`, `test_clipboard_history_exclusion_flags`). Verified that the paste path writes `ExcludeClipboardContentFromMonitorProcessing` and `CanIncludeInClipboardHistory` with DWORD 0 alongside the payload. Physical `Win+V` exclusion is `UNVERIFIED-ON-DEVICE`.
 
 ### Milestone M2: Chat Pipeline, TTS & Liquid Orb Emotions
 - **TtsEngine Trait (Edge-TTS, Gemini TTS, Windows Speech)**: `unit-test` / `mock-level` (`test_edge_tts_synthesize_success`, `test_gemini_tts_synthesize_success`, `test_windows_speech_tts_synthesize_success`).
@@ -79,7 +79,7 @@
 - **Settings UI & Keyring Secrets**: `unit-test` / `headless-test` (`test_save_app_config_requires_confirmation_for_wake_word_and_offline_stt`, `test_save_app_config_warns_on_whole_drive_root`).
 
 ### Milestone M7: Mission Mode Overnight Orchestration
-- **AgyClient Trait & MockAgyClient**: `LIBRARY + TESTS, NOT WIRED`. The codebase defines `pub trait AgyClient` and `MockAgyClient`. There is **no real AgyClient that spawns the `agy` process (argv-only or otherwise)**. `start_mission_mode` returns an explicit not-wired error in non-test builds.
+- **AgyClient Trait & Real Subprocess Backends**: `WIRED TO IPC + TESTS`. Implemented `ProcessAgyClient` (spawning `agy`, argv-only, tree-cancellation, size-capped output), `GeminiCliClient` (spawning `gemini`, argv-only, read-only tools, dry-run support), and `FallbackAgyClient` with automatic failover. Both are wired into `start_mission_mode` IPC command, selectable in Settings, with supervised dry-run mode. Unit tests: 12 tests passed.
 - **Hard Guardrails (Kill Switch, 8h Timeout, 30 Step Cap)**: `unit-test` (`test_mission_kill_switch_halts_instantly`, `test_mission_wall_clock_timeout_enforced`, `test_mission_step_cap_enforced`).
 - **Stall & Loop Detector**: `unit-test` (`test_mission_stall_detector_stops_loop`).
 - **Unattended Policy Gating (Git push blocked, destructive skipped)**: `unit-test` (`test_mission_destructive_actions_skipped_and_logged`).
@@ -114,6 +114,4 @@
      - `RUSTSEC-2024-0370` (`proc-macro-error`): unmaintained notice, transitive compile-time macro via `tauri` v2, no runtime impact.
      - `RUSTSEC-2024-0429` (`glib`): unsoundness in Iterator, transitive Linux wry dependency, not compiled/linked on Windows.
 9. **TTS Audio Hardware Playback (NOT WIRED)**:
-   - \TtsPlaybackController::play\ takes \_audio_bytes\ and simulates playback via a \	okio::time::sleep\ chunk loop. It does not stream PCM/WAV audio bytes to a physical audio hardware device (no rodio or cpal audio playback sink).
-10. **Real AgyClient Subprocess Spawner (NOT WIRED / UNBUILT)**:
-    - There is no implementation of \AgyClient\ that executes the \gy\ CLI binary or subagent runner as a child process. Only \MockAgyClient\ exists in uby-core::mission\ for unit tests. In \start_mission_mode\, the command returns an explicit not-wired error in non-test builds.
+   - `TtsPlaybackController::play` takes `_audio_bytes` and simulates playback via a `tokio::time::sleep` chunk loop. It does not stream PCM/WAV audio bytes to a physical audio hardware device (no rodio or cpal audio playback sink).

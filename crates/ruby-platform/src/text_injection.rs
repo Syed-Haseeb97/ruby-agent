@@ -201,7 +201,9 @@ pub fn paste_text_with_clipboard_restore(text: &str) -> Result<(), PlatformError
 /// Sets text on clipboard and adds clipboard history suppression formats:
 /// - ExcludeClipboardContentFromMonitorProcessing
 /// - CanIncludeInClipboardHistory = 0
-unsafe fn set_clipboard_text_with_history_exclusion(text: &str) -> Result<(), PlatformError> {
+pub(crate) unsafe fn set_clipboard_text_with_history_exclusion(
+    text: &str,
+) -> Result<(), PlatformError> {
     if OpenClipboard(HWND(std::ptr::null_mut())).is_err() {
         return Err(PlatformError::CaptureFailed(
             "Cannot open clipboard".to_string(),
@@ -327,8 +329,84 @@ fn send_ctrl_v() {
 mod tests {
     use super::*;
 
+    static CLIPBOARD_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    // Helper to open clipboard with retry
+    unsafe fn open_clipboard_retry() -> bool {
+        for _ in 0..15 {
+            if OpenClipboard(HWND(std::ptr::null_mut())).is_ok() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    struct UserClipboardGuard(Vec<ClipboardSnapshotEntry>);
+    impl Drop for UserClipboardGuard {
+        fn drop(&mut self) {
+            unsafe {
+                if open_clipboard_retry() {
+                    let _ = EmptyClipboard();
+                    for entry in &self.0 {
+                        if let Ok(hglobal) = GlobalAlloc(GMEM_MOVEABLE, entry.bytes.len()) {
+                            let dest = GlobalLock(hglobal) as *mut u8;
+                            if !dest.is_null() {
+                                std::ptr::copy_nonoverlapping(
+                                    entry.bytes.as_ptr(),
+                                    dest,
+                                    entry.bytes.len(),
+                                );
+                                let _ = GlobalUnlock(hglobal);
+                                let _ = SetClipboardData(entry.format, HANDLE(hglobal.0));
+                            }
+                        }
+                    }
+                    let _ = CloseClipboard();
+                }
+            }
+        }
+    }
+
+    unsafe fn snapshot_clipboard() -> Vec<ClipboardSnapshotEntry> {
+        let mut snap = Vec::new();
+        if open_clipboard_retry() {
+            let mut fmt = 0u32;
+            loop {
+                fmt = EnumClipboardFormats(fmt);
+                if fmt == 0 {
+                    break;
+                }
+                if is_hglobal_clipboard_format(fmt) {
+                    if let Ok(handle) = GetClipboardData(fmt) {
+                        if !handle.0.is_null() {
+                            let size = GlobalSize(HGLOBAL(handle.0));
+                            if size > 0 {
+                                let ptr = GlobalLock(HGLOBAL(handle.0)) as *const u8;
+                                if !ptr.is_null() {
+                                    let mut data = vec![0u8; size];
+                                    std::ptr::copy_nonoverlapping(ptr, data.as_mut_ptr(), size);
+                                    let _ = GlobalUnlock(HGLOBAL(handle.0));
+                                    snap.push(ClipboardSnapshotEntry {
+                                        format: fmt,
+                                        bytes: data,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = CloseClipboard();
+        }
+        snap
+    }
+
     #[test]
     fn test_clipboard_history_exclusion_flags() {
+        let _test_lock = CLIPBOARD_TEST_MUTEX.lock().unwrap();
+
+        // 1. Verify format registration
         let fmt_exclude =
             unsafe { RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")) };
         let fmt_no_history =
@@ -342,6 +420,80 @@ mod tests {
             fmt_no_history, 0,
             "CanIncludeInClipboardHistory must register successfully"
         );
+
+        // 2. Protect existing user clipboard
+        let user_snapshot = unsafe { snapshot_clipboard() };
+        let _guard = UserClipboardGuard(user_snapshot);
+
+        // 3. Invoke set_clipboard_text_with_history_exclusion (the paste path's clipboard writer)
+        let test_payload = "RUBY_WIN_V_SUPPRESSION_VERIFICATION_PAYLOAD_8921";
+        let write_res = unsafe { set_clipboard_text_with_history_exclusion(test_payload) };
+        assert!(
+            write_res.is_ok(),
+            "set_clipboard_text_with_history_exclusion failed: {:?}",
+            write_res
+        );
+
+        // 4. Inspect clipboard contents to verify formats and values were written:
+        unsafe {
+            assert!(
+                open_clipboard_retry(),
+                "Failed to open clipboard to verify exclusion flags"
+            );
+
+            // Verify CF_UNICODETEXT payload was written
+            let h_text = GetClipboardData(CF_UNICODETEXT).expect("CF_UNICODETEXT must be present");
+            assert!(!h_text.0.is_null());
+            let ptr_text = GlobalLock(HGLOBAL(h_text.0)) as *const u16;
+            assert!(!ptr_text.is_null());
+            let mut read_utf16 = Vec::new();
+            let mut idx = 0;
+            loop {
+                let val = *ptr_text.add(idx);
+                if val == 0 {
+                    break;
+                }
+                read_utf16.push(val);
+                idx += 1;
+            }
+            let _ = GlobalUnlock(HGLOBAL(h_text.0));
+            let written_text = String::from_utf16_lossy(&read_utf16);
+            assert_eq!(
+                written_text, test_payload,
+                "Payload text does not match written string"
+            );
+
+            // Verify ExcludeClipboardContentFromMonitorProcessing format is set
+            let h_exclude = GetClipboardData(fmt_exclude)
+                .expect("ExcludeClipboardContentFromMonitorProcessing format must be set");
+            assert!(
+                !h_exclude.0.is_null(),
+                "ExcludeClipboardContentFromMonitorProcessing handle must be non-null"
+            );
+
+            // Verify CanIncludeInClipboardHistory format is set and contains DWORD 0
+            let h_no_history = GetClipboardData(fmt_no_history)
+                .expect("CanIncludeInClipboardHistory format must be set");
+            assert!(
+                !h_no_history.0.is_null(),
+                "CanIncludeInClipboardHistory handle must be non-null"
+            );
+            let size = GlobalSize(HGLOBAL(h_no_history.0));
+            assert!(
+                size >= 4,
+                "CanIncludeInClipboardHistory must hold at least 4 bytes (DWORD)"
+            );
+            let ptr_val = GlobalLock(HGLOBAL(h_no_history.0)) as *const u32;
+            assert!(!ptr_val.is_null());
+            let dword_val = *ptr_val;
+            let _ = GlobalUnlock(HGLOBAL(h_no_history.0));
+            assert_eq!(
+                dword_val, 0,
+                "CanIncludeInClipboardHistory DWORD must be exactly 0 (suppress history)"
+            );
+
+            let _ = CloseClipboard();
+        }
     }
 
     #[test]
@@ -351,8 +503,6 @@ mod tests {
         assert!(res.is_ok());
     }
 
-    static CLIPBOARD_TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn test_clipboard_backup_and_restore_all_formats() {
         let _test_lock = CLIPBOARD_TEST_MUTEX.lock().unwrap();
@@ -360,77 +510,8 @@ mod tests {
         const CF_DIB: u32 = 8;
         const CF_HDROP: u32 = 15;
 
-        // Helper to open clipboard with retry
-        unsafe fn open_clipboard_retry() -> bool {
-            for _ in 0..15 {
-                if OpenClipboard(HWND(std::ptr::null_mut())).is_ok() {
-                    return true;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            false
-        }
-
         // 0. Backup user's actual clipboard content so tests NEVER overwrite user's clipboard!
-        let user_original_snapshot = unsafe {
-            let mut snap = Vec::new();
-            if open_clipboard_retry() {
-                let mut fmt = 0u32;
-                loop {
-                    fmt = EnumClipboardFormats(fmt);
-                    if fmt == 0 {
-                        break;
-                    }
-                    if is_hglobal_clipboard_format(fmt) {
-                        if let Ok(handle) = GetClipboardData(fmt) {
-                            if !handle.0.is_null() {
-                                let size = GlobalSize(HGLOBAL(handle.0));
-                                if size > 0 {
-                                    let ptr = GlobalLock(HGLOBAL(handle.0)) as *const u8;
-                                    if !ptr.is_null() {
-                                        let mut data = vec![0u8; size];
-                                        std::ptr::copy_nonoverlapping(ptr, data.as_mut_ptr(), size);
-                                        let _ = GlobalUnlock(HGLOBAL(handle.0));
-                                        snap.push(ClipboardSnapshotEntry {
-                                            format: fmt,
-                                            bytes: data,
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                let _ = CloseClipboard();
-            }
-            snap
-        };
-
-        struct UserClipboardGuard(Vec<ClipboardSnapshotEntry>);
-        impl Drop for UserClipboardGuard {
-            fn drop(&mut self) {
-                unsafe {
-                    if open_clipboard_retry() {
-                        let _ = EmptyClipboard();
-                        for entry in &self.0 {
-                            if let Ok(hglobal) = GlobalAlloc(GMEM_MOVEABLE, entry.bytes.len()) {
-                                let dest = GlobalLock(hglobal) as *mut u8;
-                                if !dest.is_null() {
-                                    std::ptr::copy_nonoverlapping(
-                                        entry.bytes.as_ptr(),
-                                        dest,
-                                        entry.bytes.len(),
-                                    );
-                                    let _ = GlobalUnlock(hglobal);
-                                    let _ = SetClipboardData(entry.format, HANDLE(hglobal.0));
-                                }
-                            }
-                        }
-                        let _ = CloseClipboard();
-                    }
-                }
-            }
-        }
+        let user_original_snapshot = unsafe { snapshot_clipboard() };
         let _user_guard = UserClipboardGuard(user_original_snapshot);
 
         // 1. Stage original multi-format clipboard content:

@@ -48,6 +48,8 @@ pub struct MissionConfig {
     pub max_output_bytes_per_step: usize,
     pub git_push_enabled: bool,
     pub allow_destructive: bool,
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 impl Default for MissionConfig {
@@ -63,6 +65,7 @@ impl Default for MissionConfig {
             max_output_bytes_per_step: 100 * 1024, // 100 KB
             git_push_enabled: false,               // strictly branch-only, no push by default
             allow_destructive: false,              // destructive actions skipped unattended
+            dry_run: false,
         }
     }
 }
@@ -233,6 +236,34 @@ impl MissionSupervisor {
             "Mission Goal: {}. Step 1: Inspect repository state and plan initial changes.",
             self.config.goal
         );
+
+        // Supervised dry-run mode:
+        // Previews the initial prompt and target workspace without executing live changes
+        if self.config.dry_run {
+            let dry_run_preview = format!(
+                "[SUPERVISED DRY RUN]: Prepared step 1 for goal '{}'.\n\
+                Target workspace: {}\n\
+                Command that would be submitted to {}:\n{}\n\
+                Awaiting user confirmation to proceed with live execution.",
+                self.config.goal,
+                self.config.workspace_root.display(),
+                agy.client_name(),
+                current_prompt
+            );
+            let step_record = MissionStepRecord {
+                step_index: 1,
+                prompt: current_prompt,
+                reply_preview: dry_run_preview.clone(),
+                reply_hash: compute_simple_hash(dry_run_preview.as_bytes()),
+                duration_ms: start_time.elapsed().as_millis() as u64,
+                status: "DryRunPreview".to_string(),
+                timestamp: Utc::now().to_rfc3339(),
+            };
+            self.append_audit_log(&step_record);
+            self.step_records.push(step_record);
+            self.status = MissionStatus::Completed;
+            return Ok(self.build_summary(start_time.elapsed().as_secs()));
+        }
 
         for step in 1..=self.config.max_steps {
             // Check Kill Switch
@@ -431,6 +462,229 @@ impl AgyClient for MockAgyClient {
 
     fn client_name(&self) -> &'static str {
         "MockAgyClient"
+    }
+}
+
+/// Spawns Antigravity CLI (`agy`) as an external process using argv-only semantics.
+#[derive(Debug, Clone)]
+pub struct ProcessAgyClient {
+    pub agy_binary_path: PathBuf,
+    pub timeout: std::time::Duration,
+    pub max_output_bytes: usize,
+    pub allow_edits: bool,
+}
+
+impl ProcessAgyClient {
+    pub fn new(agy_binary_path: PathBuf) -> Self {
+        Self {
+            agy_binary_path,
+            timeout: std::time::Duration::from_secs(300),
+            max_output_bytes: 100 * 1024,
+            allow_edits: true,
+        }
+    }
+
+    pub fn with_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+}
+
+#[async_trait]
+impl AgyClient for ProcessAgyClient {
+    async fn run_step(&self, prompt: &str, workspace: &Path) -> Result<String, CoreError> {
+        let mut cmd = tokio::process::Command::new(&self.agy_binary_path);
+        // Argv-only, strictly avoiding shell command strings
+        cmd.arg("-p")
+            .arg(prompt)
+            .arg("--add-dir")
+            .arg(workspace)
+            .arg("--output-format")
+            .arg("text");
+
+        if self.allow_edits {
+            cmd.arg("--mode").arg("auto");
+        } else {
+            cmd.arg("--mode").arg("plan");
+        }
+
+        cmd.current_dir(workspace);
+        cmd.stdout(std::process::Stdio::piped());
+        cmd.stderr(std::process::Stdio::piped());
+
+        let child = cmd
+            .spawn()
+            .map_err(|e| CoreError::Execution(format!("Failed to spawn agy process: {e}")))?;
+
+        let child_id = child.id();
+        let timeout_fut = tokio::time::timeout(self.timeout, child.wait_with_output());
+        match timeout_fut.await {
+            Ok(Ok(output)) => {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                if !output.status.success() {
+                    return Err(CoreError::Execution(format!(
+                        "agy exited with code {:?}: {}",
+                        output.status.code(),
+                        stderr.trim()
+                    )));
+                }
+                let mut text = stdout.to_string();
+                if text.len() > self.max_output_bytes {
+                    text.truncate(self.max_output_bytes);
+                    text.push_str("\n[... output capped]");
+                }
+                Ok(text)
+            }
+            Ok(Err(e)) => Err(CoreError::Execution(format!("agy I/O error: {e}"))),
+            Err(_) => {
+                if let Some(id) = child_id {
+                    #[cfg(windows)]
+                    {
+                        let _ = std::process::Command::new("taskkill")
+                            .args(["/F", "/T", "/PID", &id.to_string()])
+                            .output();
+                    }
+                }
+                Err(CoreError::Timeout)
+            }
+        }
+    }
+
+    fn client_name(&self) -> &'static str {
+        "ProcessAgyClient"
+    }
+}
+
+/// Spawns Gemini CLI in headless mode (`gemini -p`) with argv-only arguments.
+#[derive(Debug, Clone)]
+pub struct GeminiCliClient {
+    pub gemini_binary_path: PathBuf,
+    pub timeout: std::time::Duration,
+    pub max_output_bytes: usize,
+    pub allow_edits: bool,
+    pub model: Option<String>,
+}
+
+impl GeminiCliClient {
+    pub fn new(gemini_binary_path: PathBuf) -> Self {
+        Self {
+            gemini_binary_path,
+            timeout: std::time::Duration::from_secs(300),
+            max_output_bytes: 100 * 1024,
+            allow_edits: false, // Default read-only tool policy
+            model: Some("gemini-3.8-flash".into()),
+        }
+    }
+
+    pub fn with_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+}
+
+#[async_trait]
+impl AgyClient for GeminiCliClient {
+    async fn run_step(&self, prompt: &str, workspace: &Path) -> Result<String, CoreError> {
+        let mut cmd = tokio::process::Command::new(&self.gemini_binary_path);
+        // Argv-only, headless prompt
+        cmd.arg("-p")
+            .arg(prompt)
+            .arg("--include-directories")
+            .arg(workspace)
+            .arg("-o")
+            .arg("text");
+
+        // Approval mode: default read-only tool policy unless explicitly allowed
+        if self.allow_edits {
+            cmd.arg("--approval-mode").arg("auto_edit");
+        } else {
+            cmd.arg("--approval-mode").arg("plan");
+        }
+
+        if let Some(m) = &self.model {
+            cmd.arg("-m").arg(m);
+        }
+
+        cmd.current_dir(workspace);
+        cmd.stdout(std::process::Stdio::piped());
+        cmd.stderr(std::process::Stdio::piped());
+
+        let child = cmd.spawn().map_err(|e| {
+            CoreError::Execution(format!("Failed to spawn gemini CLI process: {e}"))
+        })?;
+
+        let child_id = child.id();
+        let timeout_fut = tokio::time::timeout(self.timeout, child.wait_with_output());
+        match timeout_fut.await {
+            Ok(Ok(output)) => {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                if !output.status.success() {
+                    return Err(CoreError::Execution(format!(
+                        "gemini CLI exited with code {:?}: {}",
+                        output.status.code(),
+                        stderr.trim()
+                    )));
+                }
+                let mut text = stdout.to_string();
+                if text.len() > self.max_output_bytes {
+                    text.truncate(self.max_output_bytes);
+                    text.push_str("\n[... output capped]");
+                }
+                Ok(text)
+            }
+            Ok(Err(e)) => Err(CoreError::Execution(format!("gemini CLI I/O error: {e}"))),
+            Err(_) => {
+                if let Some(id) = child_id {
+                    #[cfg(windows)]
+                    {
+                        let _ = std::process::Command::new("taskkill")
+                            .args(["/F", "/T", "/PID", &id.to_string()])
+                            .output();
+                    }
+                }
+                Err(CoreError::Timeout)
+            }
+        }
+    }
+
+    fn client_name(&self) -> &'static str {
+        "GeminiCliClient"
+    }
+}
+
+/// Fallback runner chaining two AgyClient implementations (e.g. agy -> gemini CLI).
+pub struct FallbackAgyClient {
+    pub primary: Arc<dyn AgyClient>,
+    pub secondary: Arc<dyn AgyClient>,
+}
+
+impl FallbackAgyClient {
+    pub fn new(primary: Arc<dyn AgyClient>, secondary: Arc<dyn AgyClient>) -> Self {
+        Self { primary, secondary }
+    }
+}
+
+#[async_trait]
+impl AgyClient for FallbackAgyClient {
+    async fn run_step(&self, prompt: &str, workspace: &Path) -> Result<String, CoreError> {
+        match self.primary.run_step(prompt, workspace).await {
+            Ok(res) => Ok(res),
+            Err(e) => {
+                tracing::warn!(
+                    "Primary mission client {} failed with {:?}; falling back to secondary {}",
+                    self.primary.client_name(),
+                    e,
+                    self.secondary.client_name()
+                );
+                self.secondary.run_step(prompt, workspace).await
+            }
+        }
+    }
+
+    fn client_name(&self) -> &'static str {
+        "FallbackAgyClient"
     }
 }
 
@@ -675,5 +929,72 @@ mod tests {
         let target_secret = format!("{}{}", "AIza", "SyD3x4mP1eK3yV41ueF0rT3st1ng0000000");
         assert!(!audit_content.contains(&target_secret));
         assert!(audit_content.contains("[REDACTED]"));
+    }
+
+    #[tokio::test]
+    async fn test_mission_supervised_dry_run_mode() {
+        let temp = tempdir().unwrap();
+        let log_dir = temp.path().join("logs");
+
+        let config = MissionConfig {
+            goal: "Safely audit database schema migrations".into(),
+            workspace_root: PathBuf::from("D:\\projects\\ruby-agent"),
+            allowed_roots: vec![PathBuf::from("D:\\projects")],
+            dry_run: true,
+            ..Default::default()
+        };
+
+        let mut supervisor = MissionSupervisor::new(config, log_dir);
+        let mock_client = MockAgyClient::new(vec![Ok("Should not be invoked in dry run".into())]);
+
+        let summary = supervisor.run_mission(&mock_client).await.unwrap();
+        assert_eq!(summary.final_status, MissionStatus::Completed);
+        assert_eq!(summary.total_steps, 1);
+        assert_eq!(
+            mock_client.calls(),
+            0,
+            "Dry run mode must NEVER invoke the real client!"
+        );
+
+        let step = &supervisor.step_records[0];
+        assert_eq!(step.status, "DryRunPreview");
+        assert!(step.reply_preview.contains("[SUPERVISED DRY RUN]"));
+        assert!(step
+            .reply_preview
+            .contains("Safely audit database schema migrations"));
+    }
+
+    #[tokio::test]
+    async fn test_fallback_agy_client_failover() {
+        let primary = Arc::new(MockAgyClient::new(vec![Err(CoreError::Execution(
+            "Primary agy rate limited".into(),
+        ))]));
+        let secondary = Arc::new(MockAgyClient::new(vec![Ok(
+            "Secondary gemini CLI succeeded. MISSION_COMPLETE".into(),
+        )]));
+
+        let fallback_client = FallbackAgyClient::new(primary, secondary);
+        let res = fallback_client
+            .run_step("Build tests", Path::new("D:\\projects"))
+            .await
+            .expect("Fallback client should succeed via secondary");
+
+        assert!(res.contains("Secondary gemini CLI succeeded"));
+    }
+
+    #[test]
+    fn test_gemini_cli_client_approval_mode_defaults() {
+        let client_readonly = GeminiCliClient::new(PathBuf::from("gemini"));
+        assert!(
+            !client_readonly.allow_edits,
+            "Default policy must be read-only (plan mode)"
+        );
+        assert_eq!(client_readonly.client_name(), "GeminiCliClient");
+
+        let client_edits = GeminiCliClient {
+            allow_edits: true,
+            ..client_readonly
+        };
+        assert!(client_edits.allow_edits);
     }
 }

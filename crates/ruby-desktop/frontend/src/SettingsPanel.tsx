@@ -13,6 +13,8 @@ export interface AppConfigPayload {
   voice_session_limit_minutes: number;
   wake_word_enabled?: boolean;
   offline_stt_enabled?: boolean;
+  computer_use_primary_model?: string;
+  computer_use_fallback_model?: string;
 }
 
 interface SaveConfigResult {

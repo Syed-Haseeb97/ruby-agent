@@ -325,6 +325,46 @@ fn search_relevant_memories(
     None
 }
 
+/// Compresses long chat history when the message count exceeds max_turns,
+/// retaining the latest `keep_recent_turns` messages and summarizing older messages into a single system turn.
+pub fn compress_conversation_history(
+    messages: &[ChatMessage],
+    max_turns: usize,
+    keep_recent_turns: usize,
+) -> Vec<ChatMessage> {
+    if messages.len() <= max_turns || messages.len() <= keep_recent_turns {
+        return messages.to_vec();
+    }
+
+    let split_idx = messages.len() - keep_recent_turns;
+    let older = &messages[..split_idx];
+    let recent = &messages[split_idx..];
+
+    let mut summary = String::from("[Prior conversation summary]:\n");
+    for m in older {
+        let role = match m.role {
+            ChatRole::User => "User",
+            ChatRole::Assistant => "Ruby",
+            ChatRole::System => "System",
+        };
+        let preview: String = m.content.chars().take(80).collect();
+        summary.push_str(&format!("- {}: {}\n", role, preview));
+    }
+
+    let summary_msg = ChatMessage {
+        id: Uuid::new_v4(),
+        role: ChatRole::System,
+        content: summary.trim_end().to_string(),
+        timestamp_millis: chrono::Utc::now().timestamp_millis(),
+        emotion: None,
+    };
+
+    let mut out = Vec::with_capacity(recent.len() + 1);
+    out.push(summary_msg);
+    out.extend_from_slice(recent);
+    out
+}
+
 /// End-to-end conversation pipeline in ruby-core.
 /// Receives user message, maintains history, queries SQLite FTS5 persistent memory,
 /// invokes Gemini client, parses structured emotion metadata, and returns clean assistant message.
@@ -365,9 +405,10 @@ impl ChatPipeline {
             user_input.to_string()
         };
 
+        let compressed_history = compress_conversation_history(&self.session.messages, 20, 10);
         let raw_response = self
             .backend
-            .generate_response(&self.session.messages, &effective_prompt)
+            .generate_response(&compressed_history, &effective_prompt)
             .await?;
 
         let (clean_text, emotion) = parse_emotion_response(&raw_response, user_input);
@@ -403,9 +444,10 @@ impl ChatPipeline {
             user_input.to_string()
         };
 
+        let compressed_history = compress_conversation_history(&self.session.messages, 20, 10);
         let mut stream_rx = self
             .backend
-            .stream_response(&self.session.messages, &effective_prompt)
+            .stream_response(&compressed_history, &effective_prompt)
             .await?;
 
         let (chunk_tx, chunk_rx) = tokio::sync::mpsc::channel(64);
@@ -866,5 +908,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn test_compress_conversation_history() {
+        let mut msgs = Vec::new();
+        for i in 1..=10 {
+            msgs.push(ChatMessage::user(format!("User message {i}")));
+            msgs.push(ChatMessage::assistant(
+                format!("Assistant reply {i}"),
+                Some(Emotion::Happy),
+            ));
+        }
+        assert_eq!(msgs.len(), 20);
+
+        // Compress when > 6 messages, keeping latest 4
+        let compressed = compress_conversation_history(&msgs, 6, 4);
+        assert_eq!(compressed.len(), 5); // 1 summary + 4 recent
+        assert_eq!(compressed[0].role, ChatRole::System);
+        assert!(compressed[0]
+            .content
+            .contains("[Prior conversation summary]"));
+        assert!(compressed[0].content.contains("User message 1"));
+
+        // The 4 recent messages are preserved verbatim
+        assert_eq!(compressed[1].content, "User message 9");
+        assert_eq!(compressed[2].content, "Assistant reply 9");
+        assert_eq!(compressed[3].content, "User message 10");
+        assert_eq!(compressed[4].content, "Assistant reply 10");
     }
 }
