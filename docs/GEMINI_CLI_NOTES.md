@@ -30,7 +30,7 @@ Copyright (c) 2024-2026 Google LLC.
     - `validate_url`: Blocks `file:`, `javascript:`, `data:`, `chrome://`, `edge://`, `about:`, `brave://`, and credential/password internal pages. Enforces domain allowlists.
     - `record_action_step`: Enforces `max_actions_per_task` (default: 100) and returns `PermissionDenied` if exceeded.
     - `requires_confirmation_for_action`: Flags form fills, inputs, uploads, and submissions for confirmation.
-    - Verified by 4 unit tests in `ruby-policy`.
+    - Tested by 4 unit tests in `ruby-policy`.
 
 ---
 
@@ -43,9 +43,9 @@ Copyright (c) 2024-2026 Google LLC.
   - Unattended overnight mission steps that broke code required manual developer intervention to revert.
 - **What Was Implemented in M8:**
   - Added `ruby-core::CheckpointManager` (`crates/ruby-core/src/checkpoint.rs`):
-    - `take_snapshot`: Uses `git stash create` / `git rev-parse HEAD` to capture full index and working copy state non-destructively before each mutating step.
-    - `rollback_last_step`: Restores the repository via `git reset --hard <sha>` and `git clean -fd`, cleaning untracked files generated during the failed step.
-    - Verified by integration test `test_checkpoint_and_rollback_on_temp_repo`.
+    - `take_snapshot`: Uses an isolated temporary index (`GIT_INDEX_FILE`), `git write-tree`, and `git commit-tree` to capture worktree state non-destructively under `refs/ruby/checkpoints/<id>`, never mutating the real index or moving HEAD.
+    - `rollback_last_step`: Restores the repository via `git restore --source=<sha> --worktree --staged -- .` and `git clean -fd` (respecting `.gitignore`), never calling `git reset --hard` and preserving HEAD.
+    - Tested by integration tests `test_checkpoint_and_rollback_on_temp_repo` and `test_checkpoint_manager_temp_index_and_uncommitted_untracked_and_ignored_files`.
 
 ---
 
@@ -61,7 +61,7 @@ Copyright (c) 2024-2026 Google LLC.
   - Added `ruby-config::project_context` (`crates/ruby-config/src/project_context.rs`):
     - `is_folder_trusted`: Verifies folder residency against configured allowed roots and rejects sensitive system paths.
     - `load_project_instructions`: Loads `RUBY.md` if and only if `is_trusted` is `true`. Untrusted folders return `None` and log a security warning.
-    - Verified by 3 unit tests in `ruby-config`.
+    - Tested by 3 unit tests in `ruby-config`.
 
 ---
 
@@ -81,7 +81,7 @@ Copyright (c) 2024-2026 Google LLC.
     - `ApprovalMode::{Default, AutoEdit, Plan, Yolo}`
     - `ToolActionClass::{ReadOnly, FileEdit, ShellExecution, Network, Destructive}`
     - `evaluate_tool_approval`: Correctly auto-approves read-only actions, gates edits under AutoEdit, blocks mutating actions in Plan mode, and enforces sandbox isolation for YOLO mode.
-    - Verified by 4 unit tests in `ruby-policy`.
+    - Tested by 4 unit tests in `ruby-policy`.
 
 ---
 
@@ -101,4 +101,4 @@ Copyright (c) 2024-2026 Google LLC.
 - **What Was Implemented in M8:**
   - Added `compress_conversation_history` (`crates/ruby-core/src/chat.rs`):
     - Evaluates history length. When exceeding `max_turns`, retains the latest `keep_recent_turns` verbatim and condenses preceding messages into a clean `[Prior conversation summary]` system message.
-    - Verified by unit test `test_compress_conversation_history`.
+    - Tested by unit test `test_compress_conversation_history`.

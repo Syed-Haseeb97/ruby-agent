@@ -15,7 +15,11 @@
 //! Formatted as `[12] button "Send" (x,y,w,h)` with password values strictly redacted.
 
 use async_trait::async_trait;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -99,6 +103,11 @@ impl ModelRequest {
 
     pub fn with_image(mut self, jpeg_bytes: Vec<u8>) -> Self {
         self.image_jpeg_bytes = Some(jpeg_bytes);
+        self
+    }
+
+    pub fn with_audio(mut self, audio_bytes: Vec<u8>) -> Self {
+        self.audio_wav_bytes = Some(audio_bytes);
         self
     }
 
@@ -410,6 +419,603 @@ impl ModelProvider for MockModelProvider {
     }
 }
 
+/// Real Gemini API provider reusing official Google Gemini endpoints.
+pub struct GeminiProvider {
+    pub id: String,
+    pub model: String,
+    pub api_key: String,
+    pub base_url: Option<String>,
+    pub client: Client,
+    pub health: ProviderHealthState,
+}
+
+impl GeminiProvider {
+    pub fn new(
+        id: impl Into<String>,
+        model: impl Into<String>,
+        api_key: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            model: model.into(),
+            api_key: api_key.into(),
+            base_url: None,
+            client: Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .unwrap_or_default(),
+            health: ProviderHealthState::default(),
+        }
+    }
+
+    pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.base_url = Some(base_url.into());
+        self
+    }
+}
+
+#[async_trait]
+impl ModelProvider for GeminiProvider {
+    fn provider_id(&self) -> &str {
+        &self.id
+    }
+
+    fn model_name(&self) -> &str {
+        &self.model
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities::multimodal()
+    }
+
+    async fn generate(&self, request: &ModelRequest) -> Result<ModelResponse, ProviderError> {
+        let base = self
+            .base_url
+            .as_deref()
+            .unwrap_or("https://generativelanguage.googleapis.com");
+        let url = format!("{base}/v1beta/models/{}:generateContent", self.model);
+
+        let mut parts = Vec::new();
+
+        if let Some(audio) = &request.audio_wav_bytes {
+            parts.push(json!({
+                "inlineData": {
+                    "mimeType": "audio/wav",
+                    "data": BASE64.encode(audio)
+                }
+            }));
+        }
+
+        if let Some(img) = &request.image_jpeg_bytes {
+            parts.push(json!({
+                "inlineData": {
+                    "mimeType": "image/jpeg",
+                    "data": BASE64.encode(img)
+                }
+            }));
+        }
+
+        parts.push(json!({ "text": &request.prompt }));
+
+        let mut body = json!({
+            "contents": [{ "parts": parts }]
+        });
+
+        if let Some(sys) = &request.system_instruction {
+            body["systemInstruction"] = json!({
+                "parts": [{ "text": sys }]
+            });
+        }
+
+        let resp = self
+            .client
+            .post(&url)
+            .header("x-goog-api-key", &self.api_key)
+            .header("content-type", "application/json")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    ProviderError::Timeout(e.to_string())
+                } else {
+                    ProviderError::Network(e.to_string())
+                }
+            })?;
+
+        let status = resp.status();
+        let resp_text = resp
+            .text()
+            .await
+            .map_err(|e| ProviderError::Network(e.to_string()))?;
+
+        if status.as_u16() == 429 {
+            return Err(ProviderError::RateLimited(resp_text));
+        }
+
+        if status.is_server_error() {
+            return Err(ProviderError::ServerError(status.as_u16(), resp_text));
+        }
+
+        if !status.is_success() {
+            if resp_text.contains("RESOURCE_EXHAUSTED") || resp_text.contains("quota") {
+                return Err(ProviderError::QuotaExceeded(resp_text));
+            }
+            return Err(ProviderError::Other(format!("HTTP {status}: {resp_text}")));
+        }
+
+        let parsed: serde_json::Value = serde_json::from_str(&resp_text).map_err(|e| {
+            ProviderError::Other(format!("Failed to parse Gemini response JSON: {e}"))
+        })?;
+
+        let text = parsed["candidates"][0]["content"]["parts"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+
+        Ok(ModelResponse {
+            text,
+            provider_id: self.id.clone(),
+            model_name: self.model.clone(),
+            used_fallback: false,
+        })
+    }
+
+    fn is_healthy(&self) -> bool {
+        self.health.is_healthy()
+    }
+
+    fn record_error(&self, error: &ProviderError) {
+        self.health.record_error(error);
+    }
+
+    fn record_success(&self) {
+        self.health.record_success();
+    }
+}
+
+/// Real OpenAI-compatible API provider (FreeLLMAPI, OpenRouter, Groq, local gateways).
+pub struct OpenAiCompatibleProvider {
+    pub id: String,
+    pub model: String,
+    pub api_key: Option<String>,
+    pub base_url: String,
+    pub client: Client,
+    pub health: ProviderHealthState,
+    pub caps: ProviderCapabilities,
+}
+
+impl OpenAiCompatibleProvider {
+    pub fn new(
+        id: impl Into<String>,
+        model: impl Into<String>,
+        base_url: impl Into<String>,
+        api_key: Option<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            model: model.into(),
+            api_key,
+            base_url: base_url.into(),
+            client: Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .unwrap_or_default(),
+            health: ProviderHealthState::default(),
+            caps: ProviderCapabilities::text_only(), // Default text-only (zero image bytes sent)
+        }
+    }
+
+    pub fn with_capabilities(mut self, caps: ProviderCapabilities) -> Self {
+        self.caps = caps;
+        self
+    }
+}
+
+#[async_trait]
+impl ModelProvider for OpenAiCompatibleProvider {
+    fn provider_id(&self) -> &str {
+        &self.id
+    }
+
+    fn model_name(&self) -> &str {
+        &self.model
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.caps
+    }
+
+    async fn generate(&self, request: &ModelRequest) -> Result<ModelResponse, ProviderError> {
+        let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
+
+        let mut messages = Vec::new();
+        if let Some(sys) = &request.system_instruction {
+            messages.push(json!({
+                "role": "system",
+                "content": sys
+            }));
+        }
+
+        if self.caps.supports_vision {
+            if let Some(img) = &request.image_jpeg_bytes {
+                let b64 = BASE64.encode(img);
+                messages.push(json!({
+                    "role": "user",
+                    "content": [
+                        { "type": "text", "text": &request.prompt },
+                        { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{b64}") } }
+                    ]
+                }));
+            } else {
+                messages.push(json!({
+                    "role": "user",
+                    "content": &request.prompt
+                }));
+            }
+        } else {
+            messages.push(json!({
+                "role": "user",
+                "content": &request.prompt
+            }));
+        }
+
+        let body = json!({
+            "model": &self.model,
+            "messages": messages,
+            "temperature": request.temperature.unwrap_or(0.2)
+        });
+
+        let mut req_builder = self
+            .client
+            .post(&url)
+            .header("content-type", "application/json");
+
+        if let Some(key) = &self.api_key {
+            req_builder = req_builder.header("Authorization", format!("Bearer {key}"));
+        }
+
+        let resp = req_builder.json(&body).send().await.map_err(|e| {
+            if e.is_timeout() {
+                ProviderError::Timeout(e.to_string())
+            } else {
+                ProviderError::Network(e.to_string())
+            }
+        })?;
+
+        let status = resp.status();
+        let resp_text = resp
+            .text()
+            .await
+            .map_err(|e| ProviderError::Network(e.to_string()))?;
+
+        if status.as_u16() == 429 {
+            return Err(ProviderError::RateLimited(resp_text));
+        }
+
+        if status.is_server_error() {
+            return Err(ProviderError::ServerError(status.as_u16(), resp_text));
+        }
+
+        if !status.is_success() {
+            if resp_text.contains("quota") || resp_text.contains("insufficient_quota") {
+                return Err(ProviderError::QuotaExceeded(resp_text));
+            }
+            return Err(ProviderError::Other(format!("HTTP {status}: {resp_text}")));
+        }
+
+        let parsed: serde_json::Value = serde_json::from_str(&resp_text).map_err(|e| {
+            ProviderError::Other(format!("Failed to parse OpenAI response JSON: {e}"))
+        })?;
+
+        let text = parsed["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+
+        Ok(ModelResponse {
+            text,
+            provider_id: self.id.clone(),
+            model_name: self.model.clone(),
+            used_fallback: false,
+        })
+    }
+
+    fn is_healthy(&self) -> bool {
+        self.health.is_healthy()
+    }
+
+    fn record_error(&self, error: &ProviderError) {
+        self.health.record_error(error);
+    }
+
+    fn record_success(&self) {
+        self.health.record_success();
+    }
+}
+
+/// Builds an ordered ProviderChain according to configuration:
+/// 1. Primary Gemini (`gemini-3.8-flash` with primary key)
+/// 2. Fallback Gemini (`gemini-3-flash-preview` with primary key)
+/// 3. Secondary Gemini (if secondary key configured)
+/// 4. OpenAI-compatible / FreeLLMAPI gateway
+pub fn build_provider_chain(
+    gemini_key: Option<String>,
+    secondary_gemini_key: Option<String>,
+    primary_model: Option<String>,
+    fallback_model: Option<String>,
+    freellmapi_base_url: Option<String>,
+    freellmapi_key: Option<String>,
+    freellmapi_model: Option<String>,
+) -> Arc<ProviderChain> {
+    let mut providers: Vec<Arc<dyn ModelProvider>> = Vec::new();
+
+    let p_model = primary_model.unwrap_or_else(|| "gemini-3.8-flash".to_string());
+    let f_model = fallback_model.unwrap_or_else(|| "gemini-3-flash-preview".to_string());
+
+    if let Some(key) = gemini_key {
+        if !key.trim().is_empty() {
+            // 1. Primary Gemini
+            providers.push(Arc::new(GeminiProvider::new(
+                "gemini-primary",
+                &p_model,
+                &key,
+            )));
+            // 2. Fallback Gemini model on same key
+            providers.push(Arc::new(GeminiProvider::new(
+                "gemini-fallback",
+                &f_model,
+                &key,
+            )));
+        }
+    }
+
+    if let Some(sec_key) = secondary_gemini_key {
+        if !sec_key.trim().is_empty() {
+            // 3. Second Gemini key
+            providers.push(Arc::new(GeminiProvider::new(
+                "gemini-secondary",
+                &p_model,
+                &sec_key,
+            )));
+        }
+    }
+
+    // 4. OpenAI-compatible gateway (e.g. FreeLLMAPI)
+    let openai_base = freellmapi_base_url
+        .or_else(|| std::env::var("FREELLMAPI_BASE_URL").ok())
+        .unwrap_or_else(|| "http://localhost:3001/v1".to_string());
+    let openai_model = freellmapi_model
+        .or_else(|| std::env::var("FREELLMAPI_MODEL").ok())
+        .unwrap_or_else(|| "auto".to_string());
+    let openai_key = freellmapi_key.or_else(|| std::env::var("FREELLMAPI_API_KEY").ok());
+
+    providers.push(Arc::new(OpenAiCompatibleProvider::new(
+        "openai-compat",
+        openai_model,
+        openai_base,
+        openai_key,
+    )));
+
+    Arc::new(ProviderChain::new(providers))
+}
+
+/// Helper that resolves credentials and environment variables to construct the default `ProviderChain`.
+pub fn build_provider_chain_from_env() -> Arc<ProviderChain> {
+    let gemini_key = ruby_gemini::get_api_key_for_slot(ruby_gemini::KeySlot::Dictation)
+        .or_else(ruby_gemini::get_dictation_api_key)
+        .or_else(|| std::env::var("GEMINI_API_KEY").ok());
+    let secondary_gemini_key = std::env::var("GEMINI_SECONDARY_API_KEY").ok();
+    let freellmapi_key = std::env::var("FREELLMAPI_API_KEY").ok();
+
+    build_provider_chain(
+        gemini_key,
+        secondary_gemini_key,
+        None,
+        None,
+        None,
+        freellmapi_key,
+        None,
+    )
+}
+
+/// ProviderChain adapter for ChatClient interface.
+pub struct ProviderChainChatClient {
+    pub chain: Arc<ProviderChain>,
+}
+
+impl ProviderChainChatClient {
+    pub fn new(chain: Arc<ProviderChain>) -> Self {
+        Self { chain }
+    }
+}
+
+#[async_trait]
+impl ruby_gemini::ChatClient for ProviderChainChatClient {
+    async fn send_message(
+        &self,
+        history: &[ruby_gemini::ChatMessage],
+        message: &str,
+    ) -> Result<ruby_gemini::ChatTurnResponse, ruby_gemini::GeminiError> {
+        let mut full_prompt = String::new();
+        for msg in history {
+            match msg.role {
+                ruby_gemini::ChatRole::User => {
+                    full_prompt.push_str(&format!("User: {}\n", msg.content))
+                }
+                ruby_gemini::ChatRole::Model | ruby_gemini::ChatRole::Assistant => {
+                    full_prompt.push_str(&format!("Assistant: {}\n", msg.content))
+                }
+                ruby_gemini::ChatRole::System => {
+                    full_prompt.push_str(&format!("System: {}\n", msg.content))
+                }
+            }
+        }
+        full_prompt.push_str(&format!("User: {message}\nAssistant:"));
+
+        let req = ModelRequest::new_text(full_prompt);
+        let resp = self.chain.execute_with_failover(&req).await.map_err(|e| {
+            ruby_gemini::GeminiError::Api(format!("ProviderChain chat generation failed: {e}"))
+        })?;
+
+        let emotion = if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&resp.text) {
+            parsed["emotion"].as_str().map(|s| s.to_string())
+        } else {
+            None
+        };
+
+        Ok(ruby_gemini::ChatTurnResponse {
+            text: resp.text,
+            detected_emotion: emotion,
+            served_backend: format!("{}/{}", resp.provider_id, resp.model_name),
+        })
+    }
+
+    fn last_served_backend(&self) -> String {
+        self.chain
+            .last_served_backend()
+            .unwrap_or_else(|| "provider_chain".to_string())
+    }
+}
+
+/// ProviderChain adapter for DictationClient interface.
+/// Audio is sent ONLY to providers declaring `supports_audio`.
+pub struct ProviderChainDictationClient {
+    pub chain: Arc<ProviderChain>,
+}
+
+impl ProviderChainDictationClient {
+    pub fn new(chain: Arc<ProviderChain>) -> Self {
+        Self { chain }
+    }
+}
+
+#[async_trait]
+impl ruby_gemini::DictationClient for ProviderChainDictationClient {
+    async fn transcribe_and_cleanup(
+        &self,
+        wav_data: &[u8],
+        prompt_override: Option<&str>,
+    ) -> Result<String, ruby_gemini::GeminiError> {
+        let prompt = prompt_override.unwrap_or(
+            "Transcribe and clean up this dictation audio. Remove filler words, stuttering, and repetitions. Fix punctuation."
+        );
+        // Note: audio_wav_bytes is supplied here. ProviderChain strictly skips any provider where !caps.supports_audio
+        let req = ModelRequest::new_text(prompt).with_audio(wav_data.to_vec());
+        let resp = self.chain.execute_with_failover(&req).await.map_err(|e| {
+            ruby_gemini::GeminiError::Api(format!(
+                "ProviderChain dictation transcription failed: {e}"
+            ))
+        })?;
+
+        Ok(resp.text)
+    }
+
+    fn last_served_backend(&self) -> Option<String> {
+        self.chain.last_served_backend()
+    }
+}
+
+/// ProviderChain adapter for ComputerUseModelClient interface.
+/// Text-only models receive indexed UIA/OCR observation text; image bytes are stripped.
+pub struct ProviderChainComputerUseClient {
+    pub chain: Arc<ProviderChain>,
+    pub dry_run: bool,
+}
+
+impl ProviderChainComputerUseClient {
+    pub fn new(chain: Arc<ProviderChain>, dry_run: bool) -> Self {
+        Self { chain, dry_run }
+    }
+}
+
+#[async_trait]
+impl ruby_actions::computer_use::agent_loop::ComputerUseModelClient
+    for ProviderChainComputerUseClient
+{
+    async fn propose_action(
+        &self,
+        goal: &str,
+        step: usize,
+        step_history: &[ruby_actions::computer_use::agent_loop::StepRecord],
+        screen: &ruby_actions::computer_use::executor::ScreenCapture,
+    ) -> Result<ruby_actions::computer_use::action::ComputerAction, String> {
+        let prompt = format!(
+            "Goal: {goal}\nStep: {step}\nHistory: {:?}\nAnalyze the screen and return a ComputerAction JSON.",
+            step_history
+        );
+
+        let mut req = ModelRequest::new_text(prompt).with_image(screen.jpeg_bytes.clone());
+        req = req.with_observation(format!(
+            "[Screen capture resolution: {}x{}]",
+            screen.width, screen.height
+        ));
+
+        let resp = self
+            .chain
+            .execute_with_failover(&req)
+            .await
+            .map_err(|e| format!("ProviderChain computer use proposal failed: {e}"))?;
+
+        ruby_actions::computer_use::gemini_vision::GeminiVisionComputerUseModelClient::parse_action_response(&resp.text)
+    }
+
+    async fn propose_action_with_observation(
+        &self,
+        goal: &str,
+        step: usize,
+        step_history: &[ruby_actions::computer_use::agent_loop::StepRecord],
+        observation: &ruby_actions::computer_use::uia::Observation,
+    ) -> Result<ruby_actions::computer_use::action::ComputerAction, String> {
+        match observation {
+            ruby_actions::computer_use::uia::Observation::Screenshot(sc) => {
+                self.propose_action(goal, step, step_history, sc).await
+            }
+            ruby_actions::computer_use::uia::Observation::Uia(tree) => {
+                let prompt = format!(
+                    "Goal: {goal}\nStep: {step}\nHistory: {:?}\nWindow: '{}' ({})\nAnalyze the UI tree and return a ComputerAction JSON.",
+                    step_history, tree.window_title, tree.process_name
+                );
+
+                let obs_text = if !tree.formatted_tree.is_empty() {
+                    tree.formatted_tree.clone()
+                } else {
+                    format!(
+                        "[Window: {}, Process: {}, Total nodes: {}]",
+                        tree.window_title, tree.process_name, tree.total_nodes
+                    )
+                };
+
+                let req = ModelRequest::new_text(prompt).with_observation(obs_text);
+                let resp = self
+                    .chain
+                    .execute_with_failover(&req)
+                    .await
+                    .map_err(|e| format!("ProviderChain computer use proposal failed: {e}"))?;
+
+                ruby_actions::computer_use::gemini_vision::GeminiVisionComputerUseModelClient::parse_action_response(&resp.text)
+            }
+            ruby_actions::computer_use::uia::Observation::Hybrid { screenshot, uia } => {
+                let prompt = format!(
+                    "Goal: {goal}\nStep: {step}\nHistory: {:?}\nWindow: '{}' ({})\nAnalyze the screen and UI tree and return a ComputerAction JSON.",
+                    step_history, uia.window_title, uia.process_name
+                );
+
+                let req = ModelRequest::new_text(prompt)
+                    .with_image(screenshot.jpeg_bytes.clone())
+                    .with_observation(uia.formatted_tree.clone());
+                let resp = self
+                    .chain
+                    .execute_with_failover(&req)
+                    .await
+                    .map_err(|e| format!("ProviderChain computer use proposal failed: {e}"))?;
+
+                ruby_actions::computer_use::gemini_vision::GeminiVisionComputerUseModelClient::parse_action_response(&resp.text)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -638,5 +1244,177 @@ mod tests {
             "Password must never appear in formatted text!"
         );
         assert!(formatted.contains(r#"value="[REDACTED_PASSWORD]""#));
+    }
+
+    #[tokio::test]
+    async fn test_real_http_failover_and_cooldown_through_real_call_path() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let gemini_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gemini_port = gemini_listener.local_addr().unwrap().port();
+
+        let openai_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let openai_port = openai_listener.local_addr().unwrap().port();
+
+        let gemini_hits = Arc::new(AtomicUsize::new(0));
+        let gemini_hits_clone = Arc::clone(&gemini_hits);
+
+        // Spawn mock Gemini server (Primary)
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = gemini_listener.accept().await {
+                gemini_hits_clone.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                // Returns 429 Rate Limit
+                let body = r#"{"error":{"code":429,"message":"Resource exhausted"}}"#;
+                let response = format!(
+                    "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        let openai_hits = Arc::new(AtomicUsize::new(0));
+        let openai_hits_clone = Arc::clone(&openai_hits);
+
+        // Spawn mock OpenAI server (Fallback)
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = openai_listener.accept().await {
+                openai_hits_clone.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                // Returns 200 OK
+                let body = r#"{"choices":[{"message":{"content":"{\"response\":\"Fallback success from mock HTTP!\",\"emotion\":\"happy\"}"}}]}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        let p1 = Arc::new(
+            GeminiProvider::new("gemini-primary", "gemini-3.8-flash", "test-gemini-key")
+                .with_base_url(format!("http://127.0.0.1:{gemini_port}")),
+        );
+        let p2 = Arc::new(OpenAiCompatibleProvider::new(
+            "openai-compat",
+            "auto",
+            format!("http://127.0.0.1:{openai_port}"),
+            Some("test-openai-key".to_string()),
+        ));
+
+        let chain = Arc::new(ProviderChain::new(vec![p1, p2]));
+
+        // Wire into ChatClient
+        let chat_client = ProviderChainChatClient::new(Arc::clone(&chain));
+
+        // Call 1: Primary fails with 429, falls over to secondary via real HTTP call path!
+        use ruby_gemini::ChatClient;
+        let resp1 = chat_client
+            .send_message(&[], "Hello real failover test")
+            .await
+            .expect("Chat call should succeed via failover to OpenAI server");
+
+        assert!(resp1.text.contains("Fallback success from mock HTTP"));
+        assert_eq!(resp1.served_backend, "openai-compat/auto");
+        assert_eq!(gemini_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(openai_hits.load(Ordering::SeqCst), 1);
+
+        // Call 2: Primary is now in cooldown! It MUST be skipped immediately, hitting secondary directly!
+        let resp2 = chat_client
+            .send_message(&[], "Second message during cooldown")
+            .await
+            .expect("Second call should succeed directly via secondary");
+
+        assert!(resp2.text.contains("Fallback success from mock HTTP"));
+        // Gemini server hit count must remain 1 (zero network calls during cooldown!)
+        assert_eq!(
+            gemini_hits.load(Ordering::SeqCst),
+            1,
+            "Primary provider in cooldown must be skipped without network request"
+        );
+        // OpenAI server hit count increments to 2
+        assert_eq!(openai_hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn test_computer_use_text_only_provider_zero_image_bytes_mock_http() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let received_body = Arc::new(Mutex::new(String::new()));
+        let body_clone = Arc::clone(&received_body);
+
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 8192];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                *body_clone.lock().unwrap() = text;
+
+                let body = r#"{"choices":[{"message":{"content":"{\"action\":\"click\",\"x\":150,\"y\":250}"}}]}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        // Provider is text-only OpenAiCompatibleProvider
+        let text_provider = Arc::new(OpenAiCompatibleProvider::new(
+            "text-gw",
+            "gpt-4o-mini",
+            format!("http://127.0.0.1:{port}"),
+            None,
+        ));
+
+        let chain = Arc::new(ProviderChain::new(vec![text_provider]));
+        let cu_client = ProviderChainComputerUseClient::new(chain, false);
+
+        use ruby_actions::computer_use::agent_loop::ComputerUseModelClient;
+        use ruby_actions::computer_use::executor::ScreenCapture;
+
+        // Propose action with screenshot image bytes
+        let screen = ScreenCapture {
+            width: 1920,
+            height: 1080,
+            jpeg_bytes: vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10],
+        };
+
+        let action = cu_client
+            .propose_action("Click submit", 1, &[], &screen)
+            .await
+            .expect("Computer use proposal should succeed");
+
+        // Action parsed as Click(150, 250)
+        assert!(matches!(
+            action,
+            ruby_actions::computer_use::action::ComputerAction::Click { x: 150, y: 250, .. }
+        ));
+
+        // Invariant: The text-only server must NOT have received any image_url or base64 data
+        let req_text = received_body.lock().unwrap().clone();
+        assert!(
+            !req_text.contains("image_url"),
+            "Text-only provider must receive zero image_url blocks"
+        );
+        assert!(
+            !req_text.contains("/9j/"), // standard base64 jpeg header
+            "Text-only provider must receive zero base64 image bytes"
+        );
+        assert!(
+            req_text.contains("Screen capture resolution: 1920x1080"),
+            "Text-only provider must receive adapted text observation"
+        );
     }
 }

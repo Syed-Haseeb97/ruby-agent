@@ -27,7 +27,7 @@
 - File: `crates/ruby-dictation/src/stt_engine.rs`, `crates/ruby-dictation/src/lib.rs`
 - Implemented `SttEngine` trait.
 - `GeminiSttEngine`: Primary path utilizing Gemini 3.8 Flash via `DictationClient` with `x-goog-api-key` header.
-- `OfflineWhisperSttEngine`: Optional offline fallback, disabled by default, requires explicit user activation and verified model checksum.
+- `OfflineWhisperSttEngine`: Optional offline fallback, disabled by default, requires explicit user activation and validated model checksum.
   - Model info: Whisper `tiny.en` (~75MB, MIT License), Whisper `base.en` (~142MB, MIT License).
 - `FallbackSttChain`: Manages primary cloud routing and respects the explicit fallback opt-in toggle (never silently falls back without user consent).
 - Added unit tests for primary transcription, disabled default state, checksum validation, and fallback chain gating.
@@ -94,9 +94,9 @@
 ---
 
 ## 4. WHAT WAS NOT DONE / NOT OBSERVED
-- Live physical microphone acoustic detection via ONNX is `UNVERIFIED-ON-DEVICE` (verified via trait, disabled default state, and checksum validation unit tests).
-- Local Whisper inference on real audio hardware is `UNVERIFIED-ON-DEVICE` (verified via `SttEngine` mock tests, checksum verification tests, and fallback chain tests).
-- Real desktop video capture via FFmpeg is `mock-level` in tests (verified via batch script subprocess lifecycles, argument parsing, denylist window inspection, and retention purge logic).
+- Live physical microphone acoustic detection via ONNX is `UNVERIFIED-ON-DEVICE` (tested via trait, disabled default state, and checksum validation unit tests).
+- Local Whisper inference on real audio hardware is `UNVERIFIED-ON-DEVICE` (tested via `SttEngine` mock tests, checksum validation tests, and fallback chain tests).
+- Real desktop video capture via FFmpeg is `mock-level` in tests (tested via batch script subprocess lifecycles, argument parsing, denylist window inspection, and retention purge logic).
 
 ---
 

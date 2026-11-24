@@ -3,7 +3,7 @@
 **Document Path**: `docs/ON_DEVICE_CHECKLIST.md`  
 **Purpose**: Single master physical testing document merging all milestone testing guides (`M0` through `M7`) in sequential order.  
 **Auditor / Tester**: Haseeb (Physical Windows 11 Workstation)  
-**Evidence Standard**: Every item below must be physically executed and observed on real hardware (screen, keyboard, microphone, speaker). Any item not physically verified is classified as `UNVERIFIED-ON-DEVICE`.
+**Evidence Standard**: Every item below must be physically executed and observed on real hardware (screen, keyboard, microphone, speaker). Any item not physically tested on real hardware is classified as `UNVERIFIED-ON-DEVICE`.
 
 ---
 
@@ -65,7 +65,7 @@
 | **M3-02** | **Telegram Numeric ID Pairing** | Send `/status` from paired phone and from an unauthenticated phone. | Paired phone receives status report; unauthenticated phone is dropped silently. | `UNVERIFIED-ON-DEVICE` |
 | **M3-03** | **CSPRNG 6-Digit Confirmation** | Issue a shell command via Telegram (`/shell cargo check`). | Ruby requests confirmation with single-use 6-digit code. Valid `/yes <code>` executes command. | `UNVERIFIED-ON-DEVICE` |
 | **M3-04** | **Replay & Freshness Protection** | Disconnect network, send Telegram command, wait 2 minutes, reconnect. | Stale update (>60s) is dropped silently without execution. | `UNVERIFIED-ON-DEVICE` |
-| **M3-05** | **Antigravity CLI (`agy`) Bridge** | Trigger tool call to inspect open PRs on GitHub repo. | Tool executes via argv-only invocation; output is bounded and verified. | `UNVERIFIED-ON-DEVICE` |
+| **M3-05** | **Antigravity CLI (`agy`) Bridge** | Trigger tool call to inspect open PRs on GitHub repo. | Tool executes via argv-only invocation; output is bounded and validated. | `UNVERIFIED-ON-DEVICE` |
 
 ---
 

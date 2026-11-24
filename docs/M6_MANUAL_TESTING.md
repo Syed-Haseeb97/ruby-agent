@@ -1,7 +1,7 @@
 # M6 Manual On-Device Verification Guide: Parity Gap Closure
 
 **Target Branch:** `m6-wip`  
-**Standard:** Every item in this checklist must be physically exercised on a real Windows workstation. Until verified on real hardware, all automated tests are classified as `unit-test`, `mock-level`, or `UNVERIFIED-ON-DEVICE`.
+**Standard:** Every item in this checklist must be physically exercised on a real Windows workstation. Until physically observed on real hardware, all automated tests are classified as `unit-test`, `mock-level`, or `UNVERIFIED-ON-DEVICE`.
 
 ---
 

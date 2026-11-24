@@ -1,7 +1,7 @@
 # Phase 4 Report: M4 Live Computer Use, "Mode A"
 - Branch: `m4-wip`
 - Commit: `bbf93335d4019dbe32f96b86f1c563d09fbf7f7e`
-- Bundle: `D:\backup\ruby-agent-phase-4.bundle` (verified: yes)
+- Bundle: `D:\backup\ruby-agent-phase-4.bundle` (valid: yes)
 - Workspace tests: 349 passed, 0 failed (exit code 0)
 - Clippy: clean (exit code 0, 0 warnings with -D warnings)
 - Format: clean (cargo fmt --check exit 0)

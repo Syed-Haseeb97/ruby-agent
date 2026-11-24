@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
+use tracing::warn;
 
 use crate::logging::RedactedJsonLogger;
 use crate::CoreError;
@@ -117,6 +118,7 @@ pub struct MissionSupervisor {
     pub logger: RedactedJsonLogger,
     pub audit_log_path: PathBuf,
     pub skipped_destructive_count: usize,
+    pub checkpoint_manager: Arc<crate::checkpoint::CheckpointManager>,
 }
 
 impl MissionSupervisor {
@@ -131,7 +133,22 @@ impl MissionSupervisor {
             logger,
             audit_log_path,
             skipped_destructive_count: 0,
+            checkpoint_manager: Arc::new(crate::checkpoint::CheckpointManager::new()),
         }
+    }
+
+    pub fn with_checkpoint_manager(
+        mut self,
+        checkpoint_manager: Arc<crate::checkpoint::CheckpointManager>,
+    ) -> Self {
+        self.checkpoint_manager = checkpoint_manager;
+        self
+    }
+
+    /// Rolls back the target repository to the most recent step checkpoint.
+    pub fn rollback_last_step(&self) -> Result<String, CoreError> {
+        self.checkpoint_manager
+            .rollback_last_step(&self.config.workspace_root)
     }
 
     /// Triggers the emergency kill switch immediately (hotkey / Telegram /stop).
@@ -301,9 +318,27 @@ impl MissionSupervisor {
             }
 
             let step_start = Instant::now();
-            let raw_reply = agy
+            let step_checkpoint_id = format!("mission_{}_step_{}", self.config.mission_id, step);
+            let _ = self
+                .checkpoint_manager
+                .take_snapshot(&self.config.workspace_root, &step_checkpoint_id);
+
+            let raw_reply_res = agy
                 .run_step(&current_prompt, &self.config.workspace_root)
-                .await?;
+                .await;
+            let raw_reply = match raw_reply_res {
+                Ok(r) => r,
+                Err(e) => {
+                    warn!(
+                        "Mission step {} failed: {}. Rolling back to checkpoint...",
+                        step, e
+                    );
+                    let _ = self
+                        .checkpoint_manager
+                        .rollback_last_step(&self.config.workspace_root);
+                    return Err(e);
+                }
+            };
             let duration_ms = step_start.elapsed().as_millis() as u64;
 
             // Output size bounding: truncate if exceeding per-step cap
@@ -996,5 +1031,49 @@ mod tests {
             ..client_readonly
         };
         assert!(client_edits.allow_edits);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn test_live_real_clients_transcript() {
+        let workspace = PathBuf::from("D:\\projects\\mission_cli_test");
+        let agy = ProcessAgyClient {
+            agy_binary_path: PathBuf::from("D:\\ADMIN\\bin\\agy.exe"),
+            timeout: std::time::Duration::from_secs(30),
+            max_output_bytes: 100 * 1024,
+            allow_edits: false,
+        };
+        let agy_res = agy
+            .run_step(
+                "Do not call any tools. Output hello in one sentence.",
+                &workspace,
+            )
+            .await;
+        println!("=== RAW AGY OUTPUT ===");
+        match &agy_res {
+            Ok(out) => println!("SUCCESS:\n{}", out),
+            Err(e) => println!("ERROR:\n{:?}", e),
+        }
+
+        let gemini = GeminiCliClient {
+            gemini_binary_path: PathBuf::from(
+                "C:\\Users\\ADMIN\\AppData\\Roaming\\npm\\gemini.cmd",
+            ),
+            timeout: std::time::Duration::from_secs(30),
+            max_output_bytes: 100 * 1024,
+            allow_edits: false,
+            model: None,
+        };
+        let gemini_res = gemini
+            .run_step(
+                "Do not call any tools. Output hello in one sentence.",
+                &workspace,
+            )
+            .await;
+        println!("=== RAW GEMINI CLI OUTPUT ===");
+        match &gemini_res {
+            Ok(out) => println!("SUCCESS:\n{}", out),
+            Err(e) => println!("ERROR:\n{:?}", e),
+        }
     }
 }

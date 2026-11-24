@@ -679,7 +679,7 @@ pub async fn start_computer_use_task(
     }
 
     // 1. Paid dictation-tier Gemini API key ONLY. Fail if no key is present.
-    let api_key = ruby_gemini::get_api_key_for_slot(ruby_gemini::KeySlot::Dictation)
+    let _api_key = ruby_gemini::get_api_key_for_slot(ruby_gemini::KeySlot::Dictation)
         .or_else(ruby_gemini::get_dictation_api_key)
         .ok_or_else(|| {
             "Computer use requires paid dictation-tier Gemini API key (KeySlot::Dictation), but no key was configured in secure storage or environment.".to_string()
@@ -705,9 +705,13 @@ pub async fn start_computer_use_task(
         }
     };
 
-    // 3. Resolve model client. No mock fallback in non-test builds.
-    let model_client: Arc<dyn ruby_actions::computer_use::ComputerUseModelClient> =
-        { Arc::new(build_computer_use_model_client(api_key, dry_run)) };
+    // 3. Resolve model client via ProviderChain.
+    let model_client: Arc<dyn ruby_actions::computer_use::ComputerUseModelClient> = Arc::new(
+        ruby_core::provider_chain::ProviderChainComputerUseClient::new(
+            Arc::clone(&state.provider_chain),
+            dry_run,
+        ),
+    );
 
     *state.computer_use_active_goal.lock().unwrap() = Some(trimmed.to_string());
 

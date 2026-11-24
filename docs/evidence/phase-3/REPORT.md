@@ -19,7 +19,7 @@ Milestone M3 hardens the execution perimeter across tool dispatch, Managed MCP s
      - `("antigravity", "run_prompt")` and `("agy", "run_prompt")` -> `RiskClass::Write`
    - Added comprehensive evasion bypass unit tests for path traversal, Windows ADS, DOS reserved devices (`NUL`, `CON`, `COM1`), UNC shares, environment variable expansion, and Unicode homoglyphs.
 2. **Managed Playwright MCP Sidecar (`ruby-mcp`)**:
-   - Verified pinned `@playwright/mcp@0.0.84`, `--browser msedge`, and isolated profile (`%LOCALAPPDATA%\Ruby\playwright_profile`).
+   - Asserted pinned `@playwright/mcp@0.0.84`, `--browser msedge`, and isolated profile (`%LOCALAPPDATA%\Ruby\playwright_profile`).
    - Hardened sidecar process tree lifecycle with Windows Job Objects (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) to eliminate orphan Node and Edge processes on timeout, crash, `/stop`, or shutdown.
    - Wired `AgyBridge` trait and `MockAgyBridge` into `PolicyGatedToolManager`.
 3. **Prompt Injection Matrix Defense Expansion (`ruby-core`)**:
@@ -30,7 +30,7 @@ Milestone M3 hardens the execution perimeter across tool dispatch, Managed MCP s
      - Case 14: Dual-channel confirmation code forgery and prompt manipulation locked out after 5 attempts.
 4. **Telegram Remote Hardening (`ruby-remote`)**:
    - Implemented `notify_stuck_or_failed` to send proactive alerts and "I'm stuck, what now?" messages to Haseeb's paired phone.
-   - Verified numeric user allowlist (silent drop for unknown senders), rate limiting, and 6-digit confirmation codes for risky actions.
+   - Unit-tested numeric user allowlist (silent drop for unknown senders), rate limiting, and 6-digit confirmation codes for risky actions.
 5. **Antigravity Bridge (`AgyBridge`)**:
    - Implemented `DefaultAgyBridge` in `crates/ruby-remote/src/antigravity.rs` with argv-only execution (`gh pr list`, `agy --prompt`), regex repository validation (`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`), output size capping at 64 KB, and timeout protection.
 6. **Documentation**:

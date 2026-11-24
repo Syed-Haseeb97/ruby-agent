@@ -4,7 +4,7 @@
 **Target Branch**: `m7-wip`  
 **Base Commit**: `53a150da3bc99dcee3df6be10de2c6a9bd4c9c61` (from Phase 7)  
 **Audit Date**: 2026-11-24  
-**Standard**: Harsh and specific evidence standard. Automated tests are strictly classified as `unit-test`, `mock-level`, `randomized-loop test`, `headless-test`, or `static-check`. No simulated hardware claims; real hardware interactions remain `UNVERIFIED-ON-DEVICE` until physically verified on device.
+**Standard**: Harsh and specific evidence standard. Automated tests are strictly classified as `unit-test`, `mock-level`, `randomized-loop test`, `headless-test`, or `static-check`. No simulated hardware claims; real hardware interactions remain `UNVERIFIED-ON-DEVICE` until physically observed on device.
 
 ---
 
@@ -41,7 +41,7 @@
   - M3 (Items 19–25): Local MCP tool execution, Playwright web browser automation, confirmation code approval, Telegram security controls.
   - M4 (Items 26–31): Mode A live computer use, UIA tree-first observation, screenshot fallback, emergency held Esc (1200ms) kill switch, denylist window detection.
   - M5 (Items 32–37): Mode B background task execution, Windows Job Object process-tree killing, concurrency limit 1, session lock handling.
-  - M6 (Items 38–43): Screen recorder (`audio_enabled: false`), wake word detection (disabled by default), offline Whisper fallback (checksum verified), settings UI safety warnings.
+  - M6 (Items 38–43): Screen recorder (`audio_enabled: false`), wake word detection (disabled by default), offline Whisper fallback (checksum validated), settings UI safety warnings.
   - M7 (Items 44–50): Mission mode supervisor, 8h time cap, 30-step cap, 3x stall detector, unattended destructive command skip, Drive C: confinement, redacted morning report.
 - Features standard sign-off block with tester name, date, OS build, and microphone/speaker hardware identifiers.
 - Reconciled against codebase test suite: 0 cited test functions missing.
@@ -140,7 +140,7 @@ In accordance with strict evidence standards:
 4. **Real Cloud LLM Tokens**:
    - Live production network calls to Gemini Live API or external endpoints were tested with mocked response streams, not live API credentials.
 5. **Real Telegram Bot Connection**:
-   - Remote Telegram poller and webhook routines were verified with mock HTTP transports and mock update fixtures; no live Telegram Bot API connection was made.
+   - Remote Telegram poller and webhook routines were tested with mock HTTP transports and mock update fixtures; no live Telegram Bot API connection was made.
 6. **Installer Compilation**:
    - Tauri NSIS/MSI installer (`cargo tauri build`) was deliberately omitted to maintain local-only development boundaries.
 7. **Remote Git Operations**:

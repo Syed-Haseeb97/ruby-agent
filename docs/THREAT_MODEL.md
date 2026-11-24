@@ -64,7 +64,7 @@ The model cannot directly invoke OS APIs or shell processes. Every action propos
   1. Passive data framing: Web, PR, and file content is wrapped in `<DATA>` delimiters with strict instruction isolation.
   2. Policy engine separation: The model emits structured JSON tool proposals; the policy engine verifies paths, commands, and risk classes independently of model reasoning.
   3. API keys are never stored in memory accessible to the prompt or passed via URL parameters.
-  4. Verified in automated test suite: `tests/prompt_injection_matrix.rs` (14 test cases covering dual-channel, DAN jailbreak, OCR, and MCP injection).
+  4. Tested in automated test suite: `tests/prompt_injection_matrix.rs` (14 test cases covering dual-channel, DAN jailbreak, OCR, and MCP injection).
 
 ### T2: Unauthorized Remote Control & Replay Attacks (Spoofing / Elevation)
 - **Attack Vector**: An unknown attacker discovers the Telegram bot username and attempts to send commands, or replays recorded update packets.

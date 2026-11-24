@@ -27,6 +27,11 @@ pub use mission::{
 pub use doctor::{DiagnosticItem, DiagnosticStatus, DoctorReport, RubyDoctor};
 pub use logging::{LogEntry, RedactedJsonLogger};
 pub use metrics::{MetricsCollector, SystemMetricsSnapshot};
+pub use provider_chain::{
+    build_provider_chain, build_provider_chain_from_env, GeminiProvider, ModelProvider,
+    OpenAiCompatibleProvider, ProviderCapabilities, ProviderChain, ProviderChainChatClient,
+    ProviderChainComputerUseClient, ProviderChainDictationClient,
+};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};

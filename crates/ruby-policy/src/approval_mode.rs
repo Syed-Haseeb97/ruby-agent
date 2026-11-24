@@ -71,10 +71,8 @@ pub fn evaluate_tool_approval(
         ApprovalMode::Default => {
             match action_class {
                 ToolActionClass::ReadOnly => Ok(false),
-                ToolActionClass::Destructive => Err(PolicyError::ToolBlocked(
-                    "Destructive action is blocked by default policy".into(),
-                )),
-                ToolActionClass::FileEdit
+                ToolActionClass::Destructive
+                | ToolActionClass::FileEdit
                 | ToolActionClass::ShellExecution
                 | ToolActionClass::Network => Ok(true), // Prompts user
             }

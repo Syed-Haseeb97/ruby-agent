@@ -236,6 +236,7 @@ pub struct ComputerUseAgentLoop {
     pub uia_inspector: Arc<dyn UiaInspector>,
     pub audit_log: Arc<std::sync::Mutex<Vec<StepRecord>>>,
     pub window_override: Arc<std::sync::Mutex<Option<(String, String)>>>,
+    pub browser_safety_policy: Arc<ruby_policy::BrowserSafetyPolicy>,
 }
 
 impl ComputerUseAgentLoop {
@@ -256,7 +257,16 @@ impl ComputerUseAgentLoop {
             uia_inspector: Arc::new(super::uia::MockUiaInspector::new()),
             audit_log: Arc::new(std::sync::Mutex::new(Vec::new())),
             window_override: Arc::new(std::sync::Mutex::new(None)),
+            browser_safety_policy: Arc::new(ruby_policy::BrowserSafetyPolicy::default()),
         }
+    }
+
+    pub fn with_browser_safety_policy(
+        mut self,
+        policy: Arc<ruby_policy::BrowserSafetyPolicy>,
+    ) -> Self {
+        self.browser_safety_policy = policy;
+        self
     }
 
     #[cfg(windows)]
@@ -516,6 +526,18 @@ impl ComputerUseAgentLoop {
 
                     // Password guardrail & browser verification check
                     let is_browser = is_browser_target(&proc_name, &win_title);
+                    if is_browser {
+                        if let Err(e) = self.browser_safety_policy.record_action_step() {
+                            warn!(
+                                "BrowserSafetyPolicy limit reached in live computer use: {}",
+                                e
+                            );
+                            let _ = self.executor.release_all_held_inputs().await;
+                            return TaskStatus::Failed(format!(
+                                "Browser safety limit reached: {e}"
+                            ));
+                        }
+                    }
                     if let Err(e) = self
                         .security_inspector
                         .check_type_guardrails(is_browser)
@@ -1248,5 +1270,52 @@ mod tests {
         assert_eq!(logs[0].observation_mode, "Screenshot");
         // Because UIA reported unsupported across the 2 steps before Finish, screenshot capture was invoked twice
         assert_eq!(*executor.capture_calls.lock().unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn test_live_mode_browser_safety_policy_caps_runaway_actions() {
+        let executor = Arc::new(MockComputerUseExecutor::default());
+        let model = Arc::new(MockComputerUseModelClient::new(vec![
+            ComputerAction::TypeText {
+                text: "first action in browser".into(),
+                press_enter: true,
+            },
+            ComputerAction::TypeText {
+                text: "second action in browser".into(),
+                press_enter: true,
+            },
+        ]));
+
+        let cancel_token = KillSwitchToken::new();
+        // Cap browser actions at 1
+        let browser_policy = Arc::new(ruby_policy::BrowserSafetyPolicy::new(vec!["*".into()], 1));
+
+        let agent = ComputerUseAgentLoop::new(
+            ComputerUseAgentConfig::default(),
+            Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
+            Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
+            None,
+            cancel_token,
+        )
+        .with_browser_safety_policy(browser_policy)
+        .with_window_override(
+            "GitHub: Where the world builds software - Microsoft Edge",
+            "msedge.exe",
+        );
+
+        let res = agent.run("Perform browser task").await;
+        // Step 1 records action (count 1 == cap 1 -> Ok), step 2 records action (count 2 > cap 1 -> fails)
+        match res {
+            TaskStatus::Failed(err) => {
+                assert!(
+                    err.contains("Browser safety limit reached")
+                        || err.contains("action limit reached")
+                );
+            }
+            other => panic!(
+                "Expected TaskStatus::Failed with browser limit, got {:?}",
+                other
+            ),
+        }
     }
 }

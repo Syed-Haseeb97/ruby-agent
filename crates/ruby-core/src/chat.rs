@@ -213,6 +213,18 @@ impl ChatSession {
         }
     }
 
+    pub fn with_system_prompt(prompt: impl Into<String>) -> Self {
+        let mut session = Self::new();
+        session.messages.push(ChatMessage {
+            id: Uuid::new_v4(),
+            role: ChatRole::System,
+            content: prompt.into(),
+            timestamp_millis: chrono::Utc::now().timestamp_millis(),
+            emotion: None,
+        });
+        session
+    }
+
     pub fn add_message(&mut self, message: ChatMessage) {
         self.messages.push(message);
     }

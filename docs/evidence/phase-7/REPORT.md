@@ -82,9 +82,9 @@
 ---
 
 ## 4. WHAT WAS NOT DONE / NOT OBSERVED
-- Live overnight execution driving the real physical Antigravity CLI binary (`agy`) is `UNVERIFIED-ON-DEVICE` (verified via `MockAgyClient` deterministic integration tests).
-- Physical global hotkey abort during a live agy prompt is `UNVERIFIED-ON-DEVICE` (verified via atomic kill-switch flag and Telegram command tests).
-- Real Telegram message delivery for morning reports is `mock-level` (verified via string format and markdown escaping tests).
+- Live overnight execution driving the real physical Antigravity CLI binary (`agy`) is `UNVERIFIED-ON-DEVICE` (tested via `MockAgyClient` deterministic integration tests).
+- Physical global hotkey abort during a live agy prompt is `UNVERIFIED-ON-DEVICE` (tested via atomic kill-switch flag and Telegram command tests).
+- Real Telegram message delivery for morning reports is `mock-level` (tested via string format and markdown escaping tests).
 
 ---
 

@@ -118,4 +118,24 @@ mod tests {
         let content = load_project_instructions(&project_dir, true);
         assert!(content.is_none());
     }
+
+    #[test]
+    fn test_build_system_prompt_trusted_vs_untrusted() {
+        let temp = tempdir().unwrap();
+        let project_dir = temp.path().join("my-cool-project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+
+        let ruby_md = project_dir.join("RUBY.md");
+        std::fs::write(&ruby_md, "Target architecture is x86_64-pc-windows-msvc.").unwrap();
+
+        // When trusted: system prompt contains project instructions
+        let prompt_trusted = crate::build_system_prompt(Some(&project_dir), true);
+        assert!(prompt_trusted.contains("[Project Instructions from RUBY.md]:"));
+        assert!(prompt_trusted.contains("Target architecture is x86_64-pc-windows-msvc."));
+
+        // When untrusted: system prompt DOES NOT contain project instructions
+        let prompt_untrusted = crate::build_system_prompt(Some(&project_dir), false);
+        assert!(!prompt_untrusted.contains("[Project Instructions from RUBY.md]:"));
+        assert!(!prompt_untrusted.contains("Target architecture is x86_64-pc-windows-msvc."));
+    }
 }

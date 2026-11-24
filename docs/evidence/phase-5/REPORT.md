@@ -18,7 +18,7 @@
 
 ### B. Execution Backends & Isolation Boundaries
 - Extended `ExecutionBackend` trait with `execute_browser_action` and `backend_name`:
-  - `LocalToolBackend`: Executes local allowlisted tools, verified shell commands with Job Object process-tree isolation, and headless browser scraping.
+  - `LocalToolBackend`: Executes local allowlisted tools, validated shell commands with Job Object process-tree isolation, and headless browser scraping.
   - `WindowsSandboxBackend`: Containerized Windows Sandbox execution stubbed behind `ExecutionBackend` trait, returning structured error marked `UNVERIFIED-ON-DEVICE`.
   - `VMBackend`: Hyper-V / MicroVM execution stubbed behind `ExecutionBackend` trait, returning structured error marked `UNVERIFIED-ON-DEVICE`.
 
@@ -28,7 +28,7 @@
 
 ### D. Independent Task Verification Step
 - Implemented `verify_step_execution` in `ActionHierarchyResolver`:
-  - File writes are re-read and payload-verified before a step is marked successful.
+  - File writes are re-read and payload-validated before a step is marked successful.
   - Browser actions verify non-null and non-empty responses.
   - Shell commands check exit codes and execution output before completion.
 - Task lifecycle emits `TaskStatus::Verifying` prior to `TaskStatus::Completed`.

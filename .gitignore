@@ -47,3 +47,4 @@ acceptance/squash_and_prune.py
 *.log
 Thumbs.db
 Desktop.ini
+graphify-out/

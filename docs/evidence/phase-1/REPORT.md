@@ -8,15 +8,15 @@
 
 ## 1. Phase Goal & Summary of Work Done
 
-- **Pre-Roll Ring Buffer (Item 1)**: Verified immediate audio capture on physical key-down so the 250 ms qualification hold does not clip first words (`crates/ruby-dictation/src/lib.rs`).
-- **Start-Menu Suppression (Item 2)**: Verified `VK_NONAME` ($0\text{xFC}$) dummy key injection strictly when `ctrl_down && win_down` chord is active, never on an isolated Win tap (`crates/ruby-platform/src/hotkey_machine.rs`).
-- **Insertion Modifier Release Timing (Item 3)**: Verified text insertion waits until `GetAsyncKeyState` confirms physical release of Ctrl and Win modifiers, avoiding accidental `Win+Ctrl+V` key collisions (`crates/ruby-platform/src/hotkey_machine.rs`).
-- **Hands-Free Safety Rules & Cues (Item 4)**: Verified 3.5s trailing silence auto-stop, 5-minute hard limit, start/stop/cancel cues, and instant Esc cancellation (`crates/ruby-dictation/src/lib.rs`).
-- **Password Field Multi-Layer Guard (Item 5)**: Verified Win32 `ES_PASSWORD`, `EM_GETPASSWORDCHAR`, and COM UI Automation `CurrentIsPassword` (covering Chromium, Edge, and Electron). Verified fail-closed refusal (`PlatformError::SecurityCheckFailed`) in headless/non-interactive desktop environments (`crates/ruby-platform/src/windows.rs`).
-- **UIPI Foreground Elevation Status (Item 6)**: Verified detection of elevated foreground processes and documented UIPI behavior in `docs/M1_MANUAL_TESTING.md` (`crates/ruby-platform/src/elevation_check.rs`).
+- **Pre-Roll Ring Buffer (Item 1)**: Asserted immediate audio capture on key-down in unit test so the 250 ms qualification hold does not clip first words (`crates/ruby-dictation/src/lib.rs`).
+- **Start-Menu Suppression (Item 2)**: Tested `VK_NONAME` ($0\text{xFC}$) dummy key injection strictly when `ctrl_down && win_down` chord is active, never on an isolated Win tap (`crates/ruby-platform/src/hotkey_machine.rs`).
+- **Insertion Modifier Release Timing (Item 3)**: Tested that text insertion waits until `GetAsyncKeyState` confirms physical release of Ctrl and Win modifiers, avoiding accidental `Win+Ctrl+V` key collisions (`crates/ruby-platform/src/hotkey_machine.rs`).
+- **Hands-Free Safety Rules & Cues (Item 4)**: Tested 3.5s trailing silence auto-stop, 5-minute hard limit, start/stop/cancel cues, and instant Esc cancellation (`crates/ruby-dictation/src/lib.rs`).
+- **Password Field Multi-Layer Guard (Item 5)**: Tested Win32 `ES_PASSWORD`, `EM_GETPASSWORDCHAR`, and COM UI Automation `CurrentIsPassword` (covering Chromium, Edge, and Electron). Asserted fail-closed refusal (`PlatformError::SecurityCheckFailed`) in headless/non-interactive desktop environments (`crates/ruby-platform/src/windows.rs`).
+- **UIPI Foreground Elevation Status (Item 6)**: Tested detection of elevated foreground processes and documented UIPI behavior in `docs/M1_MANUAL_TESTING.md` (`crates/ruby-platform/src/elevation_check.rs`).
 - **API Key & Log Hygiene (Item 7)**: API key sent exclusively via HTTP header (`x-goog-api-key`), never URL query params; zero raw audio bytes, transcripts, or keys in logs (`crates/ruby-gemini/src/dictation_client.rs`).
-- **Clipboard Multi-Format Restore & Win+V Exclusion (Item 8)**: Verified multi-format snapshot (text, DIB bitmap, HDROP files), exclusion from Windows Clipboard History (`CanIncludeInClipboardHistory = 0`), and clean format restoration (`crates/ruby-platform/src/text_injection.rs`).
-- **Adversarial Audio Prompt Safety (Item 9)**: Verified model prompt treats audio strictly as DATA, ignoring adversarial command injection payloads (`crates/ruby-gemini/src/dictation_client.rs`).
+- **Clipboard Multi-Format Restore & Win+V Exclusion (Item 8)**: Unit-tested multi-format snapshot (text, DIB bitmap, HDROP files), exclusion from Windows Clipboard History (`CanIncludeInClipboardHistory = 0`), and clean format restoration (`crates/ruby-platform/src/text_injection.rs`).
+- **Adversarial Audio Prompt Safety (Item 9)**: Tested model prompt treats audio strictly as DATA, ignoring adversarial command injection payloads (`crates/ruby-gemini/src/dictation_client.rs`).
 - **Key Policy Implementation (Item 10)**:
   - Implemented named key slots: `dictation` (paid key) and `general` (free key) in `crates/ruby-gemini/src/key_storage.rs`.
   - Dictation uses ONLY the `dictation` slot (`GEMINI_API_KEY_DICTATION` / keyring `gemini-api-key-dictation`).

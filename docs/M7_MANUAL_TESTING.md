@@ -1,7 +1,7 @@
 # M7 Manual On-Device Verification Guide: Mission Mode Overnight Orchestration
 
 **Target Branch:** `m8-wip`  
-**Standard:** Every item in this checklist must be physically exercised on a real Windows workstation. Always run a short, supervised, daytime dry run before any unattended overnight campaign. Until verified on real hardware, automated tests are classified as `unit-test`, `mock-level`, or `UNVERIFIED-ON-DEVICE`.
+**Standard:** Every item in this checklist must be physically exercised on a real Windows workstation. Always run a short, supervised, daytime dry run before any unattended overnight campaign. Until physically observed on real hardware, automated tests are classified as `unit-test`, `mock-level`, or `UNVERIFIED-ON-DEVICE`.
 
 ---
 
@@ -26,7 +26,7 @@ Before executing any live multi-step unattended mission, operators MUST run in *
    - Does **NOT** execute any disk writes, tool actions, or subagent tasks.
    - Saves a `DryRunPreview` audit record in `%LOCALAPPDATA%\Ruby\logs\mission_<id>.jsonl`.
    - Returns a structured preview report awaiting operator review and confirmation.
-3. Upon review, if the prompt and workspace root are verified, the operator can trigger live execution by running without `dry_run=true`.
+3. Upon review, if the prompt and workspace root are confirmed, the operator can trigger live execution by running without `dry_run=true`.
 
 ---
 

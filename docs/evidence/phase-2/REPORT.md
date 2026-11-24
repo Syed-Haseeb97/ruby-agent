@@ -19,7 +19,7 @@
   - Validated 7-emotion enum: `Neutral`, `Happy`, `Excited`, `Sad`, `Empathetic`, `Curious`, `Surprised` (`crates/ruby-core/src/lib.rs`).
   - Parser `parse_emotion_response` handles raw text, unfences markdown JSON blocks, normalizes aliases, maps first-person distress expressions to `Empathetic`, and cleans spoken text so emotion metadata never leaks (`crates/ruby-core/src/chat.rs`).
   - State machine transitions via `Emotion::transition_to` with unit tests for all 49 transitions in the 7×7 matrix.
-  - Decoupled `TaskStatus` and `OperationalState` completely from `Emotion` enum, verified by exhaustive orthogonal matrix tests.
+  - Decoupled `TaskStatus` and `OperationalState` completely from `Emotion` enum, asserted by exhaustive orthogonal matrix tests.
   - Property test suite: 1,000 deterministic fuzz iterations with fixed seed asserting zero panics and 100% valid UTF-8 and Emotion variants.
 
 - **Chat Pipeline in `ruby-core` with SQLite FTS5 Memory (Task 3)**:
@@ -36,7 +36,7 @@
 - **Editorial Console Chat View (Task 5)**:
   - Chat interface in `crates/ruby-desktop/frontend/src/ConsoleView.tsx` wired to `send_chat_message` and `cancel_speech` Tauri commands.
   - Adheres strictly to Editorial Light Mode: warm paper canvas `#F5F3EE`, white cards `#FFFFFF` with stone hairline borders `#C8C2B5`, charcoal ink `#16181D`, graphite text `#5F626A`, and static status capsules (`#1D6B52` / `#E3EFE8`, `#86560D` / `#F6ECD9`).
-  - Verified with frontend test suite (`vitest run`, 8 tests passing).
+  - Tested with frontend test suite (`vitest run`, 8 tests passing).
 
 - **Milestone M2 Manual Verification Guide (Task 6)**:
   - Updated `docs/M2_MANUAL_TESTING.md` with ordered 8-step verification checklist and PASS/FAIL sign-off table.
@@ -186,4 +186,4 @@ Haseeb must execute the 8-step verification checklist in [docs/M2_MANUAL_TESTING
 - **HEAD Commit**: `b601c551a4fc4169c5bba7197efe88d44514b97d`
 - **Base Commit**: `4423f8cee7c188948d739fb0136831e5831bb96a` (`main`)
 - **Offline Bundle Path**: `D:\backup\ruby-agent-phase-2.bundle`
-- **Bundle Verification**: Complete history verified across all branches.
+- **Bundle Verification**: Complete history confirmed across all branches.

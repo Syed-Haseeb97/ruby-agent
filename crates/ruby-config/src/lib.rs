@@ -110,6 +110,18 @@ pub fn load_system_prompt() -> String {
     DEFAULT_SYSTEM_PROMPT.to_string()
 }
 
+/// Builds the system prompt, appending project-specific instructions from `RUBY.md`
+/// ONLY if the project folder is verified as trusted.
+pub fn build_system_prompt(project_dir: Option<&std::path::Path>, is_trusted: bool) -> String {
+    let base = load_system_prompt();
+    if let Some(dir) = project_dir {
+        if let Some(instructions) = project_context::load_project_instructions(dir, is_trusted) {
+            return format!("{base}\n\n[Project Instructions from RUBY.md]:\n{instructions}");
+        }
+    }
+    base
+}
+
 pub trait SecretStore: Send + Sync {
     fn get_gemini_api_key(&self) -> Result<Option<String>, ConfigError>;
     fn set_gemini_api_key(&self, key: &str) -> Result<(), ConfigError>;

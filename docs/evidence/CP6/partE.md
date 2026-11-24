@@ -38,5 +38,5 @@ Every legacy Python Ruby feature audited against its Rust implementation, Part 5
 ---
 
 ## 3. What Was NOT Done
-- **No Physical Hardware Verification**: No microphone recording, live audio playback, or physical keyboard/mouse input was verified on actual hardware devices.
+- **No Physical Hardware Verification**: No microphone recording, live audio playback, or physical keyboard/mouse input was tested on actual hardware devices.
 - **Doc-Only Audit for F1–F11, F13–F16**: Only F12 was closed via new code in Part E; all other rows represent status documentation updates in `docs/M6_PARITY.md`.

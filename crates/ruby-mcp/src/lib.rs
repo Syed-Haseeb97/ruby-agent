@@ -798,6 +798,7 @@ pub struct PolicyGatedToolManager {
     memory_store: Arc<tokio::sync::Mutex<Option<Arc<dyn ruby_memory::MemoryStore>>>>,
     agy_bridge: Arc<tokio::sync::Mutex<Option<Arc<dyn AgyBridge>>>>,
     last_activity: Arc<tokio::sync::Mutex<std::time::Instant>>,
+    browser_policy: Arc<ruby_policy::BrowserSafetyPolicy>,
 }
 
 impl PolicyGatedToolManager {
@@ -814,6 +815,7 @@ impl PolicyGatedToolManager {
             memory_store: Arc::new(tokio::sync::Mutex::new(None)),
             agy_bridge: Arc::new(tokio::sync::Mutex::new(None)),
             last_activity: Arc::new(tokio::sync::Mutex::new(std::time::Instant::now())),
+            browser_policy: Arc::new(ruby_policy::BrowserSafetyPolicy::default()),
         }
     }
 
@@ -831,6 +833,7 @@ impl PolicyGatedToolManager {
             memory_store: Arc::new(tokio::sync::Mutex::new(None)),
             agy_bridge: Arc::new(tokio::sync::Mutex::new(None)),
             last_activity: Arc::new(tokio::sync::Mutex::new(std::time::Instant::now())),
+            browser_policy: Arc::new(ruby_policy::BrowserSafetyPolicy::default()),
         }
     }
 
@@ -849,7 +852,20 @@ impl PolicyGatedToolManager {
             memory_store: Arc::new(tokio::sync::Mutex::new(None)),
             agy_bridge: Arc::new(tokio::sync::Mutex::new(None)),
             last_activity: Arc::new(tokio::sync::Mutex::new(std::time::Instant::now())),
+            browser_policy: Arc::new(ruby_policy::BrowserSafetyPolicy::default()),
         }
+    }
+
+    pub fn with_browser_policy(
+        mut self,
+        browser_policy: Arc<ruby_policy::BrowserSafetyPolicy>,
+    ) -> Self {
+        self.browser_policy = browser_policy;
+        self
+    }
+
+    pub fn browser_policy(&self) -> Arc<ruby_policy::BrowserSafetyPolicy> {
+        self.browser_policy.clone()
     }
 
     pub async fn set_memory_store(&self, store: Arc<dyn ruby_memory::MemoryStore>) {
@@ -932,6 +948,47 @@ impl PolicyGatedToolManager {
 
         // 3. Dispatch to appropriate client
         if server.eq_ignore_ascii_case("playwright") {
+            // Browser safety: record action step and enforce action limit
+            self.browser_policy
+                .record_action_step()
+                .map_err(|e| McpError::Process(e.to_string()))?;
+
+            // Browser safety: validate navigation URL against blocked schemes/domains
+            let is_nav = tool_name.eq_ignore_ascii_case("navigate")
+                || tool_name.eq_ignore_ascii_case("goto")
+                || tool_name.eq_ignore_ascii_case("open_url");
+            if is_nav {
+                if let Some(target_url) = args.get("url").and_then(|v| v.as_str()) {
+                    self.browser_policy
+                        .validate_url(target_url)
+                        .map_err(|e| McpError::Process(e.to_string()))?;
+                }
+            }
+
+            // Browser safety: form fills and sensitive inputs require confirmation
+            let is_form = tool_name.contains("fill")
+                || tool_name.contains("type")
+                || tool_name.contains("submit")
+                || tool_name.contains("upload")
+                || tool_name.contains("download");
+            if self
+                .browser_policy
+                .requires_confirmation_for_action(tool_name, is_form)
+                && risk == RiskClass::ReadOnly
+            {
+                let desc = format!(
+                    "Browser safety: confirm sensitive action '{tool_name}' on server '{server}'"
+                );
+                let code =
+                    self.confirmations
+                        .register_action(server, tool_name, args.clone(), &desc);
+                return Err(McpError::RequiresConfirmation {
+                    code,
+                    tool_name: tool_name.to_string(),
+                    description: desc,
+                });
+            }
+
             self.playwright.call_tool(tool_name, args).await
         } else if server.eq_ignore_ascii_case("memory") {
             let store_opt = self.memory_store.lock().await.clone();
@@ -987,6 +1044,9 @@ impl PolicyGatedToolManager {
             .map_err(|e| McpError::Process(e.to_string()))?;
 
         if action.server.eq_ignore_ascii_case("playwright") {
+            self.browser_policy
+                .record_action_step()
+                .map_err(|e| McpError::Process(e.to_string()))?;
             self.playwright
                 .call_tool(&action.tool_name, action.arguments)
                 .await
@@ -1544,5 +1604,47 @@ mod tests {
             assert_eq!(cmd_args.len(), 3);
             assert_eq!(cmd_args[2], std::ffi::OsStr::new(payload));
         }
+    }
+
+    #[tokio::test]
+    async fn test_policy_gated_tool_manager_enforces_browser_safety_policy() {
+        let policy = Arc::new(DefaultToolSecurityPolicy::default());
+        let sidecar = Arc::new(PlaywrightSidecarManager::new(
+            McpRegistry::default_playwright_config(),
+        ));
+        let browser_policy = Arc::new(ruby_policy::BrowserSafetyPolicy::new(
+            vec!["github.com".into()],
+            2, // cap actions at 2
+        ));
+
+        let manager = PolicyGatedToolManager::new(policy, sidecar)
+            .with_browser_policy(Arc::clone(&browser_policy));
+
+        // 1. Domain allowlist check via BrowserSafetyPolicy
+        let blocked_domain_res = manager
+            .execute_tool(
+                "playwright",
+                "navigate",
+                serde_json::json!({ "url": "https://unauthorized-domain.com" }),
+            )
+            .await;
+        assert!(blocked_domain_res.is_err());
+        let err_str = blocked_domain_res.unwrap_err().to_string();
+        assert!(
+            err_str.contains("not in configured allowed domains")
+                || err_str.contains("DomainBlocked")
+        );
+
+        // 2. Action cap reached: 2 actions allowed; 3rd action must fail
+        let _ = browser_policy.record_action_step();
+        let _ = browser_policy.record_action_step();
+        let cap_res = manager
+            .execute_tool("playwright", "screenshot", serde_json::json!({}))
+            .await;
+        assert!(cap_res.is_err());
+        assert!(cap_res
+            .unwrap_err()
+            .to_string()
+            .contains("action limit reached"));
     }
 }

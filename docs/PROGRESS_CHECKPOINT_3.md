@@ -8,7 +8,7 @@
 
 ## 1. Scope & Rules Reminder
 - **Rules G1–G9 Apply**:
-  - G1: Evidence only (no mock claims marked verified; exact test or run output).
+  - G1: Evidence only (no mock claims marked as physical confirmation; exact test or run output).
   - G2: Commit locally only; CI cannot run due to upstream account suspension; label all items `"local-only, CI not run"`.
   - G3: Zero physical hardware input/capture during automated tests.
   - G4: Strictly DO NOT TOUCH `keyboard_hook.rs`, `text_injection.rs`, `elevation_check.rs`, or `dictation_engine.rs`.

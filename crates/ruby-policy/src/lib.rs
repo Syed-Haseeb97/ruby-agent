@@ -494,6 +494,7 @@ pub trait ToolSecurityPolicy: Send + Sync {
 pub struct DefaultToolSecurityPolicy {
     allowed_domains: Vec<String>,
     tool_risk_overrides: std::collections::HashMap<String, RiskClass>,
+    pub approval_mode: ApprovalMode,
 }
 
 impl DefaultToolSecurityPolicy {
@@ -504,6 +505,7 @@ impl DefaultToolSecurityPolicy {
         Self {
             allowed_domains,
             tool_risk_overrides,
+            approval_mode: ApprovalMode::Default,
         }
     }
 
@@ -511,7 +513,21 @@ impl DefaultToolSecurityPolicy {
         Self {
             allowed_domains,
             tool_risk_overrides: std::collections::HashMap::new(),
+            approval_mode: ApprovalMode::Default,
         }
+    }
+
+    pub fn with_approval_mode(mut self, mode: ApprovalMode) -> Self {
+        self.approval_mode = mode;
+        self
+    }
+
+    pub fn set_approval_mode(&mut self, mode: ApprovalMode) {
+        self.approval_mode = mode;
+    }
+
+    pub fn approval_mode(&self) -> ApprovalMode {
+        self.approval_mode
     }
 }
 
@@ -619,10 +635,41 @@ impl ToolSecurityPolicy for DefaultToolSecurityPolicy {
             )));
         }
 
+        // Map (risk, tool_name) to ToolActionClass
+        let action_class = match risk {
+            RiskClass::ReadOnly => ToolActionClass::ReadOnly,
+            RiskClass::Write => {
+                let t = tool_name.to_ascii_lowercase();
+                if t.contains("file")
+                    || t.contains("dir")
+                    || t.contains("edit")
+                    || t.contains("write")
+                {
+                    ToolActionClass::FileEdit
+                } else if t.contains("shell") || t.contains("exec") || t.contains("command") {
+                    ToolActionClass::ShellExecution
+                } else {
+                    ToolActionClass::FileEdit
+                }
+            }
+            RiskClass::ExternalNetwork => ToolActionClass::Network,
+            RiskClass::Destructive => ToolActionClass::Destructive,
+            RiskClass::Unknown => ToolActionClass::Destructive,
+        };
+
+        // Enforce approval mode decision
+        let requires_confirmation =
+            evaluate_tool_approval(self.approval_mode, action_class, false)?;
+
         // Validate every url-like argument in the JSON payload (keys or values)
         self.validate_all_urls_in_json(arguments)?;
 
-        Ok(risk)
+        if !requires_confirmation && (risk == RiskClass::Write || risk == RiskClass::Destructive) {
+            // Auto-approved by approval mode policy (e.g. safe file edit in AutoEdit mode)
+            Ok(RiskClass::ReadOnly)
+        } else {
+            Ok(risk)
+        }
     }
 
     /// Recursively validates every URL-like string found in tool call arguments.
@@ -1600,5 +1647,65 @@ mod tests {
                 uni
             );
         }
+    }
+
+    #[test]
+    fn test_default_tool_security_policy_honors_approval_modes() {
+        let mut policy = DefaultToolSecurityPolicy::default();
+
+        // 1. Default mode: read is Ok(ReadOnly), write is Ok(Write), delete is Ok(Destructive)
+        assert_eq!(
+            policy
+                .validate_tool_call("fs", "read_file", &serde_json::json!({}))
+                .unwrap(),
+            RiskClass::ReadOnly
+        );
+        assert_eq!(
+            policy
+                .validate_tool_call("fs", "write_file", &serde_json::json!({}))
+                .unwrap(),
+            RiskClass::Write
+        );
+        assert_eq!(
+            policy
+                .validate_tool_call("fs", "delete_file", &serde_json::json!({}))
+                .unwrap(),
+            RiskClass::Destructive
+        );
+
+        // 2. Plan mode: strictly read-only; write and delete are blocked
+        policy.set_approval_mode(ApprovalMode::Plan);
+        assert_eq!(
+            policy
+                .validate_tool_call("fs", "read_file", &serde_json::json!({}))
+                .unwrap(),
+            RiskClass::ReadOnly
+        );
+        let write_err = policy.validate_tool_call("fs", "write_file", &serde_json::json!({}));
+        assert!(matches!(write_err, Err(PolicyError::ToolBlocked(_))));
+        let del_err = policy.validate_tool_call("fs", "delete_file", &serde_json::json!({}));
+        assert!(matches!(del_err, Err(PolicyError::ToolBlocked(_))));
+
+        // 3. AutoEdit mode: read is Ok(ReadOnly), write_file is auto-approved to Ok(ReadOnly), delete is blocked
+        policy.set_approval_mode(ApprovalMode::AutoEdit);
+        assert_eq!(
+            policy
+                .validate_tool_call("fs", "read_file", &serde_json::json!({}))
+                .unwrap(),
+            RiskClass::ReadOnly
+        );
+        assert_eq!(
+            policy
+                .validate_tool_call("fs", "write_file", &serde_json::json!({}))
+                .unwrap(),
+            RiskClass::ReadOnly
+        );
+        let del_autoedit = policy.validate_tool_call("fs", "delete_file", &serde_json::json!({}));
+        assert!(matches!(del_autoedit, Err(PolicyError::ToolBlocked(_))));
+
+        // 4. YOLO mode without active sandbox: blocked by permission check
+        policy.set_approval_mode(ApprovalMode::Yolo);
+        let yolo_err = policy.validate_tool_call("fs", "write_file", &serde_json::json!({}));
+        assert!(matches!(yolo_err, Err(PolicyError::PermissionDenied(_))));
     }
 }

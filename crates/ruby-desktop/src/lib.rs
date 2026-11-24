@@ -23,7 +23,7 @@ use ruby_core::tts::{
 };
 use ruby_core::{OperationalState, OrbVisualState};
 use ruby_dictation::SystemDictationEngine;
-use ruby_gemini::{ChatClient, GeminiChatClient, GeminiDictationClient};
+use ruby_gemini::ChatClient;
 use ruby_platform::{HotKeyAction, KeyboardHookHandle, WindowsDesktopController};
 use ruby_remote::{ChannelAdapter, TelegramAdapter};
 use ruby_voice::CpalAudioCapture;
@@ -35,6 +35,7 @@ pub struct AppState {
     pub seq_counter: Arc<AtomicU64>,
     pub click_through: AtomicBool,
     pub remote_adapter: Arc<TelegramAdapter>,
+    pub provider_chain: Arc<ruby_core::provider_chain::ProviderChain>,
     pub chat_client: Arc<dyn ChatClient>,
     pub chat_session: Arc<tokio::sync::Mutex<ChatSession>>,
     pub tts_chain: Arc<TtsFallbackChain>,
@@ -108,8 +109,17 @@ pub fn run() {
         remote_confirmation_mgr,
     ));
 
-    let chat_client: Arc<dyn ChatClient> = Arc::new(GeminiChatClient::default());
-    let chat_session = Arc::new(tokio::sync::Mutex::new(ChatSession::new()));
+    let provider_chain = ruby_core::provider_chain::build_provider_chain_from_env();
+    let chat_client: Arc<dyn ChatClient> = Arc::new(
+        ruby_core::provider_chain::ProviderChainChatClient::new(Arc::clone(&provider_chain)),
+    );
+    let paths = ruby_config::RubyPaths::resolve();
+    let trusted_roots = vec![paths.workspace_dir.clone()];
+    let is_trusted = ruby_config::is_folder_trusted(&paths.workspace_dir, &trusted_roots);
+    let system_prompt = ruby_config::build_system_prompt(Some(&paths.workspace_dir), is_trusted);
+    let chat_session = Arc::new(tokio::sync::Mutex::new(ChatSession::with_system_prompt(
+        system_prompt,
+    )));
     let tts_chain = Arc::new(TtsFallbackChain::new(vec![
         Arc::new(EdgeTtsEngine::default()),
         Arc::new(GeminiTtsEngine),
@@ -202,6 +212,7 @@ pub fn run() {
         seq_counter: Arc::clone(&seq_counter_ref),
         click_through: AtomicBool::new(false),
         remote_adapter: Arc::clone(&remote_adapter),
+        provider_chain: Arc::clone(&provider_chain),
         chat_client,
         chat_session,
         tts_chain,
@@ -338,6 +349,7 @@ pub fn run() {
     let bg_supervisor_setup = Arc::clone(&bg_supervisor);
     let seq_counter_setup = Arc::clone(&seq_counter_ref);
     let orb_state_setup = Arc::clone(&orb_state_ref);
+    let provider_chain_setup = Arc::clone(&provider_chain);
 
     builder
         .setup(move |app| {
@@ -374,17 +386,18 @@ pub fn run() {
             let orb_state_cb = Arc::clone(&orb_state_setup);
             let seq_counter_thread = Arc::clone(&seq_counter_setup);
             let orb_state_thread = Arc::clone(&orb_state_setup);
+            let provider_chain_thread = Arc::clone(&provider_chain_setup);
 
             std::thread::spawn(move || {
                 let kill_switch = Arc::new(AtomicBool::new(false));
                 let desktop_controller = Box::new(WindowsDesktopController::new(Arc::clone(&kill_switch)));
                 let audio_source = Box::new(CpalAudioCapture::new());
-                let gemini_client = Box::new(GeminiDictationClient::default());
+                let dictation_client = Box::new(ruby_core::provider_chain::ProviderChainDictationClient::new(provider_chain_thread));
 
                 let app_handle_cb = app_handle.clone();
                 let dictation_engine = Arc::new(SystemDictationEngine::new(
                     audio_source,
-                    gemini_client,
+                    dictation_client,
                     desktop_controller,
                     Some(Arc::new(move |dict_state| {
                         let op_str = dict_state.to_orb_operational_label();

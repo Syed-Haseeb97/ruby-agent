@@ -7,7 +7,7 @@
 
 ## 1. Feature Parity Ledger (F1–F16)
 
-The original Python Ruby codebase implemented 16 major functional features ("F-features"). The table below documents their verified status in the Rust architecture, test evidence, sidecars, and evidence classification.
+The original Python Ruby codebase implemented 16 major functional features ("F-features"). The table below documents their implementation status in the Rust architecture, test evidence, sidecars, and evidence classification.
 
 | ID | Feature Name | Original Python Implementation | Rust Status | Evidence / Test Name | Evidence Level | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -36,8 +36,8 @@ The original Python Ruby codebase implemented 16 major functional features ("F-f
 |---|---|---|---|
 | **FFmpeg Sidecar** (F5) | `ffmpeg 7.1` (Windows 64-bit build) | LGPL v2.1+ / GPL v2+ | Subprocess launched via `Command`; video-only arguments (`-an`) by default; killed and purged on denylist detection |
 | **Playwright MCP Sidecar** (F9/F11) | `@playwright/mcp@0.0.84` | Apache-2.0 | Isolated `--user-data-dir`; `--browser msedge`; stdio JSON-RPC with 1MB bounded buffer |
-| **Offline Whisper Weights** (F2) | `ggml-tiny.en.bin` (~75MB) / `ggml-base.en.bin` (~142MB) | MIT License | Optional offline model; downloaded only on explicit user request; SHA-256 checksum verified prior to load |
-| **ONNX Wake Word Model** (F7) | `hey_ruby_v1.onnx` (~4MB) | Apache-2.0 | Optional offline ONNX model; disabled by default; SHA-256 checksum verified prior to load |
+| **Offline Whisper Weights** (F2) | `ggml-tiny.en.bin` (~75MB) / `ggml-base.en.bin` (~142MB) | MIT License | Optional offline model; downloaded only on explicit user request; SHA-256 checksum validated prior to load |
+| **ONNX Wake Word Model** (F7) | `hey_ruby_v1.onnx` (~4MB) | Apache-2.0 | Optional offline ONNX model; disabled by default; SHA-256 checksum validated prior to load |
 
 ---
 
@@ -47,7 +47,7 @@ To ensure absolute transparency and audit integrity:
 - **Code-Implemented Items**:
   - `ScreenRecorder`: Added `audio_enabled` flag (default `false`), `build_ffmpeg_args_with_audio`, and unit tests (`test_ffmpeg_args_audio_toggle`).
   - `ruby-voice`: Implemented `OnnxWakeWordDetector` implementing `WakeWordDetector` trait, disabled by default, with model path configuration and checksum verification.
-  - `ruby-dictation`: Created `stt_engine.rs` implementing `SttEngine` trait, `GeminiSttEngine` (primary), `OfflineWhisperSttEngine` (disabled by default, checksum verified), and `FallbackSttChain`.
+  - `ruby-dictation`: Created `stt_engine.rs` implementing `SttEngine` trait, `GeminiSttEngine` (primary), `OfflineWhisperSttEngine` (disabled by default, checksum validated), and `FallbackSttChain`.
   - `ruby-desktop`: Extended `AppConfigPayload` with `wake_word_enabled` and `offline_stt_enabled`, gated behind confirmation modal in `save_app_config` and `SettingsPanel.tsx`. Enhanced `get_secrets_status` to query keyring.
 - **Doc-Only Items (labeled `doc-only`)**:
   - Parity ratings, risk matrices, and sidecar license audits in this document (`docs/M6_PARITY.md`).

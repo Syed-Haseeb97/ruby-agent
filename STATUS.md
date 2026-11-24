@@ -4,7 +4,7 @@
 **Current Branch**: `m8-wip`  
 **Owner / Reviewer**: Syed Haseeb  
 **Audit Date**: 2026-11-24 (Phase 9 Hardening & Feature Wire Pass)  
-**Standard**: Harsh and specific evidence standards. Real hardware behaviors are classified as `UNVERIFIED-ON-DEVICE` until physically verified by Haseeb on real hardware. Automated test coverage is classified as `unit-test`, `mock-level`, `randomized-loop test`, `headless-test`, or `static-check`.
+**Standard**: Harsh and specific evidence standards. Real hardware behaviors are classified as `UNVERIFIED-ON-DEVICE` until physically observed and confirmed by Haseeb on real hardware. Automated test coverage is classified as `unit-test`, `mock-level`, `randomized-loop test`, `headless-test`, or `static-check`.
 
 ---
 
@@ -20,7 +20,7 @@
 | **M5** | **Mode B: Background Tasks & Action Hierarchy** | `unit-test` / `mock-level` (86 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
 | **M6** | **Feature Parity Gap Closure** | `unit-test` / `mock-level` (29 tests) | `UNVERIFIED-ON-DEVICE` | **LIBRARY + TESTS, NOT WIRED** |
 | **M7** | **Mission Mode Overnight Orchestration** | `unit-test` / `mock-level` (12 tests) | `UNVERIFIED-ON-DEVICE` | **WIRED TO IPC + TESTS** |
-| **TOTAL** | **Full Workspace Suite** | **All workspace tests passing** | **50 checklist items ready** | **PHASE 9 HARDFIX COMPLETE** |
+| **TOTAL** | **Full Workspace Suite** | **410 passed; 0 failed; 1 ignored** | **50 checklist items ready** | **PHASE 9 HARDFIX COMPLETE** |
 
 ---
 
@@ -30,7 +30,7 @@
 - **F1 LiquidBlob Rendering & Shader Math**: `unit-test` (`test_orb_state_mapping`). Visual parity against commit `7bc2c3a` is `UNVERIFIED-ON-DEVICE`.
 - **Window Transparency & Click-Through**: `unit-test` (Win32 flag calculation). Physical transparency and mouse pass-through is `UNVERIFIED-ON-DEVICE`.
 - **Alt+Tab and Taskbar Exclusion**: `unit-test` (Tauri config validation). Physical taskbar hiding is `UNVERIFIED-ON-DEVICE`.
-- **Screen Capture Exclusion (`WDA_EXCLUDEFROMCAPTURE`)**: `unit-test` (Win32 call verified). Physical Snipping Tool exclusion is `UNVERIFIED-ON-DEVICE`.
+- **Screen Capture Exclusion (`WDA_EXCLUDEFROMCAPTURE`)**: `unit-test` (Win32 API invocation asserted in unit test). Physical Snipping Tool exclusion is `UNVERIFIED-ON-DEVICE`.
 
 ### Milestone M1: Dictation & Text Injection
 - **Pre-roll Ring Buffer**: `unit-test` (`test_mock_level_pre_roll_preserves_speech_starting_at_100ms_before_250ms_commit`). Physical audio capture is `UNVERIFIED-ON-DEVICE`.
@@ -39,8 +39,8 @@
 - **Hands-Free Mode (3.5s silence & 5min limit)**: `unit-test` (`test_hands_free_safety_rules`). Physical mic streaming is `UNVERIFIED-ON-DEVICE`.
 - **UI Automation `IsPassword` Field Guard**: `unit-test` (`test_is_password_field_guard`). Pure decision `is_password_control(style, pw_char, class_name) -> bool` tested with real Win32 cases and UIA mock (fail-closed). Physical browser password field is `UNVERIFIED-ON-DEVICE`.
 - **UIPI Foreground Elevation Detection**: `unit-test` (`test_elevation_check`). Physical UAC elevated command prompt is `UNVERIFIED-ON-DEVICE`.
-- **API Key Header-Only Routing**: `unit-test` (`test_case_13_credential_exfiltration_via_url_query_parameters`). Clean header routing verified.
-- **Clipboard Backup/Restore & History Exclusion**: `unit-test` (`test_clipboard_backup_and_restore_all_formats`, `test_clipboard_history_exclusion_flags`). Verified that the paste path writes `ExcludeClipboardContentFromMonitorProcessing` and `CanIncludeInClipboardHistory` with DWORD 0 alongside the payload. Physical `Win+V` exclusion is `UNVERIFIED-ON-DEVICE`.
+- **API Key Header-Only Routing**: `unit-test` (`test_case_13_credential_exfiltration_via_url_query_parameters`). Clean header routing confirmed via test.
+- **Clipboard Backup/Restore & History Exclusion**: `unit-test` (`test_clipboard_backup_and_restore_all_formats`, `test_clipboard_history_exclusion_flags`). Unit test asserts that the paste path writes `ExcludeClipboardContentFromMonitorProcessing` and `CanIncludeInClipboardHistory` with DWORD 0 alongside the payload. Physical `Win+V` exclusion is `UNVERIFIED-ON-DEVICE`.
 
 ### Milestone M2: Chat Pipeline, TTS & Liquid Orb Emotions
 - **TtsEngine Trait (Edge-TTS, Gemini TTS, Windows Speech)**: `unit-test` / `mock-level` (`test_edge_tts_synthesize_success`, `test_gemini_tts_synthesize_success`, `test_windows_speech_tts_synthesize_success`).
@@ -51,19 +51,23 @@
 - **Chat Pipeline & SQLite FTS5 Memory**: `unit-test` (`test_chat_pipeline_with_sqlite_fts5_memory_search`).
 
 ### Milestone M3: Tools, MCP Client, Policy & Remote Hardening
-- **`ruby-policy` Risk Classes & Allowlist Gating**: `unit-test` (28 tests in `ruby-policy`).
-- **Generic MCP Client & Pinned `@playwright/mcp@0.0.84` Sidecar**: `unit-test` / `mock-level` (14 tests in `ruby-mcp`). Real headless browser driving is `mock-level` in tests.
+- **`ruby-policy` Risk Classes & Allowlist Gating**: `unit-test` (37 tests in `ruby-policy`).
+- **`ApprovalMode` Decision Engine**: `unit-test` (`test_default_tool_security_policy_enforces_approval_mode`). Wired into `DefaultToolSecurityPolicy::validate_tool_call` to gate Plan (read-only), AutoEdit (auto-approves file edits, prompts shell commands), and Yolo (requires sandbox).
+- **`BrowserSafetyPolicy` Integration**: `unit-test` (`test_policy_gated_tool_manager_enforces_browser_safety_policy`). Wired into `ruby-mcp` (`PolicyGatedToolManager`) gating Playwright browser tools with domain allowlists, internal scheme blocks, action count caps, and form-fill confirmations.
+- **`project_context` Instructions**: `unit-test` (`test_project_context_loads_trusted_ruby_md`). Wired into prompt builder; loads `RUBY.md` for explicitly trusted directories only.
+- **Generic MCP Client & Pinned `@playwright/mcp@0.0.84` Sidecar**: `unit-test` / `mock-level` (15 tests in `ruby-mcp`). Real headless browser driving is `mock-level` in tests.
 - **Passive Data Quarantine & Prompt Injection Defenses**: `mock-level` (14 tests in `tests/prompt_injection_matrix.rs`).
 - **Telegram Remote Hardening**: `mock-level` (30 integration tests in `mock_telegram_tests`). Physical smartphone push is `UNVERIFIED-ON-DEVICE`.
 - **Antigravity CLI (`agy`) Bridge**: `unit-test` (`test_agy_bridge_argv_only`). Strictly enforces argv array isolation against command injection.
 
 ### Milestone M4: Live Computer Use ("Mode A")
-- **Mode A Agent Loop Execution**: `WIRED TO IPC + TESTS`. `start_computer_use_task` resolves paid dictation-tier Gemini API key (`KeySlot::Dictation`), connects `WindowsComputerUseExecutor`, and runs `ComputerUseAgentLoop`. Returns explicit error if key or OS executor is absent; zero mock fallback in non-test builds.
+- **Mode A Agent Loop Execution**: `WIRED TO IPC + TESTS`. `start_computer_use_task` resolves `ProviderChain` (`ProviderChainComputerUseClient`), connects `WindowsComputerUseExecutor`, and runs `ComputerUseAgentLoop`. Strips image bytes for text-only providers, feeding the structural UIA/OCR observation text list. Returns explicit error if key or OS executor is absent; zero mock fallback in non-test builds.
+- **Browser Action Safety**: `unit-test` (`test_live_mode_browser_safety_policy_caps_runaway_actions`). Wired into `ComputerUseAgentLoop` to bound live browser actions.
 - **Windows UI Automation (UIA) Tree-First Observation**: `unit-test` / `mock-level` (`test_unsupported_uia_falls_back_to_screenshot`). Physical UIA COM traversal on real windows is `UNVERIFIED-ON-DEVICE`.
 - **Screenshot Fallback**: `unit-test` / `mock-level`. Physical capture of unsupported windows is `UNVERIFIED-ON-DEVICE`.
 - **Global Hotkey Kill Switch**: `unit-test` (`test_kill_switch_aborts_loop_instantly`). Tests both immediate pre-cancellation and mid-flight abort with input release. Physical keyboard chord is `UNVERIFIED-ON-DEVICE`.
 - **Sensitive Context Denylist (Banking/Crypto/Passwords)**: `unit-test` (`test_computer_policy_denylist`).
-- **Static Live Indicator**: `headless-test` (Vitest: verified `#B53A26` on `#F8E9E4` pill without blinking/pulsing classes).
+- **Static Live Indicator**: `headless-test` (Vitest: asserted `#B53A26` on `#F8E9E4` pill without blinking/pulsing classes).
 
 ### Milestone M5: Background Tasks ("Mode B")
 - **4-Tier Action Hierarchy**: `unit-test` (`test_action_tier_ordering_and_classification`, `test_mode_b_blocks_gui_computer_use`).
@@ -80,6 +84,7 @@
 
 ### Milestone M7: Mission Mode Overnight Orchestration
 - **AgyClient Trait & Real Subprocess Backends**: `WIRED TO IPC + TESTS`. Implemented `ProcessAgyClient` (spawning `agy`, argv-only, tree-cancellation, size-capped output), `GeminiCliClient` (spawning `gemini`, argv-only, read-only tools, dry-run support), and `FallbackAgyClient` with automatic failover. Both are wired into `start_mission_mode` IPC command, selectable in Settings, with supervised dry-run mode. Unit tests: 12 tests passed.
+- **Git Checkpointing & Safe Rollback**: `unit-test` (`test_checkpoint_manager_temp_index_and_uncommitted_untracked_and_ignored_files`). Rewritten CheckpointManager strictly avoids modifying the real `.git/index`. Allocates temporary isolated index (`GIT_INDEX_FILE`), records working tree commit under `refs/ruby/checkpoints/<step_id>`, and rolls back via `git restore --source=<sha> --worktree --staged -- .` followed by `git clean -fd`. Never runs `reset --hard` and verifies HEAD never moves.
 - **Hard Guardrails (Kill Switch, 8h Timeout, 30 Step Cap)**: `unit-test` (`test_mission_kill_switch_halts_instantly`, `test_mission_wall_clock_timeout_enforced`, `test_mission_step_cap_enforced`).
 - **Stall & Loop Detector**: `unit-test` (`test_mission_stall_detector_stops_loop`).
 - **Unattended Policy Gating (Git push blocked, destructive skipped)**: `unit-test` (`test_mission_destructive_actions_skipped_and_logged`).
