@@ -87,6 +87,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, onComplete }) 
         voice_model: "gemini-2.5-flash",
         voice_session_limit_minutes: 10,
         gemini_cli_enabled: false,
+        auto_rollback_on_failure: true,
       };
       await invoke("save_app_config", { config, confirmed: false });
       onComplete();

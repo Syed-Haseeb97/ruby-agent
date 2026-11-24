@@ -292,11 +292,27 @@ impl TtsConfig {
     }
 }
 
+/// Helper function for serde default to true.
+fn default_true() -> bool {
+    true
+}
+
 /// Application-level configuration settings including CLI runner toggles.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct AppConfig {
     #[serde(default)]
     pub gemini_cli_enabled: bool,
+    #[serde(default = "default_true")]
+    pub auto_rollback_on_failure: bool,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            gemini_cli_enabled: false,
+            auto_rollback_on_failure: true,
+        }
+    }
 }
 
 impl AppConfig {
@@ -305,6 +321,10 @@ impl AppConfig {
         let mut cfg = Self::default();
         if let Ok(val) = std::env::var("RUBY_GEMINI_CLI_ENABLED") {
             cfg.gemini_cli_enabled = val.trim().eq_ignore_ascii_case("true") || val.trim() == "1";
+        }
+        if let Ok(val) = std::env::var("RUBY_AUTO_ROLLBACK_ON_FAILURE") {
+            cfg.auto_rollback_on_failure =
+                !val.trim().eq_ignore_ascii_case("false") && val.trim() != "0";
         }
         cfg
     }
@@ -325,6 +345,38 @@ mod tests {
         if std::env::var("RUBY_GEMINI_CLI_ENABLED").is_err() {
             assert!(!loaded.gemini_cli_enabled);
         }
+    }
+
+    #[test]
+    fn test_app_config_auto_rollback_on_failure_defaults_to_true() {
+        let cfg = AppConfig::default();
+        assert!(
+            cfg.auto_rollback_on_failure,
+            "auto_rollback_on_failure must default to true"
+        );
+        let loaded = AppConfig::load();
+        if std::env::var("RUBY_AUTO_ROLLBACK_ON_FAILURE").is_err() {
+            assert!(loaded.auto_rollback_on_failure);
+        }
+    }
+
+    #[test]
+    fn test_app_config_serialization_and_roundtrip() {
+        let default_cfg = AppConfig::default();
+        let json = serde_json::to_string(&default_cfg).unwrap();
+        let deserialized: AppConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(default_cfg, deserialized);
+        assert!(deserialized.auto_rollback_on_failure);
+
+        // Deserializing empty JSON should default auto_rollback_on_failure to true
+        let from_empty: AppConfig = serde_json::from_str("{}").unwrap();
+        assert!(from_empty.auto_rollback_on_failure);
+        assert!(!from_empty.gemini_cli_enabled);
+
+        // Explicit false should be preserved
+        let from_false: AppConfig =
+            serde_json::from_str(r#"{"auto_rollback_on_failure": false}"#).unwrap();
+        assert!(!from_false.auto_rollback_on_failure);
     }
 
     #[test]

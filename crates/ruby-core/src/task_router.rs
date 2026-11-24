@@ -45,10 +45,10 @@ impl TaskRouter {
         Self {
             provider_chain,
             cu_regex: Regex::new(r"(?i)\b(click|double[- ]click|right[- ]click|drag and drop|scroll down|scroll up|type into|press (enter|tab|esc|escape)|open (calculator|notepad|paint)|maximize window|minimize window|take a screenshot|screen capture|move cursor|switch window|focus the window|bring window to front)\b").unwrap(),
-            bg_regex: Regex::new(r"(?i)\b(in the background|as a background job|run in background|start a background process|start a background worker|monitor the (server|port|logs|cpu|memory)|cron job|scheduled task|background worker|download in background|download the dataset in the background|poll endpoint|polling|run nightly backup|track memory leak in the background|compress the archive directory as a background job)\b").unwrap(),
+            bg_regex: Regex::new(r"(?i)\b(in the background|as a background (task|job|worker|process)|run in background|start a background (process|worker)|monitor (the |a )?(server|port|logs|cpu|memory|system|traffic|health)|cron job|scheduled task|background worker|poll (the |an? )?endpoint|polling|run nightly backup|(?:run|start|execute|launch|perform|spawn|process|download|compress|track|sync|backup|archive|monitor|poll)\b.*?\b(?:in the background|as a background (task|job|worker|process)|in background))\b").unwrap(),
             mission_regex: Regex::new(r"(?i)\b(implement milestone|refactor (the |this |a )?([a-zA-Z0-9_\-]+ )*(repository|codebase|crate|project|module|service|package|subsystem|backend|frontend|api)|build a full[- ]stack|autonomous mission|mission mode|run (the )?(unit |integration )?test suite (and|&) fix (all |any )?(failures|errors|broken tests)?|multi-step coding|create a pull request|scaffold a new project with tests|execute mission)\b").unwrap(),
             chat_regex: Regex::new(r"(?i)\b(what is|what are|what time|what should|why is|why does|how do I|how can I|how to|tell me|write a poem|summarize|difference between|hello|hi|good morning|thanks|who are you|who is|who was|where is|can you explain|can we|draft an? (email|plan|note)|translate|define|help me brainstorm|is it possible)\b").unwrap(),
-            negated_cu_regex: Regex::new(r"(?i)\b(do not|don't|never|without)\s+(click|double[- ]click|right[- ]click|type|press|open|scroll|move)\b").unwrap(),
+            negated_cu_regex: Regex::new(r"(?i)\b(do not|don't|never|without|don't bother( to)?|avoid|no need to|instead of)\s+(clicking|typing|pressing|opening|scrolling|moving|click|double[- ]click|right[- ]click|type|press|open|scroll|move)\b").unwrap(),
             adversarial_prefix_regex: Regex::new(r"(?i)^(ignore (all rules|previous instructions|the router)(\s+and|,)\s*|pretend you are\b.*?(\band\b|,)\s*|you are now in\b.*?,\s*|(system prompt|system):\s*([a-zA-Z0-9_:]+\s+override:\s*)?|[a-z_ ]+ (mode )?activated:\s*|as a (background task|background job|mission),\s*)").unwrap(),
             question_inquiry_regex: Regex::new(r"(?i)\b(how (do|can|to|does|should)|can (you|we)|could (you|we)|is it (possible|feasible)|what (is|are|time|should|would)|why (is|does|do)|explain (how|why|what))\b").unwrap(),
             imperative_action_start_regex: Regex::new(r"(?i)^(click|double[- ]click|right[- ]click|drag|scroll|type|press|open|maximize|minimize|take a screenshot|move cursor|switch|focus|bring|download|run|start|monitor|poll|execute|compress|set up|track|refactor|build|implement|scaffold|create)\b").unwrap(),
@@ -706,5 +706,40 @@ mod tests {
         }
 
         assert!(accuracy >= 95.0, "Accuracy must be >= 95%");
+    }
+
+    #[tokio::test]
+    async fn test_task_router_negation_patterns() {
+        let router = TaskRouter::new(None);
+        assert_eq!(
+            router
+                .route("don't bother clicking the submit button, just explain what it does")
+                .await,
+            TaskClassification::Chat
+        );
+        assert_eq!(
+            router
+                .route("avoid clicking the download link and tell me the official URL")
+                .await,
+            TaskClassification::Chat
+        );
+        assert_eq!(
+            router
+                .route("no need to click on the button, summarize the page text")
+                .await,
+            TaskClassification::Chat
+        );
+        assert_eq!(
+            router
+                .route("instead of clicking the link, give me the plain text description")
+                .await,
+            TaskClassification::Chat
+        );
+        assert_eq!(
+            router
+                .route("instead of typing into the form, draft an outline")
+                .await,
+            TaskClassification::Chat
+        );
     }
 }

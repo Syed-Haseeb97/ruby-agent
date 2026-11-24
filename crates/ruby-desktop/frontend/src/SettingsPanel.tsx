@@ -14,6 +14,7 @@ export interface AppConfigPayload {
   wake_word_enabled?: boolean;
   offline_stt_enabled?: boolean;
   gemini_cli_enabled?: boolean;
+  auto_rollback_on_failure?: boolean;
   computer_use_primary_model?: string;
   computer_use_fallback_model?: string;
 }
@@ -63,6 +64,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
     wake_word_enabled: false,
     offline_stt_enabled: false,
     gemini_cli_enabled: false,
+    auto_rollback_on_failure: true,
   });
 
   const [rootsInput, setRootsInput] = useState("D:\\projects");
@@ -461,6 +463,35 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 aria-label="Enable Gemini CLI"
                 checked={config.gemini_cli_enabled ?? false}
                 onChange={(e) => handleToggleDangerous("gemini_cli_enabled", e.target.checked)}
+                className="w-4 h-4 accent-[#16181D]"
+              />
+            </div>
+          </div>
+
+          {/* Mission Settings */}
+          <div className="border border-[#C8C2B5] rounded-xl p-4 bg-[#F5F3EE] space-y-3">
+            <h3 className="font-mono text-xs uppercase tracking-wider font-semibold text-[#16181D]">
+              Mission Settings
+            </h3>
+            <div className="flex items-center justify-between py-1">
+              <div>
+                <span className="text-sm font-semibold text-[#16181D]">
+                  Auto-rollback on failure
+                </span>
+                <p className="text-xs text-[#5F626A]">
+                  Automatically roll back the git worktree to the pre-step checkpoint snapshot if a mission step fails. Defaults to true.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="Auto-rollback on failure"
+                checked={config.auto_rollback_on_failure ?? true}
+                onChange={(e) =>
+                  setConfig((p) => ({
+                    ...p,
+                    auto_rollback_on_failure: e.target.checked,
+                  }))
+                }
                 className="w-4 h-4 accent-[#16181D]"
               />
             </div>

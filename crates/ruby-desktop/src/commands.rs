@@ -979,6 +979,7 @@ pub async fn start_mission_mode(
         max_wall_clock_seconds: max_hours.unwrap_or(8) * 3600,
         max_output_bytes_per_step: 102400,
         dry_run: dry_run.unwrap_or(false),
+        auto_rollback_on_failure: app_config.auto_rollback_on_failure,
         ..Default::default()
     };
 
@@ -1416,6 +1417,10 @@ pub fn get_background_job_logs(
 
 // ─── Settings, Onboarding & Doctor Commands ───────────────────────────────────
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct AppConfigPayload {
     pub allowed_roots: Vec<String>,
@@ -1433,6 +1438,8 @@ pub struct AppConfigPayload {
     pub offline_stt_enabled: bool,
     #[serde(default)]
     pub gemini_cli_enabled: bool,
+    #[serde(default = "default_true")]
+    pub auto_rollback_on_failure: bool,
     #[serde(default = "default_computer_use_primary_model")]
     pub computer_use_primary_model: String,
     #[serde(default = "default_computer_use_fallback_model")]
@@ -1458,6 +1465,7 @@ impl Default for AppConfigPayload {
             wake_word_enabled: false,
             offline_stt_enabled: false,
             gemini_cli_enabled: false,
+            auto_rollback_on_failure: true,
             computer_use_primary_model: default_computer_use_primary_model(),
             computer_use_fallback_model: default_computer_use_fallback_model(),
         }
@@ -2131,6 +2139,7 @@ mod voice_live_tests {
         assert!(!cfg.allow_screenshots);
         assert!(!cfg.recording_enabled);
         assert!(!cfg.gemini_cli_enabled);
+        assert!(cfg.auto_rollback_on_failure);
 
         let res = save_app_config(cfg, None).expect("safe defaults save without confirmation");
         assert!(res.success);
@@ -2158,6 +2167,68 @@ mod voice_live_tests {
         assert!(
             !cfg.gemini_cli_enabled,
             "gemini_cli_enabled must default to false"
+        );
+    }
+
+    #[test]
+    fn test_app_config_payload_auto_rollback_on_failure_defaults_to_true() {
+        let cfg = AppConfigPayload::default();
+        assert!(
+            cfg.auto_rollback_on_failure,
+            "auto_rollback_on_failure must default to true"
+        );
+    }
+
+    #[test]
+    fn test_app_config_payload_serialization_roundtrip_auto_rollback() {
+        let default_cfg = AppConfigPayload::default();
+        let json = serde_json::to_string(&default_cfg).unwrap();
+        let deserialized: AppConfigPayload = serde_json::from_str(&json).unwrap();
+        assert_eq!(default_cfg, deserialized);
+        assert!(deserialized.auto_rollback_on_failure);
+
+        // Deserializing JSON without auto_rollback_on_failure should default to true
+        let partial_json = r#"{
+            "allowed_roots": ["D:\\projects"],
+            "computer_use_enabled": false,
+            "computer_use_dry_run": true,
+            "advanced_shell_enabled": false,
+            "allow_screenshots": false,
+            "recording_enabled": false,
+            "voice_enabled": false,
+            "voice_model": "gemini-2.5-flash",
+            "voice_session_limit_minutes": 10
+        }"#;
+        let from_partial: AppConfigPayload = serde_json::from_str(partial_json).unwrap();
+        assert!(from_partial.auto_rollback_on_failure);
+
+        // Explicit false should be respected
+        let false_json = r#"{
+            "allowed_roots": ["D:\\projects"],
+            "computer_use_enabled": false,
+            "computer_use_dry_run": true,
+            "advanced_shell_enabled": false,
+            "allow_screenshots": false,
+            "recording_enabled": false,
+            "voice_enabled": false,
+            "voice_model": "gemini-2.5-flash",
+            "voice_session_limit_minutes": 10,
+            "auto_rollback_on_failure": false
+        }"#;
+        let from_false: AppConfigPayload = serde_json::from_str(false_json).unwrap();
+        assert!(!from_false.auto_rollback_on_failure);
+    }
+
+    #[test]
+    fn test_save_app_config_auto_rollback_does_not_require_dangerous_confirmation() {
+        let cfg = AppConfigPayload {
+            auto_rollback_on_failure: false,
+            ..Default::default()
+        };
+        let res = save_app_config(cfg, None);
+        assert!(
+            res.is_ok(),
+            "Changing auto_rollback_on_failure should not require dangerous confirmation"
         );
     }
 

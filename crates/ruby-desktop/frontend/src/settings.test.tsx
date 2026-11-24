@@ -21,6 +21,7 @@ vi.mock("@tauri-apps/api/core", () => ({
         voice_model: "gemini-2.5-flash",
         voice_session_limit_minutes: 10,
         gemini_cli_enabled: false,
+        auto_rollback_on_failure: true,
       });
     }
     if (cmd === "save_app_config") {
@@ -237,6 +238,35 @@ describe("Settings, Onboarding & Doctor Front-end Suite (U1–U4)", () => {
       expect(html).not.toMatch(/sk-[A-Za-z0-9]{20,}/);
       expect(html).not.toMatch(/freellmapi-[A-Za-z0-9_-]{16,}/);
     });
+
+    it("renders auto_rollback_on_failure toggle under Mission Settings defaulting to true and toggles without confirmation", async () => {
+      render(<SettingsPanel isOpen={true} onClose={() => {}} />);
+
+      await waitFor(() => {
+        expect(screen.getByText("Mission Settings")).toBeDefined();
+        expect(screen.getByText("Auto-rollback on failure")).toBeDefined();
+        expect(
+          screen.getByText(
+            "Automatically roll back the git worktree to the pre-step checkpoint snapshot if a mission step fails. Defaults to true."
+          )
+        ).toBeDefined();
+      });
+
+      const rollbackCheckbox = screen.getByLabelText(
+        /Auto-rollback on failure/i
+      ) as HTMLInputElement;
+      expect(rollbackCheckbox.checked).toBe(true);
+
+      // Toggling off does not prompt dangerous confirmation modal
+      fireEvent.click(rollbackCheckbox);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(rollbackCheckbox.checked).toBe(false);
+
+      // Toggling back on
+      fireEvent.click(rollbackCheckbox);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(rollbackCheckbox.checked).toBe(true);
+    });
   });
 
   describe("SetupWizard (U2)", () => {
@@ -344,6 +374,7 @@ describe("Settings, Onboarding & Doctor Front-end Suite (U1–U4)", () => {
       expect(screen.getByLabelText(/Enable Advanced Shell/i)).toBeDefined();
       expect(screen.getByLabelText(/Allow Remote Screenshots/i)).toBeDefined();
       expect(screen.getByLabelText(/Enable Screen Recording/i)).toBeDefined();
+      expect(screen.getByLabelText(/Auto-rollback on failure/i)).toBeDefined();
       expect(screen.getByRole("button", { name: /Save Configuration/i })).toBeDefined();
       expect(screen.getByRole("button", { name: /Cancel/i })).toBeDefined();
     });

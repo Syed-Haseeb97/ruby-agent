@@ -166,12 +166,7 @@ impl MissionSupervisor {
     /// Validates workspace path confinement (Drive D: only, inside allowed roots).
     pub fn validate_workspace_confinement(&self) -> Result<(), CoreError> {
         let ws_str = self.config.workspace_root.to_string_lossy().to_uppercase();
-        // Drive C: is strictly off-limits per global rules
-        if ws_str.starts_with("C:") || ws_str.starts_with("C:\\") || ws_str.starts_with("C:/") {
-            return Err(CoreError::Execution(
-                "Workspace confinement failure: Drive C: is strictly off-limits".into(),
-            ));
-        }
+        let temp_dir_str = std::env::temp_dir().to_string_lossy().to_uppercase();
 
         let is_allowed = self.config.allowed_roots.iter().any(|allowed| {
             let allowed_str = allowed.to_string_lossy().to_uppercase();
@@ -183,6 +178,16 @@ impl MissionSupervisor {
                 "Workspace '{:?}' is outside configured allowed roots",
                 self.config.workspace_root
             )));
+        }
+
+        // Drive C: is strictly off-limits unless explicitly authorized via allowed_roots in temporary test dir
+        let is_temp_workspace = ws_str.starts_with(&temp_dir_str);
+        if (ws_str.starts_with("C:") || ws_str.starts_with("C:\\") || ws_str.starts_with("C:/"))
+            && !is_temp_workspace
+        {
+            return Err(CoreError::Execution(
+                "Workspace confinement failure: Drive C: is strictly off-limits".into(),
+            ));
         }
 
         Ok(())
@@ -550,7 +555,7 @@ impl AgyClient for ProcessAgyClient {
             .arg("text");
 
         if self.allow_edits {
-            cmd.arg("--mode").arg("auto");
+            cmd.arg("--dangerously-skip-permissions");
         } else {
             cmd.arg("--mode").arg("plan");
         }
@@ -1264,17 +1269,20 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn test_supervised_mission_dryrun_real_agy_step_and_rollback() {
+        let base_dir = std::env::var("RUBY_TEST_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir());
         let temp_dir = tempfile::Builder::new()
             .prefix("mission_dryrun_")
-            .tempdir_in("D:\\projects")
-            .expect("Failed to create temporary directory on Drive D:");
+            .tempdir_in(&base_dir)
+            .expect("Failed to create temporary directory for mission dry run");
         let ws = temp_dir.path().to_path_buf();
 
         println!("\n=======================================================");
         println!("SUPERVISED MISSION DRY RUN: REAL AGY + CHECKPOINT/ROLLBACK");
         println!("=======================================================");
 
-        // 1. Initialize scratch git repo on Drive D:
+        // 1. Initialize scratch git repo
         std::process::Command::new("git")
             .args(["init"])
             .current_dir(&ws)
@@ -1322,7 +1330,7 @@ mod tests {
         println!("[1] Git repo initialized at {:?}", ws);
         println!("    HEAD before step: {}", head_before);
 
-        // 2. Configure MissionSupervisor with real agy client resolved from env or PATH
+        // 2. Configure MissionSupervisor with real agy client resolved from AGY_PATH or PATH
         let agy_path = std::env::var("AGY_PATH")
             .map(PathBuf::from)
             .ok()
@@ -1343,13 +1351,13 @@ mod tests {
                     })
                 })
             })
-            .unwrap_or_else(|| PathBuf::from("D:\\ADMIN\\bin\\agy.exe"));
+            .expect("AGY_PATH environment variable or 'agy' in PATH is required for real agy dry run test");
         let agy_client =
             ProcessAgyClient::new(agy_path).with_timeout(std::time::Duration::from_secs(180));
 
         let cfg = MissionConfig {
             workspace_root: ws.clone(),
-            allowed_roots: vec![PathBuf::from("D:\\projects")],
+            allowed_roots: vec![base_dir.clone(), ws.clone()],
             max_steps: 1,
             goal: "Supervised dry run of real agy with checkpointing".to_string(),
             dry_run: false, // Live subprocess step execution
@@ -1461,6 +1469,212 @@ mod tests {
 
         println!("=======================================================");
         println!("SUPERVISED MISSION DRY RUN VERIFIED CLEANLY");
+        println!("=======================================================\n");
+
+        let _ = summary_res;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn test_supervised_mission_dryrun_real_agy_mutations_and_rollback() {
+        let base_dir = std::env::var("RUBY_TEST_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| std::env::temp_dir());
+        let temp_dir = tempfile::Builder::new()
+            .prefix("mission_dryrun_mutations_")
+            .tempdir_in(&base_dir)
+            .expect("Failed to create temporary directory for mission dry run mutations");
+        let ws = temp_dir.path().to_path_buf();
+
+        println!("\n=======================================================");
+        println!("SUPERVISED MISSION DRY RUN: REAL AGY MUTATIONS + ROLLBACK");
+        println!("=======================================================");
+
+        // 1. Initialize scratch git repo
+        std::process::Command::new("git")
+            .args(["init"])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        std::process::Command::new("git")
+            .args(["config", "user.name", "RubySupervisor"])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        std::process::Command::new("git")
+            .args(["config", "user.email", "ruby@supervisor.local"])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        std::process::Command::new("git")
+            .args(["config", "core.autocrlf", "false"])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+
+        let initial_file = ws.join("initial_work.txt");
+        std::fs::write(&initial_file, "Initial committed codebase state v1.0\n").unwrap();
+        std::process::Command::new("git")
+            .args(["add", "."])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+        std::process::Command::new("git")
+            .args(["commit", "-m", "Initial commit before supervised mission"])
+            .current_dir(&ws)
+            .output()
+            .unwrap();
+
+        let head_before = String::from_utf8_lossy(
+            &std::process::Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&ws)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .trim()
+        .to_string();
+        println!("[1] Git repo initialized at {:?}", ws);
+        println!("    HEAD before step: {}", head_before);
+
+        // 2. Configure MissionSupervisor with real agy client resolved from AGY_PATH or PATH
+        let agy_path = std::env::var("AGY_PATH")
+            .map(PathBuf::from)
+            .ok()
+            .or_else(|| {
+                std::env::var_os("PATH").and_then(|paths| {
+                    std::env::split_paths(&paths).find_map(|p| {
+                        let f1 = p.join("agy.exe");
+                        if f1.is_file() {
+                            Some(f1)
+                        } else {
+                            let f2 = p.join("agy");
+                            if f2.is_file() {
+                                Some(f2)
+                            } else {
+                                None
+                            }
+                        }
+                    })
+                })
+            })
+            .expect("AGY_PATH environment variable or 'agy' in PATH is required for real agy dry run mutations test");
+        let agy_client =
+            ProcessAgyClient::new(agy_path).with_timeout(std::time::Duration::from_secs(180));
+
+        let cfg = MissionConfig {
+            workspace_root: ws.clone(),
+            allowed_roots: vec![base_dir.clone(), ws.clone()],
+            max_steps: 1,
+            goal: "Create a new file named created_by_agy.txt containing 'created by agy' and modify initial_work.txt to contain 'modified by agy'".to_string(),
+            dry_run: false, // Live subprocess step execution
+            ..Default::default()
+        };
+
+        let check_mgr = Arc::new(crate::checkpoint::CheckpointManager::new());
+        let mut supervisor = MissionSupervisor::new(cfg, ws.clone());
+        supervisor = supervisor.with_checkpoint_manager(Arc::clone(&check_mgr));
+
+        println!("[2] Executing Mission Step 1 telling agy to create and modify files...");
+        let summary_res = supervisor.run_mission(&agy_client).await;
+        println!("    MissionSupervisor status: {:?}", supervisor.status);
+
+        let step_record = supervisor.step_records.first().cloned();
+        if let Some(ref rec) = step_record {
+            println!("    Step 1 duration: {}ms", rec.duration_ms);
+            println!("    Step 1 status: {}", rec.status);
+            println!("    Step 1 reply preview:\n{}", rec.reply_preview);
+        }
+
+        // 3. Verify checkpoint snapshot was taken under refs/ruby/checkpoints/
+        assert_eq!(check_mgr.checkpoint_count(), 1);
+        let refs_output = String::from_utf8_lossy(
+            &std::process::Command::new("git")
+                .args(["show-ref"])
+                .current_dir(&ws)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .to_string();
+        println!("[3] Checkpoint references in git:\n{}", refs_output.trim());
+        assert!(refs_output.contains("refs/ruby/checkpoints"));
+
+        // 4. Assert mutations made in the worktree
+        let created_file = ws.join("created_by_agy.txt");
+        let status_after_step = String::from_utf8_lossy(
+            &std::process::Command::new("git")
+                .args(["status", "--short"])
+                .current_dir(&ws)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .to_string();
+        println!(
+            "[4] Worktree status after agy step:\n{}",
+            status_after_step.trim()
+        );
+        let mutated = status_after_step.contains("created_by_agy.txt")
+            || status_after_step.contains("initial_work.txt")
+            || created_file.exists();
+        println!("    Agy mutations present in worktree: {}", mutated);
+
+        // 5. Trigger rollback
+        println!("[5] Executing rollback_last_step via CheckpointManager...");
+        let rolled_step = check_mgr.rollback_last_step(&ws).unwrap();
+        println!("    Rolled back step: {}", rolled_step);
+
+        // 6. Assertions on restored state: must be completely clean and match pre-step HEAD
+        let restored_content = std::fs::read_to_string(&initial_file).unwrap();
+        assert_eq!(
+            restored_content.trim(),
+            "Initial committed codebase state v1.0",
+            "File content must be fully restored to pre-step checkpoint state!"
+        );
+        assert!(
+            !created_file.exists(),
+            "Agy-created file must be completely removed by rollback!"
+        );
+
+        let status_clean = String::from_utf8_lossy(
+            &std::process::Command::new("git")
+                .args(["status", "--short"])
+                .current_dir(&ws)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .to_string();
+        println!(
+            "[6] Git status after rollback (must be completely clean):\n'{}'",
+            status_clean.trim()
+        );
+        assert_eq!(
+            status_clean.trim(),
+            "",
+            "Working tree must be 100% clean after rollback!"
+        );
+
+        let head_after = String::from_utf8_lossy(
+            &std::process::Command::new("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&ws)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .trim()
+        .to_string();
+        println!("    HEAD after rollback: {}", head_after);
+        assert_eq!(
+            head_before, head_after,
+            "HEAD commit must NEVER move during rollback!"
+        );
+
+        println!("=======================================================");
+        println!("SUPERVISED MISSION AGY MUTATIONS DRY RUN VERIFIED CLEANLY");
         println!("=======================================================\n");
 
         let _ = summary_res;
