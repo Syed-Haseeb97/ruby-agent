@@ -1,5 +1,5 @@
 ﻿cargo :     Checking ruby-gemini v0.1.0 (D:\projects\ruby-agent\crates\ruby-gemini)
-At line:1 char:247
+At line:1 char:276
 + ... lippyOut = (cargo clippy --workspace --all-targets -- -D warnings 2>& ...
 +                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     + CategoryInfo          : NotSpecified: (    Checking ru...es\ruby-gemini):String) [], RemoteException
@@ -10,6 +10,6 @@ At line:1 char:247
     Checking ruby-core v0.1.0 (D:\projects\ruby-agent\crates\ruby-core)
     Checking ruby-remote v0.1.0 (D:\projects\ruby-agent\crates\ruby-remote)
     Checking ruby-desktop v0.1.0 (D:\projects\ruby-agent\crates\ruby-desktop)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 05s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 04s
 
 clippy_exit=0
