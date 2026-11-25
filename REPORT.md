@@ -1,50 +1,46 @@
-# Ruby Alarms & Morning Briefing Report
+# Ruby "Jarvis" Capabilities (Audit + Build) — Report
 
-## Summary of Implementation
-
-### Part 1: Real Alarms & Reminders
-- **`LocalAction::SetReminder` replaced** (`crates/ruby-actions/src/lib.rs`): Now invokes a registered `ReminderSchedulerFn` hook backed by `SharedScheduler`, persisting alarms/reminders in SQLite rather than returning a dummy string.
-- **Natural Language Parsing (`crates/ruby-core/src/alarms.rs`)**: Parses English, Hinglish, and Tamil-English (`"set an alarm for 4 pm"`, `"wake me at 6:30"`, `"remind me in 20 minutes to drink water"`, `"kal subah 7 am alarm lagao"`, `"nalai 7 am alarm vai"`), resolves against local timezone (`Asia/Kolkata +05:30` default / Windows local offset), rolls past-today times to tomorrow, asks once on ambiguous input, and supports `Once | Daily | Weekdays` repeat rules.
-- **SQLite Persistence & Shared Scheduler (`crates/ruby-memory/src/lib.rs`, `crates/ruby-core/src/alarms.rs`)**: Alarms (`id`, `label`, `fire_at_utc`, `repeat_rule`, `status`, `created_at`) survive restarts. On startup, `check_missed_alarms_on_startup()` reports missed alarms (`"You missed the 4:00 PM alarm"`).
-- **Sound, Toast, Orb & Controls**: Bundled 16 kHz PCM WAV chime plays in a loop via `rodio` (`AlarmAudioController`, independent of TTS) with a 2-minute auto-stop, Windows toast notification, static Orb attention state (`OperationalState::Acting`, no pulsing/blinking), TTS label announcement, and Dismiss / Snooze (5m, 10m) controls.
-- **Telegram**: Added `/alarms` and `/cancel_alarm <id>` in `crates/ruby-remote/src/telegram/mod.rs`.
-- **Power/Sleep Disclosure**: Alarms will NOT fire while the laptop is asleep or shut down unless a Windows wake timer is configured. Optional Windows Task Scheduler wake-timer (`configure_windows_wake_timer`) is OFF by default and documented in Settings.
-- **Settings**: Added **"Test alarm in 10 seconds"** button and Windows wake-timer toggle.
-
-### Part 2: Morning Briefing
-- **Read-Only Sources (`crates/ruby-core/src/briefing/`)**:
-  - Google OAuth 2.0 (Loopback + PKCE `S256`, strictly `gmail.readonly`, `calendar.readonly`, `tasks.readonly`) storing tokens in Windows Credential Manager (`keyring`). Detects `invalid_grant` (e.g. 7-day Testing app expiry) and surfaces `"Re-connect Gmail"` while documenting how to publish to `"In production"`.
-  - Gmail REST (`unread + last 24h`, capped at 100/account, HTML stripped, quotes removed, truncated to 1500 chars), Google Calendar (today + tomorrow, conflicts & tight gaps), Google Tasks, Generic IMAP over TLS (`native-tls`, app password in keyring), Local Ruby To-Dos (`todos` SQLite table), and `OutlookProviderStub` (stubbed).
-- **Untrusted-Data Classifier & Safety (`classifier.rs`)**: Batched calls through `ProviderChain` with NO tools/actions, `<untrusted_email_data>` delimiters, JSON schema validation + heuristic fallback, prompt-injection detection (`suspicious_injection`), OTP redaction (`"There is a verification/security email."`), learned importance rules (`briefing_rules` table), and zero email-body logging.
-- **Report, Cache, Delta & Follow-Ups (`report.rs`)**: Ordered 1..6 (`Top priorities`, `Today's schedule`, `Needs a reply`, `Deadlines & tasks`, `Alarms set for today`, `Everything else`), 10-minute cache, `"anything new since the briefing"` delta, `"read my briefing"` 30–60s TTS summary (English/Hinglish), follow-up answers (`"read the one from ..."`, `"what's free at 3 pm"`), optional Telegram push (OFF by default), and `MorningBriefingCard.tsx` + Settings UI.
+## Summary
+- **Audit & Design Docs**:
+  - `docs/STUB_AUDIT.md` — Audited all `LocalAction`, `WindowsDesktopController`, `ruby-remote`, `ruby-desktop`, `ruby-voice`, `ruby-gemini` commands/actions.
+  - `docs/JARVIS_CAPABILITY_MATRIX.md` — Status of all 24 Jarvis capabilities in Ruby and scope of this round.
+  - `docs/SKILLS_DESIGN.md` — Declarative `SKILL.md` format, threat model, and SHA-256 pinning recommendation (design only, not built).
+  - `docs/JARVIS_CHECKLIST.md` — 15-minute on-device PASS/FAIL checklist.
+- **Part 0 OS Traits & Stub Fixes**:
+  - `crates/ruby-platform/src/os_traits.rs` — `OsClock`, `OsNotifier`, `VolumeController`, `BrightnessController`, `PowerController`, `MediaKeyController`, `ClipboardController`, `WindowController`, `ProcessController`, plus `RecordingOs` fakes and `WindowsOsController` native implementations.
+  - `crates/ruby-actions/src/lib.rs` — Wired `OpenFile`, `OpenSystemSettings`, `LaunchApp`, `CloseApp`, `MediaControl` through `OsActionHandles`; changed `ScreenClick` and `SetWindowsStartup` to explicit `"not implemented"` errors.
+  - `crates/ruby-platform/src/lib.rs` — Changed `WindowsDesktopController::{capture_primary_screen, click, double_click}` stubs to explicit `"not implemented"` errors.
+- **Part 2 Built Capabilities**:
+  - `crates/ruby-core/src/watchers.rs` — Proactive watchers (Battery default ON; Internet, Disk, Tasks, Health default OFF), quiet hours (`23:00–07:00`), cooldown deduplication, static console notice + Windows toast + optional Telegram push.
+  - `crates/ruby-core/src/routines.rs` & `crates/ruby-memory/src/lib.rs` — Built-in (`good morning`, `good night`, `focus mode`, `I'm leaving`) and custom SQLite-persisted routines with per-step policy validation, step preview, and `required` failure handling.
+  - `crates/ruby-core/src/selected_text.rs` & `crates/ruby-platform/src/text_injection.rs` — Safe clipboard backup/restore selection capture (`>=250ms`), denylist check, passive-DATA prompt framing, sanity cap, Replace-on-click popup.
+  - `crates/ruby-core/src/screen_awareness.rs` — On-request UIA -> Windows OCR -> Vision in-memory fallback, static `Awareness ON/OFF` toggle, instant Blind toggle (`Ctrl+Alt+B`), denylist check.
+  - `crates/ruby-core/src/system_control.rs` — Volume, brightness, lock screen, battery status, media keys, open/focus/close app (with unsaved-work check), top 5 CPU/RAM processes, confirmation codes for shutdown/restart/sleep/kill.
+  - `crates/ruby-core/src/persona.rs` & `crates/ruby-desktop/src/commands.rs` — Neutral / Butler persona, English / Hinglish / Tamil-English reply language, sentence-by-sentence streaming TTS with instant cancel on Esc or new request.
+  - `crates/ruby-desktop/frontend/src/{ConsoleView.tsx,SettingsPanel.tsx,console.test.tsx}` — Static Awareness pill, Selected-Text popup, Settings sections for Proactive Watchers, Routines, and Persona & Streaming Speech.
 
 ---
 
-## Verified / Not-Verified Table
+## Verified vs. Not-Verified Table
 
-| Item | Status | Evidence |
-| --- | --- | --- |
-| `cargo fmt --all -- --check` | VERIFIED | `docs/evidence/alarms-briefing/fmt_raw.txt` (`fmt_exit=0`) |
-| `cargo clippy --workspace --all-targets -- -D warnings` | VERIFIED | `docs/evidence/alarms-briefing/clippy_raw.txt` (`Finished dev profile`, 0 warnings/errors) |
-| `cargo test --workspace` | VERIFIED | `docs/evidence/alarms-briefing/cargo_test_raw.txt` (all unit & integration tests passed; 0 failed) |
-| `vitest` & `tsc && vite build` | VERIFIED | `docs/evidence/alarms-briefing/vitest_raw.txt` + `dist/` bundle |
-| Alarm parsing (am/pm, 24h, tomorrow, Hinglish, Tamil-English, relative, rollover, ambiguous, garbage) | VERIFIED | `crates/ruby-core/src/alarms.rs::tests::test_parse_*` |
-| SQLite persistence across restart, missed-alarm check, snooze, cancel, overlapping alarms, MockClock scheduler | VERIFIED | `crates/ruby-core/src/alarms.rs::tests::test_persistence_*`, `test_mock_clock_*`, `test_cancel_*` |
-| Bundled alarm WAV header validity | VERIFIED | `crates/ruby-core/src/alarms.rs::tests::test_bundled_alarm_wav_is_valid_riff` |
-| Telegram `/alarms` and `/cancel_alarm` | VERIFIED | `crates/ruby-remote/tests/mock_telegram_tests.rs::test_telegram_alarms_list_and_cancel` |
-| Morning Briefing fixtures, `invalid_grant`, Outlook stub, HTML/quote strip, prompt-injection, OTP redaction, delta, follow-ups | VERIFIED | `crates/ruby-core/src/briefing/mod.rs::tests::*` |
-| `gitleaks git --verbose` at HEAD | VERIFIED | `docs/evidence/alarms-briefing/gitleaks_raw.txt` (`231 commits scanned`, `~24282419 bytes (24.28 MB)`, `no leaks found`) |
-| Audible alarm ringtone on speaker & TTS playback | **UNVERIFIED-ON-DEVICE** | Requires physical speaker (`docs/ALARMS_BRIEFING_CHECKLIST.md` #1–2) |
-| Windows Toast notification & click-to-open | **UNVERIFIED-ON-DEVICE** | Requires live Windows session (`docs/ALARMS_BRIEFING_CHECKLIST.md` #1, #9) |
-| Real-clock firing, restart recovery, and Windows Task Scheduler wake timer | **UNVERIFIED-ON-DEVICE** | Requires live app & clock (`docs/ALARMS_BRIEFING_CHECKLIST.md` #3, #9) |
-| Live Google OAuth browser consent, Gmail/Calendar/Tasks & IMAP login | **UNVERIFIED-ON-DEVICE** | Requires user OAuth & credentials (`docs/ALARMS_BRIEFING_CHECKLIST.md` #4–8, #11) |
-| Voice briefing queries (`"what do we have today"`) via live mic | **UNVERIFIED-ON-DEVICE** | Requires physical mic (`docs/ALARMS_BRIEFING_CHECKLIST.md` #10) |
-| Real-phone Telegram `/alarms` & morning briefing push | **UNVERIFIED-ON-DEVICE** | Tested only against `MockTelegramServer` |
+| Item | Status | Evidence / Reason |
+|---|---|---|
+| `cargo fmt --all -- --check` | **VERIFIED** | `docs/evidence/jarvis/fmt_raw.txt` (`fmt_exit=0`) |
+| `cargo clippy --workspace --all-targets -- -D warnings` | **VERIFIED** | `docs/evidence/jarvis/clippy_raw.txt` (`clippy_exit=0`, 0 warnings) |
+| `cargo test --workspace` | **VERIFIED** | `docs/evidence/jarvis/cargo_test_raw.txt` (`test_exit=0`; `ruby-core`: 162 passed, 0 failed; `ruby-actions`: 58 + 2 passed; `ruby-platform`: 20 passed; `ruby-remote`: 37 passed) |
+| `vitest` & `vite build` | **VERIFIED** | `docs/evidence/jarvis/vitest_raw.txt` (2 test files, 19/19 passed; `vite build` succeeded) |
+| Part 0 OS effect tests (`RecordingOs`) | **VERIFIED (Fake)** | `ruby_actions::tests::test_os_effect_recording_fakes`, `ruby_core::system_control::tests::test_system_control_effect_tests_with_recording_fake` |
+| Watchers (change detection, cooldown, quiet hours, mocked clock) | **VERIFIED (Mocked)** | `ruby_core::watchers::tests::*` |
+| Routines (ordering, failure handling, policy enforcement) | **VERIFIED (Fake)** | `ruby_core::routines::tests::*` |
+| Selected-text (denylist, injection-as-data, 250ms restore delay, sanity limit) | **VERIFIED (Fake)** | `ruby_core::selected_text::tests::*` |
+| Screen awareness (Blind ON blocks all paths, denylist, UIA->OCR->Vision order) | **VERIFIED (Mocked)** | `ruby_core::screen_awareness::tests::*` |
+| Streaming TTS sentence splitting & mid-stream cancel | **VERIFIED (Fake)** | `ruby_core::persona::tests::*` |
+| Real battery/Wi-Fi/disk/toast/speaker/mic/keyboard/mouse/screen/hotkeys | **UNVERIFIED-ON-DEVICE** | Requires live Windows session & hardware; see `docs/JARVIS_CHECKLIST.md` |
 
 ---
 
 ## WHAT WAS NOT DONE
-1. **Live on-device testing**: No live Windows app launch, speaker playback, Windows toast, OAuth browser login, IMAP login, or real-phone Telegram test was run by the agent; all of these are listed in `docs/ALARMS_BRIEFING_CHECKLIST.md` as `UNVERIFIED-ON-DEVICE`.
-2. **Outlook / Microsoft Graph provider**: Stubbed via `OutlookProviderStub` (`BriefingError::Other`) as requested ("stub the provider trait and document it, do not build yet").
-3. **Drafting email replies**: Explicitly out of scope for this round.
-4. **No `git push`** and **no installer build (`cargo tauri build`)** were performed.
+1. **Declarative Skills Loader (`2.7`)**: Documented in `docs/SKILLS_DESIGN.md` only, per spec ("Design only (do NOT build)").
+2. **Later-milestone capabilities**: Home automation, camera/face/gesture, multi-agent delegation, and long-term goals/accountability marked `"later"` in `docs/JARVIS_CAPABILITY_MATRIX.md`.
+3. **Global OS hotkey hook registration for `Ctrl+Alt+R` and `Ctrl+Alt+B`**: Hotkey configuration fields and Tauri commands (`toggle_blind_mode_cmd`, `capture_selected_text_cmd`) are wired and accessible in Console UI, while low-level global keyboard chord interception for those two new chords remains `UNVERIFIED-ON-DEVICE` (Console button & command work directly).
+4. **Installer build & `git push`**: Skipped per explicit instructions.

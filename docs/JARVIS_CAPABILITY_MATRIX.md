@@ -1,0 +1,28 @@
+# Jarvis Capability Matrix (Part 1)
+
+| Capability | Status Today (Baseline) | Code Evidence | What This Round Does |
+|---|---|---|---|
+| **Wake word** | **PARTIAL / STUB** | `crates/ruby-voice/src/wake_word.rs` (`WakeWordDetector` trait + `DisabledWakeWordDetector`, live audio unverified) | Unchanged (stays `UNVERIFIED-ON-DEVICE`; push-to-talk is primary). |
+| **Push-to-talk dictation** | **REAL** | `crates/ruby-platform/src/keyboard_hook.rs`, `crates/ruby-gemini/src/dictation_client.rs`, `crates/ruby-desktop/src/lib.rs` (`handle_dictation_finish`) | Unchanged (fixed in M0/M1 round). |
+| **Spoken replies** | **REAL** | `crates/ruby-core/src/tts.rs` (`TtsEngine`, `rodio` sink, Windows SAPI / ElevenLabs / Gemini) | Enhanced with sentence-by-sentence streaming and instant Esc/new-request cancel. |
+| **Streaming speech** | **MISSING** | `crates/ruby-core/src/tts.rs` previously synthesized entire reply before playing | **BUILD (2.6)**: Sentence splitter (EN/Hinglish/abbreviations/numbers) + queued playback starting on first full sentence + instant stop on Esc/new request. |
+| **Persona** | **MISSING** | `crates/ruby-core/src/chat.rs` had static system prompt without Neutral/Butler toggle or language selector | **BUILD (2.6)**: Neutral (default) / Butler (configurable user name, short & dry, policy-invariant) + English / Hinglish / Tamil-English setting. |
+| **Memory** | **REAL** | `crates/ruby-memory/src/lib.rs` (`SqliteMemoryStore`: `memories`, `alarms`, `todos`, `briefing_rules`) | Extended with `routines` persistence table. |
+| **Alarms and reminders** | **REAL** | `crates/ruby-core/src/alarms.rs` (`SharedScheduler`, `rodio` chime, Windows toast, `/alarms`, `/cancel_alarm`) | Reused by watchers and routines. |
+| **Morning briefing** | **REAL** | `crates/ruby-core/src/briefing/` (Google OAuth PKCE, Gmail/Calendar/Tasks, IMAP, classifier, report) | Reused as a step inside the `"good morning"` built-in routine. |
+| **Proactive watchers** | **MISSING** | Only `SharedScheduler` existed; no battery/internet/disk/task/health watchers | **BUILD (2.1)**: Change-only watchers on `SharedScheduler`, quiet hours (23:00–07:00), cooldown deduplication, Windows toast + static console notice + optional Telegram push. |
+| **Routines** | **MISSING** | No multi-step user or built-in phrase routines | **BUILD (2.2)**: Built-in (`good morning`, `good night`, `focus mode`, `I'm leaving`) + custom routines, per-step policy/confirmation, CRUD in chat & Settings. |
+| **Screen awareness** | **PARTIAL** | `crates/ruby-actions/src/computer_use/{uia,ocr,gemini_vision}.rs` exist for Computer Use, no on-request Q&A or Blind toggle | **BUILD (2.4)**: On-request UIA -> Windows OCR -> Vision fallback; static Awareness ON/OFF indicator; instant `Ctrl+Alt+B` Blind hotkey; denylist; in-memory screenshots only. |
+| **Selected-text actions** | **MISSING** | `crates/ruby-platform/src/text_injection.rs` had clipboard backup/restore for dictation only | **BUILD (2.3)**: `Ctrl+Alt+R` hotkey -> capture selection -> Rewrite/Fix grammar/Translate/Explain/Summarize/Reply draft popup near cursor -> Replace on click only; denylist + injection-safe prompt. |
+| **System control** | **STUB / PARTIAL** | `LocalAction::MediaControl` was a stub; no volume, brightness, lock, battery, or top CPU/RAM inspection | **BUILD (2.5)**: Real OS traits (`VolumeController`, `BrightnessController`, `PowerController`, `MediaKeyController`, `ProcessInspector`) with read-back state & confirmation codes for dangerous ops. |
+| **Media control** | **STUB** | `crates/ruby-actions/src/lib.rs:498` (`LocalAction::MediaControl` returned success string without OS call) | **BUILD (2.5)**: Real Win32 `SendInput` (`VK_MEDIA_*`) via `MediaKeyController` trait + recording fake tests. |
+| **Window/app control** | **STUB** | `LocalAction::LaunchApp` (259) and `CloseApp` (269) returned strings without spawning/closing | **BUILD (2.5)**: Real `ProcessController` / `WindowController` traits (launch, focus, close with unsaved-work confirmation). |
+| **Browser control** | **PARTIAL** | `crates/ruby-actions/src/computer_use/` can interact via vision/SendInput | Unchanged (Computer Use handles visual browser interaction when requested). |
+| **Web research with sources** | **PARTIAL** | Gemini grounding / provider chain handles web queries when model supports search | Unchanged. |
+| **Remote control (Telegram)** | **REAL** | `crates/ruby-remote/src/telegram/mod.rs` (allowlist, `/status`, `/progress`, `/mission`, `/alarms`, `/stop`, `/yes`) | Extended with optional proactive watcher alert push. |
+| **Kill switch** | **REAL** | `crates/ruby-platform/src/lib.rs`, `crates/ruby-desktop/src/commands.rs` (`dispatch_esc_hierarchy`), `/stop` | Extended so Esc / new request also cancels streaming TTS immediately. |
+| **Skills / extensions** | **MISSING** | No user-extensible skill loader | **DESIGN ONLY (2.7)**: `docs/SKILLS_DESIGN.md` (declarative `SKILL.md`, sandboxing, hash pinning, approval flow; NOT built). |
+| **Multi-agent delegation** | **LATER** | `crates/ruby-core/src/mission.rs` has single supervisor loop | **Later**: Out of scope for this round; single-supervisor Mission Mode covers current coding loops. |
+| **Home automation** | **LATER** | None | **Later**: No smart-home hardware/bridge integration in this desktop round. |
+| **Camera / face / gesture** | **LATER** | None | **Later**: Privacy-sensitive hardware CV pipeline deferred to a dedicated future milestone. |
+| **Goals / accountability** | **LATER** | `todos` table in `ruby-memory` only | **Later**: Long-term habit/goal tracking deferred beyond core assistant utilities. |

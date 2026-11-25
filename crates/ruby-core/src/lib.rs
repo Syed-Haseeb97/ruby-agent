@@ -14,12 +14,18 @@ pub mod doctor;
 pub mod logging;
 pub mod metrics;
 pub mod mission;
+pub mod persona;
 pub mod progress;
 pub mod provider_chain;
+pub mod routines;
+pub mod screen_awareness;
+pub mod selected_text;
+pub mod system_control;
 pub mod task_router;
 pub mod tasks;
 pub mod tts;
 pub mod voice_live;
+pub mod watchers;
 
 pub use action_hierarchy::{classify_goal_tier, ActionHierarchyResolver, ActionStep, ActionTier};
 pub use checkpoint::{CheckpointManager, CheckpointRecord};

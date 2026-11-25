@@ -208,4 +208,20 @@ describe("Editorial ConsoleView (Part C)", () => {
     expect(help.textContent).toContain("External App Focused");
     expect(help.textContent).toContain("Ruby Console Focused");
   });
+
+  it("renders Proactive Watchers, Routines, and Persona sections in SettingsPanel without pulsing dots", async () => {
+    const { SettingsPanel } = await import("./SettingsPanel");
+    const { container } = render(<SettingsPanel isOpen={true} onClose={() => {}} />);
+    expect(screen.getByText(/Proactive Watchers \(Heartbeat\)/i)).toBeTruthy();
+    expect(screen.getByText(/Routines/i)).toBeTruthy();
+    expect(screen.getByText(/Persona & Streaming Speech/i)).toBeTruthy();
+    expect(container.innerHTML).not.toContain("animate-pulse");
+    expect(container.innerHTML).not.toContain("animate-ping");
+  });
+
+  it("renders static Awareness ON toggle in ConsoleView", () => {
+    render(<ConsoleView />);
+    const toggle = screen.getByTestId("awareness-toggle");
+    expect(toggle.textContent).toContain("Awareness ON");
+  });
 });

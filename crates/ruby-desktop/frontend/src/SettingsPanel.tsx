@@ -98,6 +98,45 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
 
   // Alarms & Morning Briefing State (Parts 1 & 2)
   const [wakeTimerEnabled, setWakeTimerEnabled] = useState(false);
+
+  // Jarvis Capabilities State (Watchers, Routines, Persona & Speech)
+  const [watcherCfg, setWatcherCfg] = useState({
+    battery_enabled: true,
+    internet_enabled: false,
+    disk_enabled: false,
+    tasks_enabled: false,
+    health_enabled: false,
+    telegram_push: false,
+    quiet_hours_enabled: true,
+    quiet_start: "23:00",
+    quiet_end: "07:00",
+    disk_threshold_gb: 10,
+    battery_low_percent: 20,
+    cooldown_secs: 300,
+    check_interval_secs: 30,
+  });
+  const [routinesList, setRoutinesList] = useState<
+    Array<{ id: string; name: string; trigger_phrases: string[]; steps: Array<{ action: unknown; required: boolean }>; builtin: boolean }>
+  >([]);
+  const [newRoutineInput, setNewRoutineInput] = useState("");
+  const [routinePreview, setRoutinePreview] = useState<{
+    id: string;
+    name: string;
+    trigger_phrases: string[];
+    steps: Array<{ action: unknown; required: boolean }>;
+    builtin: boolean;
+  } | null>(null);
+  const [personaCfg, setPersonaCfg] = useState<{
+    mode: "neutral" | "butler";
+    user_name: string;
+    language: "english" | "hinglish" | "tamil_english";
+    streaming_tts_enabled: boolean;
+  }>({
+    mode: "neutral",
+    user_name: "Haseeb",
+    language: "english",
+    streaming_tts_enabled: true,
+  });
   const [briefingAccounts, setBriefingAccounts] = useState<
     Array<{ id: string; label: string; email: string; kind: string; needs_reconnect: boolean }>
   >([]);
@@ -137,9 +176,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
     if (isOpen) {
       loadConfig();
       loadProviderChain();
-      invoke<any>("list_briefing_accounts").then(setBriefingAccounts).catch(() => {});
+      invoke<any>("list_briefing_accounts").then((a) => Array.isArray(a) && setBriefingAccounts(a)).catch(() => {});
       invoke<any>("get_briefing_preferences").then((p) => p && setBriefingPrefs(p)).catch(() => {});
-      invoke<any>("list_briefing_rules").then(setBriefingRules).catch(() => {});
+      invoke<any>("list_briefing_rules").then((r) => Array.isArray(r) && setBriefingRules(r)).catch(() => {});
+      invoke<any>("get_watcher_config").then((w) => w && setWatcherCfg(w)).catch(() => {});
+      invoke<any>("list_routines").then((r) => Array.isArray(r) && setRoutinesList(r)).catch(() => {});
+      invoke<any>("get_persona_config").then((p) => p && setPersonaCfg(p)).catch(() => {});
     }
   }, [isOpen]);
 
@@ -1237,6 +1279,226 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
               </p>
             </div>
           </div>
+
+          {/* Jarvis: Proactive Watchers (2.1) */}
+          <section className="space-y-3 border-t border-[#C8C2B5] pt-4">
+            <h3 className="font-mono text-xs uppercase tracking-widest text-[#16181D] font-semibold">
+              Proactive Watchers (Heartbeat)
+            </h3>
+            <p className="text-xs text-[#5F626A]">
+              Runs cheap local checks on the shared scheduler and notifies only when state changes.
+              Quiet hours ({watcherCfg.quiet_start}–{watcherCfg.quiet_end}) suppress all watcher alerts except alarms.
+            </p>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              {(
+                [
+                  ["battery_enabled", "Battery low / full / unplugged"],
+                  ["internet_enabled", "Internet lost / restored"],
+                  ["disk_enabled", "Disk free space below threshold"],
+                  ["tasks_enabled", "Long-running task / mission finished"],
+                  ["health_enabled", "Ruby own health (providers / Gmail)"],
+                  ["telegram_push", "Push watcher alerts to Telegram"],
+                  ["quiet_hours_enabled", "Enforce quiet hours (23:00–07:00)"],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(watcherCfg[key])}
+                    onChange={(e) =>
+                      setWatcherCfg((prev) => ({ ...prev, [key]: e.target.checked }))
+                    }
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await invoke("save_watcher_config", { config: watcherCfg });
+                  setStatusMessage("Watcher settings saved.");
+                } catch (err) {
+                  setErrorMessage(String(err));
+                }
+              }}
+              className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-4 py-1.5 text-xs font-mono hover:bg-stone-50"
+            >
+              Save Watcher Settings
+            </button>
+          </section>
+
+          {/* Jarvis: Routines (2.2) */}
+          <section className="space-y-3 border-t border-[#C8C2B5] pt-4">
+            <h3 className="font-mono text-xs uppercase tracking-widest text-[#16181D] font-semibold">
+              Routines
+            </h3>
+            <p className="text-xs text-[#5F626A]">
+              One-phrase chains of existing policy-checked actions (e.g. &ldquo;study mode: open VS Code, mute volume, start 25 min timer&rdquo;).
+            </p>
+            <div className="flex gap-2">
+              <input
+                value={newRoutineInput}
+                onChange={(e) => setNewRoutineInput(e.target.value)}
+                placeholder="study mode: open VS Code, mute volume, start 25 min timer"
+                className="flex-1 border border-[#C8C2B5] rounded-lg px-3 py-1.5 text-xs font-mono bg-[#FFFFFF]"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const prev = await invoke<typeof routinePreview>("parse_routine_preview", {
+                      definition: newRoutineInput,
+                    });
+                    setRoutinePreview(prev);
+                    setErrorMessage(null);
+                  } catch (err) {
+                    setErrorMessage(String(err));
+                  }
+                }}
+                className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-4 py-1.5 text-xs font-mono"
+              >
+                Preview Steps
+              </button>
+            </div>
+            {routinePreview && (
+              <div className="p-3 rounded-lg border border-[#C8C2B5] bg-[#F5F3EE] text-xs space-y-2">
+                <div className="font-mono font-semibold">
+                  Preview: {routinePreview.name} ({routinePreview.steps.length} steps)
+                </div>
+                <ul className="list-disc pl-4 font-mono text-[11px]">
+                  {routinePreview.steps.map((s, idx) => (
+                    <li key={idx}>{JSON.stringify(s.action)}</li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await invoke("save_routine", { routine: routinePreview });
+                      const list = await invoke<typeof routinesList>("list_routines");
+                      setRoutinesList(list);
+                      setRoutinePreview(null);
+                      setNewRoutineInput("");
+                      setStatusMessage("Routine saved.");
+                    } catch (err) {
+                      setErrorMessage(String(err));
+                    }
+                  }}
+                  className="rounded-full bg-[#16181D] text-[#F5F3EE] px-4 py-1 text-xs font-mono"
+                >
+                  Save Routine
+                </button>
+              </div>
+            )}
+            {routinesList.length > 0 && (
+              <div className="space-y-1">
+                {routinesList.map((r) => (
+                  <div
+                    key={r.id}
+                    className="flex items-center justify-between border border-[#C8C2B5] rounded-lg px-3 py-1.5 text-xs bg-[#FFFFFF]"
+                  >
+                    <span>
+                      <strong>{r.name}</strong> ({r.steps.length} steps{r.builtin ? ", built-in" : ""})
+                    </span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => invoke("run_routine_cmd", { nameOrId: r.id })}
+                        className="rounded-full border border-[#C8C2B5] px-3 py-0.5 text-[11px] font-mono"
+                      >
+                        Run
+                      </button>
+                      {!r.builtin && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await invoke("delete_routine", { id: r.id });
+                            setRoutinesList(await invoke("list_routines"));
+                          }}
+                          className="rounded-full border border-[#B53A26] text-[#B53A26] px-3 py-0.5 text-[11px] font-mono"
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Jarvis: Persona, Language & Streaming Speech (2.6) */}
+          <section className="space-y-3 border-t border-[#C8C2B5] pt-4">
+            <h3 className="font-mono text-xs uppercase tracking-widest text-[#16181D] font-semibold">
+              Persona &amp; Streaming Speech
+            </h3>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block font-mono text-[11px] text-[#5F626A] mb-1">Persona</label>
+                <select
+                  value={personaCfg.mode}
+                  onChange={(e) =>
+                    setPersonaCfg((p) => ({ ...p, mode: e.target.value as "neutral" | "butler" }))
+                  }
+                  className="w-full border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                >
+                  <option value="neutral">Neutral (default)</option>
+                  <option value="butler">Butler (short &amp; dry)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-mono text-[11px] text-[#5F626A] mb-1">Address User As</label>
+                <input
+                  value={personaCfg.user_name}
+                  onChange={(e) => setPersonaCfg((p) => ({ ...p, user_name: e.target.value }))}
+                  className="w-full border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                />
+              </div>
+              <div>
+                <label className="block font-mono text-[11px] text-[#5F626A] mb-1">Reply Language</label>
+                <select
+                  value={personaCfg.language}
+                  onChange={(e) =>
+                    setPersonaCfg((p) => ({
+                      ...p,
+                      language: e.target.value as "english" | "hinglish" | "tamil_english",
+                    }))
+                  }
+                  className="w-full border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                >
+                  <option value="english">English</option>
+                  <option value="hinglish">Hinglish</option>
+                  <option value="tamil_english">Tamil-English</option>
+                </select>
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer mt-4">
+                <input
+                  type="checkbox"
+                  checked={personaCfg.streaming_tts_enabled}
+                  onChange={(e) =>
+                    setPersonaCfg((p) => ({ ...p, streaming_tts_enabled: e.target.checked }))
+                  }
+                />
+                <span>Stream TTS sentence-by-sentence (starts fast)</span>
+              </label>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await invoke("save_persona_config", { persona: personaCfg });
+                  setStatusMessage("Persona & speech settings saved.");
+                } catch (err) {
+                  setErrorMessage(String(err));
+                }
+              }}
+              className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-4 py-1.5 text-xs font-mono hover:bg-stone-50"
+            >
+              Save Persona &amp; Speech
+            </button>
+          </section>
 
           {/* Notifications */}
           {statusMessage && (

@@ -300,6 +300,12 @@ impl SqliteMemoryStore {
                 id TEXT PRIMARY KEY,
                 generated_at_utc TEXT NOT NULL,
                 report_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS routines (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                routine_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             );",
         )?;
         Ok(())
@@ -567,6 +573,40 @@ impl SqliteMemoryStore {
         } else {
             Ok(None)
         }
+    }
+
+    pub fn save_routine_json(
+        &self,
+        id: &str,
+        name: &str,
+        routine_json: &str,
+    ) -> Result<(), MemoryError> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO routines (id, name, routine_json, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET name = ?2, routine_json = ?3, updated_at = ?4",
+            params![id, name, routine_json, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_routines_json(&self) -> Result<Vec<String>, MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT routine_json FROM routines ORDER BY name ASC")?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_routine(&self, id: &str) -> Result<bool, MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute("DELETE FROM routines WHERE id = ?1", params![id])?;
+        Ok(n > 0)
     }
 }
 

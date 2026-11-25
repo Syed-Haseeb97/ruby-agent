@@ -64,6 +64,35 @@ pub fn register_reminder_scheduler(hook: ReminderSchedulerFn) {
     let _ = REMINDER_SCHEDULER_HOOK.set(hook);
 }
 
+pub struct OsActionHandles {
+    pub process: std::sync::Arc<dyn ruby_platform::os_traits::ProcessController>,
+    pub window: std::sync::Arc<dyn ruby_platform::os_traits::WindowController>,
+    pub media: std::sync::Arc<dyn ruby_platform::os_traits::MediaKeyController>,
+    pub volume: std::sync::Arc<dyn ruby_platform::os_traits::VolumeController>,
+}
+
+impl OsActionHandles {
+    #[cfg(windows)]
+    pub fn windows_native() -> Self {
+        let os = std::sync::Arc::new(ruby_platform::os_traits::windows_native::WindowsOsController);
+        Self {
+            process: os.clone(),
+            window: os.clone(),
+            media: os.clone(),
+            volume: os,
+        }
+    }
+
+    pub fn from_recording(os: std::sync::Arc<ruby_platform::os_traits::fake::RecordingOs>) -> Self {
+        Self {
+            process: os.clone(),
+            window: os.clone(),
+            media: os.clone(),
+            volume: os,
+        }
+    }
+}
+
 pub struct AllowlistedActionExecutor;
 
 impl AllowlistedActionExecutor {
@@ -214,6 +243,22 @@ impl AllowlistedActionExecutor {
 #[async_trait]
 impl ActionExecutor for AllowlistedActionExecutor {
     async fn execute(&self, action: LocalAction) -> Result<String, ActionError> {
+        #[cfg(test)]
+        let os = OsActionHandles::from_recording(std::sync::Arc::new(
+            ruby_platform::os_traits::fake::RecordingOs::new(),
+        ));
+        #[cfg(all(not(test), windows))]
+        let os = OsActionHandles::windows_native();
+        self.execute_with_os(action, &os).await
+    }
+}
+
+impl AllowlistedActionExecutor {
+    pub async fn execute_with_os(
+        &self,
+        action: LocalAction,
+        os: &OsActionHandles,
+    ) -> Result<String, ActionError> {
         match action {
             LocalAction::OpenFile(path_str) => {
                 let p = Path::new(&path_str);
@@ -232,11 +277,9 @@ impl ActionExecutor for AllowlistedActionExecutor {
                     }
                 }
 
-                // In test or non-GUI environments, open::that can fail if shell is headless
-                #[cfg(not(test))]
-                {
-                    open::that(&path_str).map_err(|e| ActionError::Failed(e.to_string()))?;
-                }
+                os.process
+                    .open_path(&path_str)
+                    .map_err(ActionError::Failed)?;
                 Ok(format!("Opened file: {path_str}"))
             }
 
@@ -249,10 +292,7 @@ impl ActionExecutor for AllowlistedActionExecutor {
                 }
 
                 let uri = format!("ms-settings:{cleaned}");
-                #[cfg(not(test))]
-                {
-                    open::that(&uri).map_err(|e| ActionError::Failed(e.to_string()))?;
-                }
+                os.process.open_uri(&uri).map_err(ActionError::Failed)?;
                 Ok(format!("Opened settings: {uri}"))
             }
 
@@ -263,7 +303,11 @@ impl ActionExecutor for AllowlistedActionExecutor {
                         "Application '{app_name}' is not on the approved launch allowlist"
                     )));
                 }
-                Ok(format!("Launch approved: {cleaned}"))
+                let pid = os
+                    .process
+                    .launch_app(&cleaned)
+                    .map_err(ActionError::Failed)?;
+                Ok(format!("Launched {cleaned} (pid {pid})"))
             }
 
             LocalAction::CloseApp(app_name) => {
@@ -274,17 +318,12 @@ impl ActionExecutor for AllowlistedActionExecutor {
                         "Closing application '{app_name}' is disallowed"
                     )));
                 }
-                Ok(format!("Close requested: {cleaned}"))
+                os.window.close_app(&cleaned).map_err(ActionError::Failed)
             }
 
-            LocalAction::ScreenClick { x, y } => {
-                if x > 7680 || y > 4320 {
-                    return Err(ActionError::Disallowed(format!(
-                        "Coordinates ({x}, {y}) exceed 8K screen boundary limit"
-                    )));
-                }
-                Ok(format!("Click simulated at ({x}, {y})"))
-            }
+            LocalAction::ScreenClick { x: _, y: _ } => Err(ActionError::Failed(
+                "not implemented: ScreenClick is disabled; use Computer Use executor".to_string(),
+            )),
 
             LocalAction::SetReminder { seconds, message } => {
                 if seconds == 0 || seconds > 86400 * 30 {
@@ -307,9 +346,10 @@ impl ActionExecutor for AllowlistedActionExecutor {
                 }
             }
 
-            LocalAction::SetWindowsStartup { enable } => {
-                Ok(format!("Windows startup set to: {enable}"))
-            }
+            LocalAction::SetWindowsStartup { enable: _ } => Err(ActionError::Failed(
+                "not implemented: SetWindowsStartup is not wired to AutostartManager yet"
+                    .to_string(),
+            )),
 
             LocalAction::ListFolder(dir) => {
                 let p = Path::new(&dir);
@@ -497,24 +537,66 @@ impl ActionExecutor for AllowlistedActionExecutor {
 
             LocalAction::MediaControl(cmd) => {
                 let cleaned = cmd.trim().to_ascii_lowercase();
-                let allowed = [
-                    "play",
-                    "pause",
-                    "play_pause",
-                    "next",
-                    "prev",
-                    "previous",
-                    "stop",
-                    "mute",
-                    "volume_up",
-                    "volume_down",
-                ];
-                if !allowed.contains(&cleaned.as_str()) {
-                    return Err(ActionError::Disallowed(format!(
+                match cleaned.as_str() {
+                    "play" | "pause" | "play_pause" => {
+                        os.media
+                            .send_media_key(ruby_platform::os_traits::MediaKey::PlayPause)
+                            .map_err(ActionError::Failed)?;
+                        Ok("Media key sent: Play/Pause".to_string())
+                    }
+                    "next" => {
+                        os.media
+                            .send_media_key(ruby_platform::os_traits::MediaKey::Next)
+                            .map_err(ActionError::Failed)?;
+                        Ok("Media key sent: Next".to_string())
+                    }
+                    "prev" | "previous" => {
+                        os.media
+                            .send_media_key(ruby_platform::os_traits::MediaKey::Previous)
+                            .map_err(ActionError::Failed)?;
+                        Ok("Media key sent: Previous".to_string())
+                    }
+                    "stop" => {
+                        os.media
+                            .send_media_key(ruby_platform::os_traits::MediaKey::Stop)
+                            .map_err(ActionError::Failed)?;
+                        Ok("Media key sent: Stop".to_string())
+                    }
+                    "mute" => {
+                        let cur = os.volume.get_volume().map_err(ActionError::Failed)?;
+                        let next = os
+                            .volume
+                            .set_mute(!cur.muted)
+                            .map_err(ActionError::Failed)?;
+                        Ok(format!(
+                            "Volume is now {}% (muted={})",
+                            next.percent, next.muted
+                        ))
+                    }
+                    "volume_up" => {
+                        let next = os
+                            .volume
+                            .adjust_volume(10)
+                            .map_err(ActionError::Failed)?;
+                        Ok(format!(
+                            "Volume is now {}% (muted={})",
+                            next.percent, next.muted
+                        ))
+                    }
+                    "volume_down" => {
+                        let next = os
+                            .volume
+                            .adjust_volume(-10)
+                            .map_err(ActionError::Failed)?;
+                        Ok(format!(
+                            "Volume is now {}% (muted={})",
+                            next.percent, next.muted
+                        ))
+                    }
+                    _ => Err(ActionError::Disallowed(format!(
                         "Media command '{cmd}' is not supported. Supported: play_pause, next, prev, stop, mute, volume_up, volume_down"
-                    )));
+                    ))),
                 }
-                Ok(format!("Media control executed: {cleaned}"))
             }
         }
     }
@@ -614,16 +696,65 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_screen_click_bounds() {
+    async fn test_screen_click_and_startup_return_not_implemented() {
         let executor = AllowlistedActionExecutor;
-        assert!(executor
+        let click_res = executor
             .execute(LocalAction::ScreenClick { x: 1920, y: 1080 })
+            .await;
+        assert!(
+            matches!(click_res, Err(ActionError::Failed(ref msg)) if msg.contains("not implemented"))
+        );
+
+        let startup_res = executor
+            .execute(LocalAction::SetWindowsStartup { enable: true })
+            .await;
+        assert!(
+            matches!(startup_res, Err(ActionError::Failed(ref msg)) if msg.contains("not implemented"))
+        );
+    }
+
+    #[tokio::test]
+    async fn test_os_effect_recording_fakes() {
+        let rec = std::sync::Arc::new(ruby_platform::os_traits::fake::RecordingOs::new());
+        let os = OsActionHandles::from_recording(rec.clone());
+        let executor = AllowlistedActionExecutor;
+
+        let launch = executor
+            .execute_with_os(LocalAction::LaunchApp("notepad".into()), &os)
             .await
-            .is_ok());
-        assert!(executor
-            .execute(LocalAction::ScreenClick { x: 99999, y: 100 })
+            .unwrap();
+        assert!(launch.contains("pid 4242"));
+
+        let close = executor
+            .execute_with_os(LocalAction::CloseApp("notepad".into()), &os)
             .await
-            .is_err());
+            .unwrap();
+        assert!(close.contains("notepad"));
+
+        let media = executor
+            .execute_with_os(LocalAction::MediaControl("play_pause".into()), &os)
+            .await
+            .unwrap();
+        assert!(media.contains("Play/Pause"));
+
+        let vol = executor
+            .execute_with_os(LocalAction::MediaControl("volume_up".into()), &os)
+            .await
+            .unwrap();
+        assert!(vol.contains("60%"));
+
+        let settings = executor
+            .execute_with_os(LocalAction::OpenSystemSettings("display".into()), &os)
+            .await
+            .unwrap();
+        assert!(settings.contains("ms-settings:display"));
+
+        let calls = rec.calls();
+        assert!(calls.iter().any(|c| c == "launch_app:notepad->pid=4242"));
+        assert!(calls.iter().any(|c| c == "close_app:notepad"));
+        assert!(calls.iter().any(|c| c == "media_key:PlayPause"));
+        assert!(calls.iter().any(|c| c == "adjust_volume:10->60"));
+        assert!(calls.iter().any(|c| c == "open_uri:ms-settings:display"));
     }
 
     #[tokio::test]

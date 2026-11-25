@@ -59,6 +59,12 @@ pub struct AppState {
     pub mission_active_summary: Arc<Mutex<Option<ruby_core::mission::MissionSummary>>>,
     pub mission_kill_switch: Arc<AtomicBool>,
     pub task_router: Arc<ruby_core::TaskRouter>,
+    pub watcher_engine: Arc<ruby_core::watchers::WatcherEngine>,
+    pub awareness_guard: ruby_core::screen_awareness::ScreenAwarenessGuard,
+    pub persona_config: Arc<Mutex<ruby_core::persona::PersonaConfig>>,
+    pub tts_cancel_token: Arc<AtomicBool>,
+    pub quiet_mode: Arc<AtomicBool>,
+    pub pending_system_confirmations: Arc<Mutex<std::collections::HashMap<String, String>>>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -436,6 +442,28 @@ pub fn run() {
         &provider_chain,
     ))));
 
+    let watcher_cfg = commands::load_watcher_config_from_disk();
+    let watcher_engine = Arc::new(ruby_core::watchers::WatcherEngine::new(
+        Arc::new(ruby_platform::os_traits::SystemOsClock),
+        watcher_cfg,
+    ));
+    let awareness_guard = ruby_core::screen_awareness::ScreenAwarenessGuard::new(true);
+    let startup_app_cfg = commands::get_app_config().unwrap_or_default();
+    let persona_cfg = ruby_core::persona::PersonaConfig {
+        mode: if startup_app_cfg.persona_mode == "butler" {
+            ruby_core::persona::PersonaMode::Butler
+        } else {
+            ruby_core::persona::PersonaMode::Neutral
+        },
+        user_name: startup_app_cfg.persona_user_name.clone(),
+        language: match startup_app_cfg.reply_language.as_str() {
+            "hinglish" => ruby_core::persona::ReplyLanguage::Hinglish,
+            "tamil_english" => ruby_core::persona::ReplyLanguage::TamilEnglish,
+            _ => ruby_core::persona::ReplyLanguage::English,
+        },
+        streaming_tts_enabled: startup_app_cfg.streaming_tts_enabled,
+    };
+
     let builder = tauri::Builder::default().manage(AppState {
         orb_state: Arc::clone(&orb_state_ref),
         seq_counter: Arc::clone(&seq_counter_ref),
@@ -463,6 +491,12 @@ pub fn run() {
         mission_active_summary: Arc::new(Mutex::new(None)),
         mission_kill_switch: Arc::new(AtomicBool::new(false)),
         task_router,
+        watcher_engine: Arc::clone(&watcher_engine),
+        awareness_guard: awareness_guard.clone(),
+        persona_config: Arc::new(Mutex::new(persona_cfg)),
+        tts_cancel_token: Arc::new(AtomicBool::new(false)),
+        quiet_mode: Arc::new(AtomicBool::new(false)),
+        pending_system_confirmations: Arc::new(Mutex::new(std::collections::HashMap::new())),
     });
 
     #[cfg(feature = "test-capture")]
@@ -539,7 +573,22 @@ pub fn run() {
         commands::add_briefing_rule_cmd,
         commands::delete_briefing_rule_cmd,
         commands::run_morning_briefing_now,
-        commands::test_briefing_notification
+        commands::test_briefing_notification,
+        commands::get_watcher_config,
+        commands::save_watcher_config,
+        commands::list_routines,
+        commands::parse_routine_preview,
+        commands::save_routine,
+        commands::delete_routine,
+        commands::run_routine_cmd,
+        commands::get_awareness_state,
+        commands::toggle_blind_mode_cmd,
+        commands::capture_selected_text_cmd,
+        commands::run_selected_text_action_cmd,
+        commands::replace_selected_text_cmd,
+        commands::execute_system_control_cmd,
+        commands::get_persona_config,
+        commands::save_persona_config
     ]);
 
     #[cfg(not(feature = "test-capture"))]
@@ -615,7 +664,22 @@ pub fn run() {
         commands::add_briefing_rule_cmd,
         commands::delete_briefing_rule_cmd,
         commands::run_morning_briefing_now,
-        commands::test_briefing_notification
+        commands::test_briefing_notification,
+        commands::get_watcher_config,
+        commands::save_watcher_config,
+        commands::list_routines,
+        commands::parse_routine_preview,
+        commands::save_routine,
+        commands::delete_routine,
+        commands::run_routine_cmd,
+        commands::get_awareness_state,
+        commands::toggle_blind_mode_cmd,
+        commands::capture_selected_text_cmd,
+        commands::run_selected_text_action_cmd,
+        commands::replace_selected_text_cmd,
+        commands::execute_system_control_cmd,
+        commands::get_persona_config,
+        commands::save_persona_config
     ]);
 
     let remote_adapter_bg = Arc::clone(&remote_adapter);
@@ -762,6 +826,8 @@ pub fn run() {
             let sched_app = app_handle.clone();
             let sched_orb = Arc::clone(&orb_state_setup);
             let sched_seq = Arc::clone(&seq_counter_setup);
+            let sched_watcher = Arc::clone(&watcher_engine);
+            let sched_remote = Arc::clone(&remote_adapter);
             tauri::async_runtime::spawn(async move {
                 // 1. Report any alarms missed while Ruby was closed
                 if let Ok(missed) = sched_loop.check_missed_alarms_on_startup() {
@@ -834,6 +900,39 @@ pub fn run() {
                                 let _ = app_b.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
                             }
                         });
+                    }
+
+                    // 3. Proactive Watchers ("heartbeat") on the shared scheduler
+                    let st = sched_app.state::<AppState>();
+                    if !st.quiet_mode.load(Ordering::SeqCst) {
+                        let w_cfg = sched_watcher.config();
+                        let os = ruby_platform::os_traits::windows_native::WindowsOsController;
+                        let net = ruby_core::watchers::SystemNetworkProbe;
+                        let disk = ruby_core::watchers::SystemDiskProbe;
+                        let inputs = ruby_core::watchers::collect_system_watcher_inputs(
+                            &os,
+                            &net,
+                            &disk,
+                            &w_cfg,
+                            "C:\\",
+                        );
+                        let alerts = sched_watcher.evaluate(inputs, false);
+                        for alert in alerts {
+                            let _ = sched_app.emit("watcher_alert", &alert);
+                            let _ = sched_app.emit(
+                                "console_notice",
+                                format!("[Watcher] {}: {}", alert.title, alert.message),
+                            );
+                            commands::show_windows_toast(&alert.title, &alert.message);
+                            if alert.send_telegram {
+                                let _ = sched_remote
+                                    .broadcast_notification(&format!(
+                                        "🔔 {}: {}",
+                                        alert.title, alert.message
+                                    ))
+                                    .await;
+                            }
+                        }
                     }
                 }
             });

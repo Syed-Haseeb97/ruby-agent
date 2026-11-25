@@ -199,6 +199,173 @@ pub fn paste_text_with_clipboard_restore(text: &str) -> Result<(), PlatformError
     }
 }
 
+/// Reads CF_UNICODETEXT from the Windows clipboard.
+pub fn read_clipboard_unicode_text() -> Result<Option<String>, PlatformError> {
+    unsafe {
+        if OpenClipboard(HWND(std::ptr::null_mut())).is_err() {
+            return Err(PlatformError::CaptureFailed(
+                "Cannot open clipboard for read".to_string(),
+            ));
+        }
+        let result = (|| {
+            const CF_UNICODETEXT_ID: u32 = 13;
+            let Ok(handle) = GetClipboardData(CF_UNICODETEXT_ID) else {
+                return Ok(None);
+            };
+            if handle.0.is_null() {
+                return Ok(None);
+            }
+            let ptr = GlobalLock(HGLOBAL(handle.0)) as *const u16;
+            if ptr.is_null() {
+                return Ok(None);
+            }
+            let mut len = 0usize;
+            while *ptr.add(len) != 0 {
+                len += 1;
+                if len > 1_000_000 {
+                    break;
+                }
+            }
+            let slice = std::slice::from_raw_parts(ptr, len);
+            let s = String::from_utf16_lossy(slice);
+            let _ = GlobalUnlock(HGLOBAL(handle.0));
+            Ok(Some(s))
+        })();
+        let _ = CloseClipboard();
+        result
+    }
+}
+
+/// Writes UTF-16 text to the Windows clipboard with history exclusion.
+pub fn write_clipboard_unicode_text(text: &str) -> Result<(), PlatformError> {
+    unsafe { set_clipboard_text_with_history_exclusion(text) }
+}
+
+/// Captures the currently selected text in the foreground window by backing up
+/// all clipboard formats, sending Ctrl+C, reading CF_UNICODETEXT, and restoring
+/// the original clipboard after `restore_delay_ms`.
+pub fn capture_selection_with_clipboard_restore(
+    restore_delay_ms: u64,
+) -> Result<String, PlatformError> {
+    unsafe {
+        let mut snapshot: Vec<ClipboardSnapshotEntry> = Vec::new();
+        if OpenClipboard(HWND(std::ptr::null_mut())).is_ok() {
+            let mut format = 0u32;
+            loop {
+                format = EnumClipboardFormats(format);
+                if format == 0 {
+                    break;
+                }
+                if !is_hglobal_clipboard_format(format) {
+                    continue;
+                }
+                if let Ok(handle) = GetClipboardData(format) {
+                    if !handle.0.is_null() {
+                        let size = GlobalSize(HGLOBAL(handle.0));
+                        if size > 0 {
+                            let ptr = GlobalLock(HGLOBAL(handle.0)) as *const u8;
+                            if !ptr.is_null() {
+                                let mut data = vec![0u8; size];
+                                std::ptr::copy_nonoverlapping(ptr, data.as_mut_ptr(), size);
+                                let _ = GlobalUnlock(HGLOBAL(handle.0));
+                                snapshot.push(ClipboardSnapshotEntry {
+                                    format,
+                                    bytes: data,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = EmptyClipboard();
+            let _ = CloseClipboard();
+        }
+
+        // Send Ctrl+C
+        let inputs = [
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VK_CONTROL,
+                        wScan: 0,
+                        dwFlags: KEYBD_EVENT_FLAGS(0),
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0x43), // 'C'
+                        wScan: 0,
+                        dwFlags: KEYBD_EVENT_FLAGS(0),
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0x43),
+                        wScan: 0,
+                        dwFlags: KEYEVENTF_KEYUP,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VK_CONTROL,
+                        wScan: 0,
+                        dwFlags: KEYEVENTF_KEYUP,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            },
+        ];
+        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        std::thread::sleep(Duration::from_millis(restore_delay_ms.max(80)));
+
+        let captured = read_clipboard_unicode_text()?.unwrap_or_default();
+
+        // Restore original clipboard formats
+        if OpenClipboard(HWND(std::ptr::null_mut())).is_ok() {
+            let _ = EmptyClipboard();
+            for entry in snapshot {
+                if let Ok(hglobal) = GlobalAlloc(GMEM_MOVEABLE, entry.bytes.len()) {
+                    let dest = GlobalLock(hglobal) as *mut u8;
+                    if !dest.is_null() {
+                        std::ptr::copy_nonoverlapping(
+                            entry.bytes.as_ptr(),
+                            dest,
+                            entry.bytes.len(),
+                        );
+                        let _ = GlobalUnlock(hglobal);
+                        let _ = SetClipboardData(entry.format, HANDLE(hglobal.0));
+                    }
+                }
+            }
+            let _ = CloseClipboard();
+        }
+
+        if captured.trim().is_empty() {
+            return Err(PlatformError::CaptureFailed(
+                "No text is currently selected".to_string(),
+            ));
+        }
+        Ok(captured)
+    }
+}
+
 /// Sets text on clipboard and adds clipboard history suppression formats:
 /// - ExcludeClipboardContentFromMonitorProcessing
 /// - CanIncludeInClipboardHistory = 0

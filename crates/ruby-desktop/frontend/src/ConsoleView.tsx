@@ -166,6 +166,12 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
     Array<{ text: string; is_final: boolean; timestamp_ms: number }>
   >([]);
   const [remoteStatus, setRemoteStatus] = useState<RemoteStatus | null>(null);
+  const [awarenessOn, setAwarenessOn] = useState<boolean>(true);
+  const [selPopupOpen, setSelPopupOpen] = useState<boolean>(false);
+  const [selText, setSelText] = useState<string>("");
+  const [selWindow, setSelWindow] = useState<string>("");
+  const [selResult, setSelResult] = useState<{ output_text: string; can_replace: boolean } | null>(null);
+  const [selBusy, setSelBusy] = useState<boolean>(false);
 
   // ── Scroll Management ─────────────────────────────────────────────────────
   const handleScroll = useCallback(() => {
@@ -579,6 +585,58 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             }}
           >
             Doctor
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const next = await invoke<boolean>("toggle_blind_mode_cmd");
+                setAwarenessOn(next);
+              } catch (e) {
+                setErrorBanner(String(e));
+              }
+            }}
+            data-testid="awareness-toggle"
+            style={{
+              borderRadius: "9999px",
+              border: `1px solid ${awarenessOn ? "#1D6B52" : "#B53A26"}`,
+              backgroundColor: awarenessOn ? "#E3EFE8" : "#F8E9E4",
+              color: awarenessOn ? "#1D6B52" : "#B53A26",
+              padding: "0.25rem 0.625rem",
+              fontFamily: "'Geist Mono', monospace",
+              fontSize: "11px",
+              cursor: "pointer",
+            }}
+          >
+            {awarenessOn ? "Awareness ON" : "Awareness OFF (Blind)"}
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              setSelPopupOpen(true);
+              setSelResult(null);
+              try {
+                const [txt, win] = await invoke<[string, string]>("capture_selected_text_cmd");
+                setSelText(txt);
+                setSelWindow(win);
+              } catch (e) {
+                setSelText("");
+                setSelWindow("");
+                setErrorBanner(String(e));
+              }
+            }}
+            style={{
+              borderRadius: "9999px",
+              border: "1px solid #C8C2B5",
+              backgroundColor: "#FFFFFF",
+              color: "#16181D",
+              padding: "0.25rem 0.625rem",
+              fontFamily: "'Geist Mono', monospace",
+              fontSize: "11px",
+              cursor: "pointer",
+            }}
+          >
+            Selection
           </button>
           <button
             type="button"
@@ -1308,6 +1366,120 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ── Selected-Text Action Popup (2.3) ─────────────────────────────── */}
+      {selPopupOpen && (
+        <div
+          role="dialog"
+          aria-label="Selected Text Actions"
+          style={{
+            position: "fixed",
+            bottom: "5rem",
+            right: "1.5rem",
+            width: "26rem",
+            maxWidth: "92vw",
+            backgroundColor: "#FFFFFF",
+            border: "1px solid #C8C2B5",
+            borderRadius: "1rem",
+            padding: "1rem",
+            zIndex: 50,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
+            <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: "10px", textTransform: "uppercase", color: "#5F626A" }}>
+              Selected Text ({selWindow || "Active Window"})
+            </span>
+            <button type="button" onClick={() => setSelPopupOpen(false)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: "13px" }}>
+              Dismiss
+            </button>
+          </div>
+          <div style={{ fontSize: "11px", color: "#5F626A", backgroundColor: "#F5F3EE", padding: "0.4rem 0.6rem", borderRadius: "0.5rem", maxHeight: "4.5rem", overflowY: "auto", marginBottom: "0.5rem" }}>
+            {selText || "(No text captured)"}
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", marginBottom: "0.6rem" }}>
+            {(
+              [
+                ["rewrite", "Rewrite"],
+                ["fix_grammar", "Fix grammar"],
+                ["translate", "Translate"],
+                ["explain", "Explain"],
+                ["summarize", "Summarize"],
+                ["reply_draft", "Reply draft"],
+              ] as const
+            ).map(([act, label]) => (
+              <button
+                key={act}
+                type="button"
+                disabled={selBusy || !selText}
+                onClick={async () => {
+                  setSelBusy(true);
+                  try {
+                    const res = await invoke<{ output_text: string; can_replace: boolean }>("run_selected_text_action_cmd", {
+                      action: act,
+                      selectedText: selText,
+                      sourceWindow: selWindow,
+                    });
+                    setSelResult(res);
+                  } catch (e) {
+                    setErrorBanner(String(e));
+                  } finally {
+                    setSelBusy(false);
+                  }
+                }}
+                style={{
+                  borderRadius: "9999px",
+                  border: "1px solid #C8C2B5",
+                  backgroundColor: "#FFFFFF",
+                  padding: "0.2rem 0.55rem",
+                  fontSize: "11px",
+                  fontFamily: "'Geist Mono', monospace",
+                  cursor: "pointer",
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {selResult && (
+            <div style={{ borderTop: "1px solid #C8C2B5", paddingTop: "0.5rem" }}>
+              <div style={{ fontSize: "12px", color: "#16181D", whiteSpace: "pre-wrap", maxHeight: "8rem", overflowY: "auto", marginBottom: "0.5rem" }}>
+                {selResult.output_text}
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.4rem" }}>
+                {selResult.can_replace && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await invoke("replace_selected_text_cmd", { text: selResult.output_text });
+                      setSelPopupOpen(false);
+                    }}
+                    style={{ borderRadius: "9999px", backgroundColor: "#16181D", color: "#F5F3EE", padding: "0.25rem 0.7rem", fontSize: "11px" }}
+                  >
+                    Replace
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(selResult.output_text);
+                    setNotice("Copied to clipboard");
+                  }}
+                  style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.25rem 0.7rem", fontSize: "11px" }}
+                >
+                  Copy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelPopupOpen(false)}
+                  style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.25rem 0.7rem", fontSize: "11px" }}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

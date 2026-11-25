@@ -174,6 +174,10 @@ pub async fn send_chat_message(
 ) -> Result<ChatTurnResult, String> {
     let trimmed = message.trim();
 
+    // Stop any currently playing/queued speech immediately when a new request starts (2.6)
+    state.tts_cancel_token.store(true, Ordering::SeqCst);
+    state.tts_playback.cancel();
+
     // 0. Route prompt via TaskRouter to generate visible action suggestion without auto-starting
     let (classification, suggested_action) =
         determine_chat_suggestion_async(&state.task_router, trimmed).await;
@@ -191,6 +195,11 @@ pub async fn send_chat_message(
 
     // 0b. Natural-language Alarms, Reminders, Local To-Dos & Morning Briefing
     if let Some(reply) = try_handle_alarm_or_briefing_chat(&app, &state, trimmed).await? {
+        return Ok(reply);
+    }
+
+    // 0c. Jarvis Capabilities: Routines, System Control, Screen Awareness
+    if let Some(reply) = try_handle_jarvis_chat(&app, &state, trimmed).await? {
         return Ok(reply);
     }
 
@@ -285,25 +294,29 @@ pub async fn send_chat_message(
         let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
     }
 
-    // 5. Multi-turn LLM chat call
-    let history: Vec<ruby_gemini::ChatMessage> = {
+    // 5. Multi-turn LLM chat call (with Persona + ReplyLanguage system fragment)
+    let persona_frag = {
+        let p = state.persona_config.lock().unwrap();
+        ruby_core::persona::persona_system_prompt_fragment(&p)
+    };
+    let mut history: Vec<ruby_gemini::ChatMessage> = vec![ruby_gemini::ChatMessage {
+        role: ruby_gemini::ChatRole::System,
+        content: persona_frag,
+    }];
+    {
         let mut session = state.chat_session.lock().await;
         session.add_message(ruby_core::chat::ChatMessage::user(&message));
-        session
-            .messages
-            .iter()
-            .map(|m| {
-                let role = match m.role {
-                    ruby_core::chat::ChatRole::User => ruby_gemini::ChatRole::User,
-                    ruby_core::chat::ChatRole::Assistant => ruby_gemini::ChatRole::Model,
-                    ruby_core::chat::ChatRole::System => ruby_gemini::ChatRole::System,
-                };
-                ruby_gemini::ChatMessage {
-                    role,
-                    content: m.content.clone(),
-                }
-            })
-            .collect()
+        history.extend(session.messages.iter().map(|m| {
+            let role = match m.role {
+                ruby_core::chat::ChatRole::User => ruby_gemini::ChatRole::User,
+                ruby_core::chat::ChatRole::Assistant => ruby_gemini::ChatRole::Model,
+                ruby_core::chat::ChatRole::System => ruby_gemini::ChatRole::System,
+            };
+            ruby_gemini::ChatMessage {
+                role,
+                content: m.content.clone(),
+            }
+        }));
     };
 
     let chat_resp = match state.chat_client.send_message(&history, &message).await {
@@ -430,61 +443,81 @@ pub async fn send_chat_message(
         let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
     }
 
-    // 5. Synthesize TTS via Fallback Chain, honoring requested tts_engine
-    let cancel = state.tts_playback.cancel_token();
-    let (wav_bytes, tts_engine_used) = if tts_engine.as_deref() == Some("none") {
-        (vec![], "none")
-    } else if let Some(ref pref) = tts_engine {
-        let pref_lower = pref.to_ascii_lowercase();
-        if let Some(engine) = state.tts_chain.engines.iter().find(|e| {
-            let name_lower = e.engine_name().to_ascii_lowercase();
-            name_lower.contains(&pref_lower) || pref_lower.contains(&name_lower)
-        }) {
-            match engine.synthesize(&answer_text, None).await {
-                Ok(bytes) => (bytes, engine.engine_name()),
-                Err(_) => state
+    // 5. Streaming sentence-by-sentence TTS via Fallback Chain (starts speaking on first full sentence)
+    state.tts_cancel_token.store(false, Ordering::SeqCst);
+    let stream_cancel = Arc::clone(&state.tts_cancel_token);
+    let streaming_enabled = state.persona_config.lock().unwrap().streaming_tts_enabled;
+
+    let sentences = if streaming_enabled {
+        ruby_core::persona::split_sentences_for_streaming(&answer_text)
+    } else {
+        vec![answer_text.clone()]
+    };
+    let first_chunk = sentences.first().cloned().unwrap_or_default();
+    let rest_chunks: Vec<String> = sentences.into_iter().skip(1).collect();
+
+    let (wav_bytes, tts_engine_used) =
+        if tts_engine.as_deref() == Some("none") || first_chunk.is_empty() {
+            (vec![], "none")
+        } else if let Some(ref pref) = tts_engine {
+            let pref_lower = pref.to_ascii_lowercase();
+            if let Some(engine) = state.tts_chain.engines.iter().find(|e| {
+                let name_lower = e.engine_name().to_ascii_lowercase();
+                name_lower.contains(&pref_lower) || pref_lower.contains(&name_lower)
+            }) {
+                match engine.synthesize(&first_chunk, None).await {
+                    Ok(bytes) => (bytes, engine.engine_name()),
+                    Err(_) => state
+                        .tts_chain
+                        .synthesize(&first_chunk, None, &stream_cancel)
+                        .await
+                        .unwrap_or_else(|_| (vec![], "none")),
+                }
+            } else {
+                state
                     .tts_chain
-                    .synthesize(&answer_text, None, &cancel)
+                    .synthesize(&first_chunk, None, &stream_cancel)
                     .await
-                    .unwrap_or_else(|_| (vec![], "none")),
+                    .unwrap_or_else(|_| (vec![], "none"))
             }
         } else {
             state
                 .tts_chain
-                .synthesize(&answer_text, None, &cancel)
+                .synthesize(&first_chunk, None, &stream_cancel)
                 .await
                 .unwrap_or_else(|_| (vec![], "none"))
-        }
-    } else {
-        state
-            .tts_chain
-            .synthesize(&answer_text, None, &cancel)
-            .await
-            .unwrap_or_else(|_| (vec![], "none"))
-    };
+        };
 
-    // 6. Non-blocking audio playback with cancellation support
+    // 6. Non-blocking queued sentence playback with instant cancellation
     let playback = Arc::clone(&state.tts_playback);
+    let tts_chain = Arc::clone(&state.tts_chain);
     let app_clone = app.clone();
     let state_orb = Arc::clone(&state.orb_state);
     let seq_counter = Arc::clone(&state.seq_counter);
+    let tts_opt = tts_engine.clone();
 
     tokio::spawn(async move {
-        playback
-            .play(
-                &wav_bytes,
-                || {},
-                move || {
-                    let mut orb = state_orb.lock().unwrap();
-                    orb.operational = OperationalState::Idle;
-                    orb.emotion = Emotion::Neutral;
-                    orb.speaking_active = false;
-                    let seq = seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-                    let _ = app_clone
-                        .emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
-                },
-            )
-            .await;
+        if !wav_bytes.is_empty() && !stream_cancel.load(Ordering::SeqCst) {
+            playback.play(&wav_bytes, || {}, || {}).await;
+        }
+        if tts_opt.as_deref() != Some("none") {
+            for sent in rest_chunks {
+                if stream_cancel.load(Ordering::SeqCst) {
+                    break;
+                }
+                if let Ok((next_wav, _)) = tts_chain.synthesize(&sent, None, &stream_cancel).await {
+                    if !next_wav.is_empty() && !stream_cancel.load(Ordering::SeqCst) {
+                        playback.play(&next_wav, || {}, || {}).await;
+                    }
+                }
+            }
+        }
+        let mut orb = state_orb.lock().unwrap();
+        orb.operational = OperationalState::Idle;
+        orb.emotion = Emotion::Neutral;
+        orb.speaking_active = false;
+        let seq = seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = app_clone.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
     });
 
     Ok(ChatTurnResult {
@@ -498,6 +531,7 @@ pub async fn send_chat_message(
 
 #[tauri::command]
 pub fn cancel_speech(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    state.tts_cancel_token.store(true, Ordering::SeqCst);
     state.tts_playback.cancel();
     let mut orb = state.orb_state.lock().unwrap();
     orb.operational = OperationalState::Idle;
@@ -2059,6 +2093,564 @@ pub fn test_briefing_notification(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+// =====================================================================
+// JARVIS CAPABILITIES: Watchers, Routines, Selected-Text, Screen Awareness,
+// System Control, Persona
+// =====================================================================
+
+fn watcher_config_path() -> std::path::PathBuf {
+    let paths = ruby_config::RubyPaths::resolve();
+    paths
+        .memory_db_path
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .join("watchers.json")
+}
+
+pub fn load_watcher_config_from_disk() -> ruby_core::watchers::WatcherConfig {
+    let path = watcher_config_path();
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn get_watcher_config(
+    state: State<'_, AppState>,
+) -> Result<ruby_core::watchers::WatcherConfig, String> {
+    Ok(state.watcher_engine.config())
+}
+
+#[tauri::command]
+pub fn save_watcher_config(
+    state: State<'_, AppState>,
+    config: ruby_core::watchers::WatcherConfig,
+) -> Result<ruby_core::watchers::WatcherConfig, String> {
+    state.watcher_engine.update_config(config.clone());
+    let path = watcher_config_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let json = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| e.to_string())?;
+    Ok(config)
+}
+
+fn load_all_routines_internal(
+    sqlite: &ruby_memory::SqliteMemoryStore,
+) -> Result<Vec<ruby_core::routines::RoutineDef>, String> {
+    let mut out = ruby_core::routines::builtin_routines();
+    let custom_jsons = sqlite.list_routines_json().map_err(|e| e.to_string())?;
+    for j in custom_jsons {
+        if let Ok(def) = serde_json::from_str::<ruby_core::routines::RoutineDef>(&j) {
+            out.push(def);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn list_routines(
+    state: State<'_, AppState>,
+) -> Result<Vec<ruby_core::routines::RoutineDef>, String> {
+    load_all_routines_internal(&state.sqlite_store)
+}
+
+#[tauri::command]
+pub fn parse_routine_preview(
+    definition: String,
+) -> Result<ruby_core::routines::RoutineDef, String> {
+    ruby_core::routines::parse_routine_definition(&definition)
+}
+
+#[tauri::command]
+pub fn save_routine(
+    state: State<'_, AppState>,
+    routine: ruby_core::routines::RoutineDef,
+) -> Result<ruby_core::routines::RoutineDef, String> {
+    ruby_core::routines::validate_routine_policy(&routine)?;
+    if routine.builtin {
+        return Err("Built-in routines cannot be overwritten.".to_string());
+    }
+    let json = serde_json::to_string(&routine).map_err(|e| e.to_string())?;
+    state
+        .sqlite_store
+        .save_routine_json(&routine.id, &routine.name, &json)
+        .map_err(|e| e.to_string())?;
+    Ok(routine)
+}
+
+#[tauri::command]
+pub fn delete_routine(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    state
+        .sqlite_store
+        .delete_routine(&id)
+        .map_err(|e| e.to_string())
+}
+
+async fn execute_routine_step_desktop(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    action: &ruby_core::routines::RoutineActionKind,
+) -> Result<String, String> {
+    use ruby_core::routines::RoutineActionKind;
+    use ruby_platform::os_traits::{
+        PowerController, ProcessController, VolumeController, WindowController,
+    };
+    let os = ruby_platform::os_traits::windows_native::WindowsOsController;
+    match action {
+        RoutineActionKind::RunBriefing => {
+            let rep = execute_morning_briefing_internal(state, false).await?;
+            let _ = app.emit("morning_briefing_ready", &rep);
+            Ok(format!(
+                "Morning Briefing ready ({} priorities, {} schedule items)",
+                rep.top_priorities.len(),
+                rep.schedule.len()
+            ))
+        }
+        RoutineActionKind::ListAlarms => {
+            let list = state.alarm_scheduler.list_active_alarms()?;
+            if list.is_empty() {
+                Ok("No active alarms scheduled.".to_string())
+            } else {
+                let tz = ruby_core::alarms::local_timezone_offset_secs();
+                let offset = chrono::FixedOffset::east_opt(tz)
+                    .unwrap_or_else(|| chrono::FixedOffset::east_opt(0).unwrap());
+                let lines: Vec<String> = list
+                    .iter()
+                    .map(|a| {
+                        let time_str = chrono::DateTime::parse_from_rfc3339(&a.fire_at_utc)
+                            .map(|dt| dt.with_timezone(&offset).format("%I:%M %p").to_string())
+                            .unwrap_or_else(|_| a.fire_at_utc.clone());
+                        format!("• {} — {}", time_str, a.label)
+                    })
+                    .collect();
+                Ok(format!("Today's alarms:\n{}", lines.join("\n")))
+            }
+        }
+        RoutineActionKind::WeatherLine => Ok(
+            "Weather: no weather source configured (configure a weather feed to enable)."
+                .to_string(),
+        ),
+        RoutineActionKind::SetQuietMode { enabled } => {
+            state.quiet_mode.store(*enabled, Ordering::SeqCst);
+            Ok(format!(
+                "Ruby quiet mode {}",
+                if *enabled { "enabled" } else { "disabled" }
+            ))
+        }
+        RoutineActionKind::MuteVolume { muted } => {
+            let v = os.set_mute(*muted)?;
+            Ok(format!("Volume is now {}% (muted: {})", v.percent, v.muted))
+        }
+        RoutineActionKind::SetVolume { percent } => {
+            let v = os.set_volume(*percent)?;
+            Ok(format!("Volume is now {}% (muted: {})", v.percent, v.muted))
+        }
+        RoutineActionKind::LaunchApp { app } => {
+            let pid = os.launch_app(app)?;
+            Ok(format!("Launched {app} (PID {pid})"))
+        }
+        RoutineActionKind::CloseApp { app } => os.close_app(app),
+        RoutineActionKind::StartTimer { minutes, label } => {
+            let fire_at = chrono::Utc::now() + chrono::Duration::minutes(*minutes as i64);
+            let (_rec, msg) = state.alarm_scheduler.schedule_alarm(
+                label,
+                fire_at,
+                ruby_memory::AlarmRepeatRule::Once,
+            )?;
+            Ok(msg)
+        }
+        RoutineActionKind::LockScreen => {
+            os.lock_screen()?;
+            Ok("Workstation locked.".to_string())
+        }
+        RoutineActionKind::Speak { text } => Ok(text.clone()),
+        RoutineActionKind::OpenSettings { page } => {
+            os.open_uri(&format!("ms-settings:{page}"))?;
+            Ok(format!("Opened settings: {page}"))
+        }
+    }
+}
+
+async fn run_routine_desktop(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    routine: &ruby_core::routines::RoutineDef,
+) -> ruby_core::routines::RoutineRunResult {
+    if let Err(policy_err) = ruby_core::routines::validate_routine_policy(routine) {
+        return ruby_core::routines::RoutineRunResult {
+            routine_name: routine.name.clone(),
+            results: vec![ruby_core::routines::RoutineStepResult {
+                step_index: 0,
+                description: "policy_check".to_string(),
+                ok: false,
+                output: policy_err,
+            }],
+            aborted_early: true,
+        };
+    }
+    let mut results = Vec::new();
+    let mut aborted_early = false;
+    for (idx, step) in routine.steps.iter().enumerate() {
+        let desc = format!("{:?}", step.action);
+        match execute_routine_step_desktop(app, state, &step.action).await {
+            Ok(out) => results.push(ruby_core::routines::RoutineStepResult {
+                step_index: idx,
+                description: desc,
+                ok: true,
+                output: out,
+            }),
+            Err(err) => {
+                results.push(ruby_core::routines::RoutineStepResult {
+                    step_index: idx,
+                    description: desc,
+                    ok: false,
+                    output: err,
+                });
+                if step.required {
+                    aborted_early = true;
+                    break;
+                }
+            }
+        }
+    }
+    ruby_core::routines::RoutineRunResult {
+        routine_name: routine.name.clone(),
+        results,
+        aborted_early,
+    }
+}
+
+#[tauri::command]
+pub async fn run_routine_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name_or_id: String,
+) -> Result<ruby_core::routines::RoutineRunResult, String> {
+    let routines = load_all_routines_internal(&state.sqlite_store)?;
+    let target = routines
+        .into_iter()
+        .find(|r| {
+            r.id == name_or_id
+                || r.name.eq_ignore_ascii_case(name_or_id.trim())
+                || r.trigger_phrases
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case(name_or_id.trim()))
+        })
+        .ok_or_else(|| format!("Routine '{name_or_id}' not found."))?;
+    Ok(run_routine_desktop(&app, &state, &target).await)
+}
+
+#[tauri::command]
+pub fn get_awareness_state(state: State<'_, AppState>) -> Result<bool, String> {
+    Ok(state.awareness_guard.is_awareness_on())
+}
+
+#[tauri::command]
+pub fn toggle_blind_mode_cmd(app: AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
+    let now_on = state.awareness_guard.toggle_blind();
+    let msg = if now_on {
+        "Screen Awareness turned ON"
+    } else {
+        "Blind mode active: Screen Awareness turned OFF"
+    };
+    tracing::info!(awareness_on = now_on, "screen_awareness_toggled");
+    let _ = app.emit("awareness_state_changed", now_on);
+    let _ = app.emit("console_notice", msg);
+    Ok(now_on)
+}
+
+#[tauri::command]
+pub fn capture_selected_text_cmd() -> Result<(String, String), String> {
+    let cfg = get_app_config().unwrap_or_default();
+    let os = ruby_platform::os_traits::windows_native::WindowsOsController;
+    let cu_cfg = ruby_config::ComputerUseConfig::load();
+    let _ = cfg;
+    ruby_core::selected_text::capture_foreground_selection(&os, &os, &cu_cfg.denylist, 250)
+}
+
+#[tauri::command]
+pub async fn run_selected_text_action_cmd(
+    state: State<'_, AppState>,
+    action: ruby_core::selected_text::SelectedTextAction,
+    selected_text: String,
+    source_window: String,
+) -> Result<ruby_core::selected_text::SelectedTextResult, String> {
+    let cfg = get_app_config().unwrap_or_default();
+    let (sys, usr) = ruby_core::selected_text::build_selected_text_prompt(
+        action,
+        &selected_text,
+        &cfg.translate_language,
+    );
+    let history = vec![
+        ruby_gemini::ChatMessage {
+            role: ruby_gemini::ChatRole::System,
+            content: sys,
+        },
+        ruby_gemini::ChatMessage {
+            role: ruby_gemini::ChatRole::User,
+            content: usr.clone(),
+        },
+    ];
+    let resp = state
+        .chat_client
+        .send_message(&history, &usr)
+        .await
+        .map_err(|e| format!("Selected-text model error: {e}"))?;
+    let clean =
+        ruby_core::selected_text::sanitize_selected_text_output(&selected_text, &resp.text)?;
+    let can_replace = action != ruby_core::selected_text::SelectedTextAction::Explain
+        && action != ruby_core::selected_text::SelectedTextAction::Summarize
+        && action != ruby_core::selected_text::SelectedTextAction::ReplyDraft;
+    Ok(ruby_core::selected_text::SelectedTextResult {
+        action,
+        original_text: selected_text,
+        output_text: clean,
+        source_window,
+        can_replace,
+    })
+}
+
+#[tauri::command]
+pub fn replace_selected_text_cmd(text: String) -> Result<(), String> {
+    let os = ruby_platform::os_traits::windows_native::WindowsOsController;
+    let cu_cfg = ruby_config::ComputerUseConfig::load();
+    ruby_core::selected_text::replace_foreground_selection(&os, &os, &cu_cfg.denylist, &text)
+}
+
+#[tauri::command]
+pub fn execute_system_control_cmd(
+    state: State<'_, AppState>,
+    command_text: String,
+) -> Result<String, String> {
+    let cmd = ruby_core::system_control::parse_system_control_command(&command_text)
+        .ok_or_else(|| format!("Unrecognized system control command: '{command_text}'"))?;
+    let os = ruby_platform::os_traits::windows_native::WindowsOsController;
+    let handles = ruby_core::system_control::SystemControlHandles {
+        volume: &os,
+        brightness: &os,
+        power: &os,
+        media: &os,
+        window: &os,
+        process: &os,
+    };
+    match ruby_core::system_control::execute_system_control(cmd, &handles)? {
+        ruby_core::system_control::SystemControlOutcome::Completed(msg) => Ok(msg),
+        ruby_core::system_control::SystemControlOutcome::NeedsUnsavedWorkCheck { app, prompt } => {
+            let code = format!(
+                "{:06}",
+                (chrono::Utc::now().timestamp_subsec_nanos() % 900_000) + 100_000
+            );
+            state
+                .pending_system_confirmations
+                .lock()
+                .unwrap()
+                .insert(code.clone(), format!("close_unsaved:{app}"));
+            Ok(format!("{prompt}\nReply `/yes {code}` to close '{app}'."))
+        }
+        ruby_core::system_control::SystemControlOutcome::RequiresConfirmation {
+            action_key,
+            description,
+        } => {
+            let code = format!(
+                "{:06}",
+                (chrono::Utc::now().timestamp_subsec_nanos() % 900_000) + 100_000
+            );
+            state
+                .pending_system_confirmations
+                .lock()
+                .unwrap()
+                .insert(code.clone(), action_key);
+            Ok(format!(
+                "⚠️ Confirmation required to {description}.\nReply `/yes {code}` to proceed."
+            ))
+        }
+    }
+}
+
+#[tauri::command]
+pub fn get_persona_config(
+    state: State<'_, AppState>,
+) -> Result<ruby_core::persona::PersonaConfig, String> {
+    Ok(state.persona_config.lock().unwrap().clone())
+}
+
+#[tauri::command]
+pub fn save_persona_config(
+    state: State<'_, AppState>,
+    persona: ruby_core::persona::PersonaConfig,
+) -> Result<ruby_core::persona::PersonaConfig, String> {
+    *state.persona_config.lock().unwrap() = persona.clone();
+    if let Ok(mut cfg) = get_app_config() {
+        cfg.persona_mode = match persona.mode {
+            ruby_core::persona::PersonaMode::Butler => "butler".to_string(),
+            ruby_core::persona::PersonaMode::Neutral => "neutral".to_string(),
+        };
+        cfg.persona_user_name = persona.user_name.clone();
+        cfg.reply_language = match persona.language {
+            ruby_core::persona::ReplyLanguage::Hinglish => "hinglish".to_string(),
+            ruby_core::persona::ReplyLanguage::TamilEnglish => "tamil_english".to_string(),
+            ruby_core::persona::ReplyLanguage::English => "english".to_string(),
+        };
+        cfg.streaming_tts_enabled = persona.streaming_tts_enabled;
+        let _ = save_app_config(cfg, Some(true));
+    }
+    Ok(persona)
+}
+
+async fn try_handle_jarvis_chat(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    trimmed: &str,
+) -> Result<Option<ChatTurnResult>, String> {
+    // 1. Check pending system confirmation code (`/yes <code>`)
+    if let Some(code_raw) = trimmed.strip_prefix("/yes ") {
+        let code = code_raw.trim();
+        let action_opt = state
+            .pending_system_confirmations
+            .lock()
+            .unwrap()
+            .remove(code);
+        if let Some(action_key) = action_opt {
+            let os = ruby_platform::os_traits::windows_native::WindowsOsController;
+            let handles = ruby_core::system_control::SystemControlHandles {
+                volume: &os,
+                brightness: &os,
+                power: &os,
+                media: &os,
+                window: &os,
+                process: &os,
+            };
+            let reply = if let Some(app_name) = action_key.strip_prefix("close_unsaved:") {
+                match ruby_core::system_control::execute_system_control(
+                    ruby_core::system_control::SystemControlCommand::CloseApp {
+                        app: app_name.to_string(),
+                        confirmed_unsaved: true,
+                    },
+                    &handles,
+                )? {
+                    ruby_core::system_control::SystemControlOutcome::Completed(m) => m,
+                    _ => "Closed.".to_string(),
+                }
+            } else {
+                ruby_core::system_control::execute_confirmed_dangerous_system_action(
+                    &action_key,
+                    &handles,
+                )?
+            };
+            return Ok(Some(ChatTurnResult {
+                response_text: reply,
+                emotion: Emotion::Neutral,
+                served_backend: "system_control".into(),
+                tts_engine: "none".into(),
+                suggested_action: None,
+            }));
+        }
+    }
+
+    // 2. Check Routine trigger phrase
+    let routines = load_all_routines_internal(&state.sqlite_store)?;
+    if let Some(routine) = ruby_core::routines::find_matching_routine(trimmed, &routines) {
+        let run = run_routine_desktop(app, state, &routine).await;
+        let lines: Vec<String> = run
+            .results
+            .iter()
+            .map(|r| {
+                let mark = if r.ok { "✓" } else { "✗" };
+                format!("{mark} {}", r.output)
+            })
+            .collect();
+        return Ok(Some(ChatTurnResult {
+            response_text: format!("Routine '{}':\n{}", run.routine_name, lines.join("\n")),
+            emotion: Emotion::Neutral,
+            served_backend: "routine".into(),
+            tts_engine: "none".into(),
+            suggested_action: None,
+        }));
+    }
+
+    // 3. Check System Control command
+    if let Some(sys_cmd) = ruby_core::system_control::parse_system_control_command(trimmed) {
+        let msg = execute_system_control_cmd(state.clone(), trimmed.to_string())?;
+        let _ = sys_cmd;
+        return Ok(Some(ChatTurnResult {
+            response_text: msg,
+            emotion: Emotion::Neutral,
+            served_backend: "system_control".into(),
+            tts_engine: "none".into(),
+            suggested_action: None,
+        }));
+    }
+
+    // 4. Check Screen Awareness question (Blind toggle + Denylist + UIA->OCR->Vision)
+    if ruby_core::screen_awareness::is_screen_question(trimmed) {
+        let os = ruby_platform::os_traits::windows_native::WindowsOsController;
+        let uia = ruby_actions::computer_use::WindowsUiaInspector;
+        let ocr = ruby_actions::computer_use::WindowsOcrEngine::default();
+        let cu_exec = ruby_actions::computer_use::WindowsComputerUseExecutor::new(true);
+        let cu_cfg = ruby_config::ComputerUseConfig::load();
+        let obs = match ruby_core::screen_awareness::gather_screen_context(
+            &state.awareness_guard,
+            &os,
+            &uia,
+            &ocr,
+            &cu_exec,
+            &cu_cfg.denylist,
+        )
+        .await
+        {
+            Ok(o) => o,
+            Err(e) => {
+                return Ok(Some(ChatTurnResult {
+                    response_text: e,
+                    emotion: Emotion::Neutral,
+                    served_backend: "screen_awareness".into(),
+                    tts_engine: "none".into(),
+                    suggested_action: None,
+                }));
+            }
+        };
+
+        let persona_frag = {
+            let p = state.persona_config.lock().unwrap();
+            ruby_core::persona::persona_system_prompt_fragment(&p)
+        };
+        let sys = format!(
+            "{persona_frag}\nAnswer the user's question about their active screen using ONLY the observed screen data below."
+        );
+        let usr = format!(
+            "Question: {trimmed}\nActive Window: {} ({})\nSource: {:?}\nObserved Text:\n{}",
+            obs.window_title, obs.process_name, obs.source, obs.text_summary
+        );
+        let history = vec![
+            ruby_gemini::ChatMessage {
+                role: ruby_gemini::ChatRole::System,
+                content: sys,
+            },
+            ruby_gemini::ChatMessage {
+                role: ruby_gemini::ChatRole::User,
+                content: usr.clone(),
+            },
+        ];
+        let resp = state
+            .chat_client
+            .send_message(&history, &usr)
+            .await
+            .map_err(|e| format!("Screen awareness model error: {e}"))?;
+        return Ok(Some(ChatTurnResult {
+            response_text: resp.text,
+            emotion: Emotion::Curious,
+            served_backend: resp.served_backend,
+            tts_engine: "none".into(),
+            suggested_action: None,
+        }));
+    }
+
+    Ok(None)
+}
+
 async fn try_handle_alarm_or_briefing_chat(
     app: &AppHandle,
     state: &State<'_, AppState>,
@@ -2587,6 +3179,39 @@ pub struct AppConfigPayload {
     pub orb_corner: Option<crate::SnapCorner>,
     #[serde(default)]
     pub orb_monitor: Option<String>,
+    #[serde(default = "default_persona_mode")]
+    pub persona_mode: String,
+    #[serde(default = "default_persona_user_name")]
+    pub persona_user_name: String,
+    #[serde(default = "default_reply_language")]
+    pub reply_language: String,
+    #[serde(default = "default_true")]
+    pub streaming_tts_enabled: bool,
+    #[serde(default = "default_selected_text_hotkey")]
+    pub selected_text_hotkey: String,
+    #[serde(default = "default_blind_hotkey")]
+    pub blind_hotkey: String,
+    #[serde(default = "default_translate_language")]
+    pub translate_language: String,
+}
+
+fn default_persona_mode() -> String {
+    "neutral".to_string()
+}
+fn default_persona_user_name() -> String {
+    "Haseeb".to_string()
+}
+fn default_reply_language() -> String {
+    "english".to_string()
+}
+fn default_selected_text_hotkey() -> String {
+    "Ctrl+Alt+R".to_string()
+}
+fn default_blind_hotkey() -> String {
+    "Ctrl+Alt+B".to_string()
+}
+fn default_translate_language() -> String {
+    "English".to_string()
 }
 
 pub type AppConfig = AppConfigPayload;
@@ -2614,6 +3239,13 @@ impl Default for AppConfigPayload {
             orb_size: default_orb_size(),
             orb_corner: Some(crate::SnapCorner::BottomRight),
             orb_monitor: None,
+            persona_mode: default_persona_mode(),
+            persona_user_name: default_persona_user_name(),
+            reply_language: default_reply_language(),
+            streaming_tts_enabled: true,
+            selected_text_hotkey: default_selected_text_hotkey(),
+            blind_hotkey: default_blind_hotkey(),
+            translate_language: default_translate_language(),
         }
     }
 }

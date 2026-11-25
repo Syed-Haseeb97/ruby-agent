@@ -8,6 +8,7 @@ pub mod hotkey_machine;
 pub mod job_object;
 pub mod keyboard_hook;
 pub mod lifecycle;
+pub mod os_traits;
 pub mod text_injection;
 pub mod uia;
 
@@ -88,16 +89,24 @@ impl DesktopController for WindowsDesktopController {
     }
 
     fn capture_primary_screen(&self) -> Result<Vec<u8>, PlatformError> {
-        // Placeholder for Windows.Graphics.Capture in M3
-        Ok(vec![0xFF, 0xD8, 0xFF, 0xE0])
+        Err(PlatformError::CaptureFailed(
+            "not implemented on WindowsDesktopController; use WindowsComputerUseExecutor"
+                .to_string(),
+        ))
     }
 
     fn click(&self, _x: u32, _y: u32) -> Result<(), PlatformError> {
-        Ok(())
+        Err(PlatformError::SecurityCheckFailed(
+            "not implemented on WindowsDesktopController; use WindowsComputerUseExecutor"
+                .to_string(),
+        ))
     }
 
     fn double_click(&self, _x: u32, _y: u32) -> Result<(), PlatformError> {
-        Ok(())
+        Err(PlatformError::SecurityCheckFailed(
+            "not implemented on WindowsDesktopController; use WindowsComputerUseExecutor"
+                .to_string(),
+        ))
     }
 
     fn type_text(&self, text: &str) -> Result<(), PlatformError> {
