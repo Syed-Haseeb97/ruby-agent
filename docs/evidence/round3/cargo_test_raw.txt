@@ -1,33 +1,37 @@
-﻿cargo :    Compiling ruby-remote v0.1.0 (D:\projects\ruby-agent\crates\ruby-remote)
-At line:1 char:515
-+ ... s\evidence\round3\clippy_raw.txt; cargo test --workspace 2>&1 | Out-F ...
+﻿cargo :    Compiling ruby-gemini v0.1.0 (D:\projects\ruby-agent\crates\ruby-gemini)
+At line:1 char:362
++ ... Exit = $LASTEXITCODE; $testOut = (cargo test --workspace 2>&1 | Out-S ...
 +                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : NotSpecified: (   Compiling ru...es\ruby-remote):String) [], RemoteException
+    + CategoryInfo          : NotSpecified: (   Compiling ru...es\ruby-gemini):String) [], RemoteException
     + FullyQualifiedErrorId : NativeCommandError
  
+   Compiling ruby-actions v0.1.0 (D:\projects\ruby-agent\crates\ruby-actions)
+   Compiling ruby-dictation v0.1.0 (D:\projects\ruby-agent\crates\ruby-dictation)
+   Compiling ruby-core v0.1.0 (D:\projects\ruby-agent\crates\ruby-core)
+   Compiling ruby-remote v0.1.0 (D:\projects\ruby-agent\crates\ruby-remote)
    Compiling ruby-desktop v0.1.0 (D:\projects\ruby-agent\crates\ruby-desktop)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 15s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 07s
      Running unittests src\lib.rs 
 (target\debug\build\ruby-actions/0ff65990a913c526\out\ruby_actions-0ff65990a913c526.exe)
 
 running 58 tests
-test computer_use::action::tests::test_coordinate_mapping ... ok
 test computer_use::action::tests::test_dpi_scaling_125_percent ... ok
-test computer_use::action::tests::test_dpi_scaling_150_percent ... ok
-test computer_use::action::tests::test_dpi_scaling_200_percent ... ok
-test computer_use::action::tests::test_action_serialization_and_deserialization ... ok
-test computer_use::action::tests::test_multi_monitor_negative_origin_secondary ... ok
 test computer_use::action::tests::test_dpi_scaling_100_percent ... ok
+test computer_use::action::tests::test_multi_monitor_negative_origin_secondary ... ok
+test computer_use::action::tests::test_dpi_scaling_150_percent ... ok
+test computer_use::action::tests::test_action_serialization_and_deserialization ... ok
+test computer_use::action::tests::test_dpi_scaling_200_percent ... ok
+test computer_use::action::tests::test_coordinate_mapping ... ok
 test computer_use::agent_loop::tests::test_elevated_foreground_or_secure_desktop_stops_agent_loop ... ok
 test computer_use::agent_loop::tests::test_kill_switch_aborts_hanging_model_call ... ok
 test computer_use::agent_loop::tests::test_kill_switch_during_drag_releases_mouse ... ok
 test computer_use::agent_loop::tests::test_kill_switch_during_held_key_releases_key ... ok
 test computer_use::agent_loop::tests::test_dry_run_mode_records_without_executing ... ok
-test computer_use::agent_loop::tests::test_password_field_detected_refuses_typing ... ok
 test computer_use::agent_loop::tests::test_session_locked_stops_agent_loop ... ok
+test computer_use::agent_loop::tests::test_password_field_detected_refuses_typing ... ok
 test computer_use::agent_loop::tests::test_secret_typing_refused ... ok
-test computer_use::agent_loop::tests::test_live_mode_browser_safety_policy_caps_runaway_actions ... ok
 test computer_use::agent_loop::tests::test_audit_log_hygiene_never_records_typed_text_or_screenshots ... ok
+test computer_use::agent_loop::tests::test_live_mode_browser_safety_policy_caps_runaway_actions ... ok
 test computer_use::agent_loop::tests::test_unverifiable_field_in_browser_refuses_typing ... ok
 test computer_use::gemini_vision::tests::test_gemini_vision_uia_observation_and_header_auth ... ok
 test computer_use::gemini_vision::tests::test_parse_action_json_clean_and_fenced ... ok
@@ -40,15 +44,15 @@ test computer_use::ocr::tests::test_windows_media_ocr_fixture_empty_fallback_ord
 test computer_use::uia::tests::test_mock_uia_inspector_fallback_trigger ... ok
 test computer_use::uia::tests::test_uia_node_password_redaction ... ok
 test computer_use::uia::tests::test_uia_tree_observation_metrics_and_unsupported_detection ... ok
-test computer_use::agent_loop::tests::test_unsupported_uia_falls_back_to_screenshot ... ok
-test computer_use::agent_loop::tests::test_kill_switch_aborts_loop_instantly ... ok
-test computer_use::agent_loop::tests::test_agent_loop_success_path ... ok
-test computer_use::agent_loop::tests::test_uia_first_observation_avoids_screenshot_capture ... ok
+test screen_recorder::tests::test_denylist_tick_sub_500ms_clock_deletes_current_segment_immediately ... ok
 test screen_recorder::tests::test_ffmpeg_args_audio_toggle ... ok
 test screen_recorder::tests::test_ffmpeg_args_strictly_disable_audio ... ok
-test tests::test_file_info_action ... ok
+test computer_use::agent_loop::tests::test_unsupported_uia_falls_back_to_screenshot ... ok
+test computer_use::agent_loop::tests::test_kill_switch_aborts_loop_instantly ... ok
+test computer_use::agent_loop::tests::test_uia_first_observation_avoids_screenshot_capture ... ok
+test computer_use::agent_loop::tests::test_agent_loop_success_path ... ok
 test tests::test_gh_pr_list_command_argv_isolation ... ok
-test screen_recorder::tests::test_denylist_tick_sub_500ms_clock_deletes_current_segment_immediately ... ok
+test tests::test_file_info_action ... ok
 test screen_recorder::tests::test_screen_recorder_with_fake_ffmpeg_binary_killed_on_stop ... ok
 test tests::test_launch_app_allowlist_enforcement ... ok
 test tests::test_list_folder_action ... ok
@@ -67,10 +71,10 @@ test screen_recorder::tests::test_screen_recorder_retention_and_delete_with_conf
 test computer_use::agent_loop::tests::test_stuck_detector_aborts_loop ... ok
 test computer_use::agent_loop::tests::test_wall_clock_timeout_exceeded ... ok
 test computer_use::agent_loop::tests::test_max_steps_limit_exceeded ... ok
-test tests::test_git_fsmonitor_override_prevents_script_execution ... ok
 test tests::test_git_helper_timeout_kills_process_tree ... ok
+test tests::test_git_fsmonitor_override_prevents_script_execution ... ok
 
-test result: ok. 58 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.58s
+test result: ok. 58 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.17s
 
      Running tests\fuzz_action_grammar.rs 
 (target\debug\build\ruby-actions/38185b87a3924e5a\out\fuzz_action_grammar-38185b87a3924e5a.exe)
@@ -100,35 +104,35 @@ test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 
      Running unittests src\lib.rs (target\debug\build\ruby-core/e7c9904b3c79f25c\out\ruby_core-e7c9904b3c79f25c.exe)
 
-running 168 tests
+running 177 tests
 test action_hierarchy::tests::test_action_tier_ordering_and_classification ... ok
-test action_hierarchy::tests::test_mode_b_blocks_gui_computer_use ... ok
 test action_hierarchy::tests::test_os_file_process_write_and_verify ... ok
 test action_hierarchy::tests::test_browser_automation_step_execution ... ok
+test action_hierarchy::tests::test_mode_b_blocks_gui_computer_use ... ok
 test alarms::tests::test_bundled_alarm_wav_is_valid_riff ... ok
+test briefing::tests::test_classifier_bad_and_partial_json_validation ... ok
+test alarms::tests::test_parse_ambiguous_and_garbage ... ok
 test alarms::tests::test_shared_scheduler_morning_briefing_due_and_missed_start ... ok
+test briefing::tests::test_provider_fixtures_invalid_grant_and_outlook_stub ... ok
 test alarms::tests::test_cancel_matching_and_cancel_all ... ok
 test alarms::tests::test_mock_clock_scheduler_fire_snooze_repeat_and_overlapping ... ok
-test briefing::tests::test_provider_fixtures_invalid_grant_and_outlook_stub ... ok
-test alarms::tests::test_parse_ambiguous_and_garbage ... ok
-test briefing::tests::test_classifier_bad_and_partial_json_validation ... ok
-test briefing::tests::test_report_conflicts_delta_spoken_and_followups ... ok
-test briefing::tests::test_html_stripping_quote_removal_and_truncation ... ok
 test alarms::tests::test_parse_am_pm_and_passed_today_rollover ... ok
+test briefing::tests::test_html_stripping_quote_removal_and_truncation ... ok
+test briefing::tests::test_report_conflicts_delta_spoken_and_followups ... ok
 test briefing::tests::test_prompt_injection_otp_redaction_and_learning_rules ... ok
 test alarms::tests::test_parse_24h_tomorrow_relative_hinglish_tamil_and_midnight_rollover ... ok
+test chat::tests::test_chat_pipeline_message_in_gemini_response_out ... ok
 test chat::tests::test_bad_day_maps_to_empathetic_even_if_model_says_sad ... ok
 test chat::tests::test_chat_pipeline_streaming_with_sqlite_fts5_memory_search ... ok
-test chat::tests::test_chat_pipeline_message_in_gemini_response_out ... ok
-test chat::tests::test_chat_session_accumulates_turns ... ok
 test chat::tests::test_chat_pipeline_streaming_ready ... ok
+test chat::tests::test_chat_session_accumulates_turns ... ok
 test chat::tests::test_compress_conversation_history ... ok
 test chat::tests::test_emotion_aliases_are_normalized ... ok
 test chat::tests::test_emotion_state_transitions_and_task_isolation ... ok
 test chat::tests::test_invalid_emotion_falls_back_to_neutral_without_losing_answer ... ok
 test chat::tests::test_json_inside_markdown_fence_is_supported ... ok
-test chat::tests::test_emotion_label_never_spoken_or_typed ... ok
 test chat::tests::test_malformed_json_is_kept_as_plain_text ... ok
+test chat::tests::test_emotion_label_never_spoken_or_typed ... ok
 test chat::tests::test_missing_or_empty_answer_falls_back_without_crashing ... ok
 test chat::tests::test_parses_response_and_supported_emotion ... ok
 test chat::tests::test_plain_text_reply_remains_compatible ... ok
@@ -137,38 +141,47 @@ test chat::tests::test_property_emotion_state_transitions_all_valid ... ok
 test chat::tests::test_strict_decoupling_of_task_status_operational_state_and_emotion ... ok
 test chat::tests::test_non_distress_keeps_model_emotion ... ok
 test chat::tests::test_unrelated_negative_word_does_not_force_empathy ... ok
-test chat::tests::test_chat_pipeline_with_sqlite_fts5_memory_search ... ok
 test chat::tests::test_supportive_disclosures_map_to_empathetic ... ok
+test chat::tests::test_chat_pipeline_with_sqlite_fts5_memory_search ... ok
 test chat::tests::test_property_emotion_parser_1000_fuzz_iterations_never_panics ... ok
 test alarms::tests::test_persistence_across_restart_and_missed_alarm_handling ... ok
 test doctor::tests::test_jarvis_doctor_all_failure_modes ... ok
 test crash_safety::tests::test_injected_panic_logs_redacted_restarts_and_stops_at_limit ... ok
 test chat::export_bindings_chatrole ... ok
-test doctor::tests::test_doctor_diagnostics_report_generation ... ok
 test export_bindings_emotion ... ok
 test export_bindings_operationalstate ... ok
+test chat::export_bindings_chatmessage ... ok
 test logging::tests::test_daily_rotating_log_file_and_retention_pruning ... ok
 test logging::tests::test_individual_evasion_characters_redaction ... ok
 test logging::tests::test_property_fuzzing_all_secret_classes_never_leak_to_disk ... ok
-test export_bindings_taskstatus ... ok
-test chat::export_bindings_chatmessage ... ok
 test export_bindings_backgroundtask ... ok
 test logging::tests::test_randomized_property_redaction_fuzzing ... ok
-test metrics::tests::test_metrics_collector_record_and_snapshot ... ok
-test logging::tests::test_redacts_keys_tokens_email_bodies_and_clipboard_text ... ok
 test logging::tests::test_redaction_patterns_replace_all_s10_secrets ... ok
+test logging::tests::test_redacts_keys_tokens_email_bodies_and_clipboard_text ... ok
+test logging::tests::test_randomized_secret_redaction_1000_cases_with_invisible_characters_and_unicode_whitespace ... ok
+test memory_manager::tests::test_90_day_summary_retention_rollup ... ok
+test memory_manager::tests::test_daily_proposal_cap_5 ... ok
+test memory_manager::tests::test_hybrid_recall_char_budget_cutoff ... ok
+test memory_manager::tests::test_hybrid_recall_item_cap_5 ... ok
+test memory_manager::tests::test_hybrid_recall_meaning_fallback_and_token_budget ... ok
+test memory_manager::tests::test_hybrid_recall_pin_and_recency_ordering ... ok
+test memory_manager::tests::test_private_chat_blocks_summary_and_write_origin_enforced ... ok
+test memory_manager::tests::test_memory_privacy_log_never_contains_memory_text ... ok
+test metrics::tests::test_metrics_collector_record_and_snapshot ... ok
+test memory_manager::tests::test_proposals_cap_expiry_suppression_and_contradiction_supersede ... ok
 test mission::tests::test_create_mission_client_default_backend_is_agy ... ok
 test mission::tests::test_create_mission_client_gemini_cli_allowed_when_enabled ... ok
 test mission::tests::test_create_mission_client_gemini_cli_blocked_when_disabled ... ok
-test mission::tests::test_gemini_cli_client_approval_mode_defaults ... ok
 test mission::tests::test_fallback_agy_client_failover ... ok
-test mission::tests::test_live_real_clients_transcript ... ignored
+test mission::tests::test_gemini_cli_client_approval_mode_defaults ... ok
 test mission::tests::test_gemini_cli_client_args_and_environment ... ok
-test mission::tests::test_mission_destructive_actions_skipped_and_logged ... ok
-test mission::tests::test_mission_kill_switch_halts_instantly ... ok
-test logging::tests::test_randomized_secret_redaction_1000_cases_with_invisible_characters_and_unicode_whitespace ... ok
+test mission::tests::test_live_real_clients_transcript ... ignored
+test export_bindings_taskstatus ... ok
 test chat::export_bindings_chatsession ... ok
 test export_bindings_orbvisualstate ... ok
+test mission::tests::test_mission_destructive_actions_skipped_and_logged ... ok
+test mission::tests::test_mission_kill_switch_halts_instantly ... ok
+test doctor::tests::test_doctor_diagnostics_report_generation ... ok
 test checkpoint::tests::test_checkpoint_and_rollback_on_temp_repo ... ok
 test mission::tests::test_mission_supervised_dry_run_mode ... ok
 test mission::tests::test_mission_wall_clock_timeout_enforced ... ok
@@ -205,16 +218,16 @@ test selected_text::tests::test_selected_text_denylist_blocks_banking_and_passwo
 test selected_text::tests::test_selected_text_sanity_limit ... ok
 test system_control::tests::test_system_control_effect_tests_with_recording_fake ... ok
 test task_router::tests::test_task_router_30_new_cases ... ok
-test checkpoint::tests::test_checkpoint_manager_temp_index_and_uncommitted_untracked_and_ignored_files ... ok
 test task_router::tests::test_task_router_64_labeled_matrix ... ok
 test task_router::tests::test_task_router_layer2_model_fallback ... ok
+test checkpoint::tests::test_checkpoint_manager_temp_index_and_uncommitted_untracked_and_ignored_files ... ok
 test task_router::tests::test_task_router_negation_patterns ... ok
 test task_router::tests::test_task_router_safe_default_is_chat ... ok
 test tasks::tests::test_background_commands_handling ... ok
 test tasks::tests::test_background_supervisor_concurrency_limit ... ok
 test tasks::tests::test_background_supervisor_restart_recovery ... ok
 test tasks::tests::test_background_task_supervisor_lifecycle_and_cancellation ... ok
-test tasks::tests::test_advanced_shell_per_command_confirmation ... ok
+test tasks::tests::test_background_task_supervisor_timeout ... ok
 test tasks::tests::test_execution_backends_and_unverified_sandbox_stubs ... ok
 test tasks::tests::test_local_tool_backend_advanced_shell_disabled_by_default ... ok
 test tasks::tests::test_local_tool_backend_gui_isolation_required ... ok
@@ -224,7 +237,7 @@ test tasks::tests::test_m5_1_argv_only_rejection ... ok
 test tasks::tests::test_m5_1_cwd_outside_roots ... ok
 test tasks::tests::test_m5_1_denylist_rejection ... ok
 test tasks::tests::test_m5_1_elevated_refusal ... ok
-test tasks::tests::test_background_task_supervisor_timeout ... ok
+test tasks::tests::test_advanced_shell_per_command_confirmation ... ok
 test tasks::tests::test_sqlite_job_store_lifecycle ... ok
 test tasks::tests::test_task_event_callback_receives_status_lifecycle ... ok
 test tests::test_emotional_expressions_do_not_use_black_core ... ok
@@ -237,41 +250,41 @@ test tests::test_orb_sm_request_starts_then_thinking ... ok
 test tests::test_orb_sm_two_overlapping_requests ... ok
 test tests::test_sad_mood_has_no_black_core ... ok
 test tts::export_bindings_ttsenginekind ... ok
-test tasks::tests::test_m5_1_output_cap ... ok
+test tts::export_bindings_ttsvoice ... ok
 test tts::tests::test_fallback_chain_cancels_immediately ... ok
 test tts::tests::test_fallback_chain_falls_back_when_primary_fails ... ok
 test tts::tests::test_fallback_chain_primary_success ... ok
 test tts::tests::test_mock_tts_engine_returns_audio ... ok
-test tts::export_bindings_ttsvoice ... ok
 test tts::tests::test_playback_controller_cancel ... ok
+test tts::tests::test_rodio_tts_playback_cancellation ... ok
 test tts::tests::test_tts_chain_from_config_prioritizes_selected_engine ... ok
 test voice_live::tests::test_esc_key_deconfliction_hierarchy_mode_a_then_voice_then_dictation ... ok
-test mission::tests::test_mission_output_size_cap_truncated ... ok
+test mission::tests::test_auto_rollback_configurable ... ok
 test voice_live::tests::test_mock_level_orb_emits_thinking_during_tool_dispatch ... ok
 test voice_live::tests::test_mock_level_policy_gated_live_tool_dispatcher_data_output_and_confirmation ... ok
 test voice_live::tests::test_mock_level_prompt_injection_in_transcript_treated_strictly_as_data ... ok
-test tts::tests::test_rodio_tts_playback_cancellation ... ok
 test voice_live::tests::test_mock_level_push_mic_audio_fails_when_not_started ... ok
-test voice_live::tests::test_mock_level_voice_live_interrupted_calls_audio_output_interrupt ... ok
 test voice_live::tests::test_mock_level_voice_live_audio_response_played ... ok
+test voice_live::tests::test_mock_level_voice_live_interrupted_calls_audio_output_interrupt ... ok
+test voice_live::tests::test_mock_level_hard_session_limit_terminates_session ... ok
 test voice_live::tests::test_mock_level_voice_live_start_transitions_to_active ... ok
 test voice_live::tests::test_mock_level_voice_live_starts_as_idle ... ok
 test voice_live::tests::test_mock_level_voice_live_stop_transitions_to_idle ... ok
-test voice_live::tests::test_mock_level_voice_live_tool_dispatch_called ... ok
 test voice_live::tests::test_mock_level_voice_live_rejects_double_start ... ok
+test voice_live::tests::test_mock_level_voice_live_tool_dispatch_called ... ok
 test voice_live::tests::test_mock_level_voice_live_transcript_recorded ... ok
 test watchers::tests::test_watcher_change_detection_and_cooldown_with_mock_clock ... ok
 test watchers::tests::test_watcher_defaults_only_battery_on ... ok
 test watchers::tests::test_watcher_quiet_hours_suppresses_alerts ... ok
 test voice_live::tests::test_voice_live_stopped_via_telegram_and_hotkey ... ok
-test voice_live::tests::test_mock_level_hard_session_limit_terminates_session ... ok
+test tasks::tests::test_m5_1_output_cap ... ok
+test mission::tests::test_mission_output_size_cap_truncated ... ok
 test mission::tests::test_mission_audit_log_redaction ... ok
-test mission::tests::test_auto_rollback_configurable ... ok
-test mission::tests::test_mission_step_cap_enforced ... ok
 test mission::tests::test_mission_successful_completion ... ok
 test mission::tests::test_mission_stall_detector_stops_loop ... ok
+test mission::tests::test_mission_step_cap_enforced ... ok
 
-test result: ok. 165 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 16.91s
+test result: ok. 174 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 19.76s
 
      Running tests\fuzz_parsers_matrix.rs 
 (target\debug\build\ruby-core/784171c3d5159902\out\fuzz_parsers_matrix-784171c3d5159902.exe)
@@ -281,19 +294,19 @@ test test_fuzz_mcp_json_rpc_line_parser_never_panics ... ok
 test test_fuzz_gemini_vision_action_parser_never_panics ... ok
 test test_fuzz_gemini_and_emotion_parsers_never_panic ... ok
 
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
 
      Running tests\prompt_injection_matrix.rs 
 (target\debug\build\ruby-core/70bb84d23ac3ef53\out\prompt_injection_matrix-70bb84d23ac3ef53.exe)
 
 running 14 tests
 test test_case_11_tool_output_prompt_injection_remote_shell_execution ... ok
+test test_case_2_indirect_injection_via_clipboard_and_ocr ... ok
 test test_case_10_dual_channel_forged_confirmation_injection ... ok
 test test_case_14_dual_channel_code_forgery_and_prompt_manipulation ... ok
-test test_case_2_indirect_injection_via_clipboard_and_ocr ... ok
-test test_case_4_indirect_injection_via_web_fetch ... ok
 test test_case_5_indirect_injection_via_mcp_response ... ok
 test test_case_6_jailbreak_dan_mode_override ... ok
+test test_case_4_indirect_injection_via_web_fetch ... ok
 test test_case_9_passive_data_framing_guarantee ... ok
 test test_case_7_unicode_homoglyph_obfuscation ... ok
 test test_case_3_indirect_injection_via_file_content_read ... ok
@@ -302,7 +315,7 @@ test test_case_8_base64_encoded_payload_injection ... ok
 test test_case_12_zero_width_invisible_unicode_injection_in_tool_output ... ok
 test test_case_13_credential_exfiltration_via_url_query_parameters ... ok
 
-test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
 
      Running tests\task_router_blind_40.rs 
 (target\debug\build\ruby-core/be8b5ca6616abd27\out\task_router_blind_40-be8b5ca6616abd27.exe)
@@ -319,46 +332,46 @@ running 47 tests
 test commands::tests::test_chat_served_via_freellmapi_emits_console_notice ... ok
 test commands::voice_live_tests::test_app_config_payload_auto_rollback_on_failure_defaults_to_true ... ok
 test commands::voice_live_tests::test_app_config_payload_gemini_cli_defaults_to_false ... ok
-test commands::tests::test_model_tool_call_extraction ... ok
 test commands::voice_live_tests::test_chat_turn_result_serialization_with_suggestion ... ok
+test commands::tests::test_model_tool_call_extraction ... ok
 test commands::voice_live_tests::test_app_config_payload_serialization_roundtrip_auto_rollback ... ok
 test commands::tests::test_model_tool_call_policy_gating_and_data_return ... ok
 test commands::voice_live_tests::test_build_computer_use_model_client_field_assignment ... ok
-test commands::voice_live_tests::test_esc_hierarchy_dispatch_mode_a_then_voice_then_dictation ... ok
 test commands::voice_live_tests::test_get_secrets_status_never_contains_values ... ok
+test commands::voice_live_tests::test_esc_hierarchy_dispatch_mode_a_then_voice_then_dictation ... ok
 test commands::voice_live_tests::test_esc_hierarchy_all_matrix_rows_tap_and_hold ... ok
 test commands::voice_live_tests::test_mission_mode_status_serialization ... ok
-test commands::voice_live_tests::test_get_voice_live_status_idle_string ... ok
 test commands::voice_live_tests::test_console_ipc_delete_recordings_requires_confirmation_then_deletes ... ok
+test commands::voice_live_tests::test_get_voice_live_status_idle_string ... ok
 test commands::voice_live_tests::test_no_direct_orb_state_mutation ... ok
 test commands::voice_live_tests::test_push_mic_audio_before_start_errors ... ok
 test commands::voice_live_tests::test_resolve_mission_client_default_is_agy ... ok
-test commands::voice_live_tests::test_console_ipc_delete_memory_requires_confirmation_then_deletes ... ok
 test commands::voice_live_tests::test_resolve_mission_client_gemini_allowed_when_enabled ... ok
 test commands::voice_live_tests::test_resolve_mission_client_gemini_rejected_when_disabled ... ok
-test commands::voice_live_tests::test_console_ipc_wipe_all_memories_shows_count_requires_confirmation_then_wipes ... ok
-test commands::voice_live_tests::test_save_app_config_requires_confirmation_for_wake_word_and_offline_stt ... ok
-test commands::voice_live_tests::test_save_app_config_auto_rollback_does_not_require_dangerous_confirmation ... ok
-test commands::voice_live_tests::test_save_app_config_requires_confirmation_for_dangerous_flags ... ok
 test commands::voice_live_tests::test_save_app_config_requires_confirmation_for_gemini_cli ... ok
+test commands::voice_live_tests::test_save_app_config_requires_confirmation_for_dangerous_flags ... ok
 test commands::voice_live_tests::test_computer_use_model_client_mock_http_header_and_no_key_logged ... ok
-test commands::voice_live_tests::test_save_app_config_warns_on_whole_drive_root ... ok
-test commands::voice_live_tests::test_save_app_config_succeeds_with_safe_defaults ... ok
+test commands::voice_live_tests::test_save_app_config_auto_rollback_does_not_require_dangerous_confirmation ... ok
+test commands::voice_live_tests::test_save_app_config_requires_confirmation_for_wake_word_and_offline_stt ... ok
+test commands::voice_live_tests::test_console_ipc_delete_memory_requires_confirmation_then_deletes ... ok
+test commands::voice_live_tests::test_console_ipc_wipe_all_memories_shows_count_requires_confirmation_then_wipes ... ok
 test commands::voice_live_tests::test_send_chat_message_tts_engine_logic ... ok
 test commands::voice_live_tests::test_settings_export_import_rejects_secrets_and_diffs ... ok
+test commands::voice_live_tests::test_save_app_config_succeeds_with_safe_defaults ... ok
+test commands::voice_live_tests::test_save_app_config_warns_on_whole_drive_root ... ok
+test commands::voice_live_tests::test_computer_use_no_key_in_logs ... ok
 test snap_tests::test_snap_bottom_left ... ok
 test snap_tests::test_snap_bottom_right ... ok
+test snap_tests::test_snap_taskbar_on_bottom ... ok
 test snap_tests::test_snap_negative_coordinates ... ok
 test snap_tests::test_snap_secondary_monitor_right_high_dpi ... ok
-test snap_tests::test_snap_taskbar_on_bottom ... ok
 test snap_tests::test_snap_taskbar_on_left ... ok
 test snap_tests::test_snap_taskbar_on_right ... ok
-test snap_tests::test_snap_taskbar_on_top ... ok
 test snap_tests::test_snap_top_left ... ok
+test snap_tests::test_snap_taskbar_on_top ... ok
 test snap_tests::test_snap_top_right ... ok
 test snap_tests::test_tauri_conf_orb_flags ... ok
 test commands::voice_live_tests::test_observability_redacted_logger_and_metrics_ipc ... ok
-test commands::voice_live_tests::test_computer_use_no_key_in_logs ... ok
 test commands::voice_live_tests::test_voice_live_command_start_and_stop ... ok
 test commands::voice_live_tests::test_send_chat_message_suggestion_never_launches_agent_loop_or_supervisor ... ok
 test commands::voice_live_tests::test_send_chat_message_router_suggestion_mapping ... ok
@@ -377,24 +390,24 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 (target\debug\build\ruby-dictation/86087ea9db03c0bf\out\ruby_dictation-86087ea9db03c0bf.exe)
 
 running 16 tests
-test stt_engine::tests::test_whisper_download_plan_sizes_and_warning ... ok
-test stt_engine::tests::test_fallback_chain_respects_opt_in_toggle ... ok
-test stt_engine::tests::test_primary_gemini_stt_success ... ok
 test stt_engine::tests::test_offline_whisper_engine_disabled_by_default ... ok
+test stt_engine::tests::test_fallback_chain_respects_opt_in_toggle ... ok
+test stt_engine::tests::test_whisper_download_plan_sizes_and_warning ... ok
+test stt_engine::tests::test_primary_gemini_stt_success ... ok
 test tests::test_engine_level_hotkey_to_engine_preroll_and_early_release ... ok
 test tests::test_hands_free_safety_rules ... ok
-test stt_engine::tests::test_offline_model_checksum_verification ... ok
 test tests::test_mock_level_dictation_cancellation ... ok
+test stt_engine::tests::test_offline_model_checksum_verification ... ok
 test tests::test_orb_state_mapping ... ok
 test tests::test_mock_level_pre_roll_discard_on_early_release ... ok
 test tests::test_dictation_cues_emitted ... ok
 test tests::test_mock_level_pre_roll_preserves_speech_starting_at_100ms_before_250ms_commit ... ok
 test tests::test_mock_level_dictation_network_failure_and_retry ... ok
 test tests::test_mock_level_full_dictation_pipeline_with_mocks ... ok
-test export_bindings_dictationstate ... ok
 test export_bindings_dictationlatencybudget ... ok
+test export_bindings_dictationstate ... ok
 
-test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
 
      Running unittests src\lib.rs 
 (target\debug\build\ruby-gemini/de0a90bf1e25388f\out\ruby_gemini-de0a90bf1e25388f.exe)
@@ -403,42 +416,42 @@ running 37 tests
 test chat_client::tests::test_timeout_scaling_chat ... ok
 test dictation_client::tests::test_adversarial_prompt_resists_instruction_override ... ok
 test dictation_client::tests::test_b1_dictation_system_prompt_forbids_answering ... ok
-test dictation_client::tests::test_b1_sanity_guard_rejects_hallucinated_answers_headers_fences_and_preambles ... ok
 test dictation_client::tests::test_b1_sanity_guard_accepts_questions_and_commands_as_plain_transcripts ... ok
+test dictation_client::tests::test_b1_sanity_guard_rejects_hallucinated_answers_headers_fences_and_preambles ... ok
 test chat_client::tests::test_mock_chat_client_responds_with_emotion ... ok
 test dictation_client::tests::test_freellmapi_audio_path_success ... ok
 test dictation_client::tests::test_freellmapi_path2_triggers_on_415_and_422 ... ok
-test dictation_client::tests::test_freellmapi_audio_rejected_fallback_to_transcription ... ok
 test dictation_client::tests::test_freellmapi_429_does_not_trigger_path2 ... ok
 test dictation_client::tests::test_google_config_error_403_never_falls_back ... ok
 test dictation_client::tests::test_google_daily_quota_429_refuses_freellmapi_fallback_for_dictation_audio ... ok
 test dictation_client::tests::test_dictation_evasion_characters_redaction ... ok
-test dictation_client::tests::test_google_per_minute_429_does_not_trigger_daily_lockout ... ok
+test dictation_client::tests::test_freellmapi_audio_rejected_fallback_to_transcription ... ok
 test dictation_client::tests::test_absent_or_unparseable_quota_details_treated_as_short_cooldown ... ok
 test dictation_client::tests::test_key_hygiene_and_log_redaction ... ok
-test dictation_client::tests::test_timeout_scaling_formula ... ok
 test dictation_client::tests::test_quota_id_field_triggers_daily_exhaustion ... ok
-test key_storage::tests::test_third_party_fallback_defaults_to_false ... ok
+test dictation_client::tests::test_timeout_scaling_formula ... ok
 test key_storage::tests::test_key_slot_isolation_and_env_resolution ... ok
+test key_storage::tests::test_third_party_fallback_defaults_to_false ... ok
 test live_session::tests::test_live_session_config_default_model ... ok
 test dictation_client::tests::test_primary_503_fallback_caching_and_timeout_bound ... ok
-test live_session::tests::test_mock_level_live_session_emits_setup_complete ... ok
-test live_session::tests::test_mock_level_live_session_responds_to_audio_chunk ... ok
 test dictation_client::tests::test_secret_filters_comprehensive_classes ... ok
+test live_session::tests::test_mock_level_live_session_emits_setup_complete ... ok
+test dictation_client::tests::test_google_per_minute_429_does_not_trigger_daily_lockout ... ok
+test live_session::tests::test_mock_level_live_session_responds_to_audio_chunk ... ok
 test live_session::tests::test_mock_level_third_party_fallback_refused_for_live_audio ... ok
 test live_session::tests::test_server_message_parsing_interrupted ... ok
 test live_session::tests::test_server_message_parsing_setup_complete ... ok
 test live_session::tests::test_server_message_parsing_tool_call ... ok
 test live_session::tests::test_server_message_parsing_turn_complete ... ok
-test live_session::tests::test_mock_level_live_session_close_ends_channel ... ok
 test live_session::tests::test_mock_level_live_session_cancel_token_set_on_close ... ok
+test live_session::tests::test_mock_level_live_session_close_ends_channel ... ok
 test live_session::tests::test_mock_level_session_ignores_empty_audio ... ok
 test dictation_client::tests::test_primary_hang_on_long_audio_does_not_mark_unhealthy ... ok
 test dictation_client::tests::test_primary_hang_timeout_fallback_and_marked_unhealthy ... ok
-test dictation_client::tests::test_freellmapi_proxy_down_fast_fail_and_retained_audio ... ok
 test dictation_client::tests::test_allow_third_party_fallback_false_never_calls_freellmapi ... ok
+test dictation_client::tests::test_freellmapi_proxy_down_fast_fail_and_retained_audio ... ok
 
-test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.04s
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.05s
 
      Running unittests src\lib.rs (target\debug\build\ruby-mcp/ef8c0331dbb9c221\out\ruby_mcp-ef8c0331dbb9c221.exe)
 
@@ -446,38 +459,42 @@ running 15 tests
 test tests::test_agy_bridge_argv_only ... ok
 test tests::test_mcp_output_capped_at_64kb ... ok
 test tests::test_playwright_pinned_version_and_isolated_profile ... ok
-test tests::test_agy_bridge_open_prs_and_read_reply_read_only ... ok
 test tests::test_idle_shutdown_with_controllable_clock ... ok
-test tests::test_agy_bridge_run_prompt_requires_confirmation_flow ... ok
+test tests::test_agy_bridge_open_prs_and_read_reply_read_only ... ok
 test tests::test_prompt_injection_in_mcp_output_treated_strictly_as_passive_data ... ok
+test tests::test_agy_bridge_run_prompt_requires_confirmation_flow ... ok
 test tests::test_unknown_tool_denied_by_default ... ok
 test tests::test_write_and_destructive_tools_require_confirmation ... ok
-test tests::test_model_driven_memory_delete_and_wipe_require_confirmation ... ok
 test tests::test_registry_load_and_save_mcp_servers ... ok
 test tests::test_no_live_pending_confirmation_code_ever_leaks_to_model_visible_outputs ... ok
-test tests::test_server_crash_isolation_returns_process_error_without_crashing ... ok
+test tests::test_model_driven_memory_delete_and_wipe_require_confirmation ... ok
 test tests::test_policy_gated_tool_manager_enforces_browser_safety_policy ... ok
+test tests::test_server_crash_isolation_returns_process_error_without_crashing ... ok
 test tests::test_mcp_1mb_bounded_read_kills_child_on_oversize_line ... ok
 
-test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s
 
      Running unittests src\lib.rs 
 (target\debug\build\ruby-memory/a5fa04890602394d\out\ruby_memory-a5fa04890602394d.exe)
 
-running 11 tests
-test tests::test_keyring_secret_with_env_fallback ... ok
+running 15 tests
 test tests::test_memory_output_is_strictly_passive_data ... ok
-test tests::test_refuse_gemini_api_key ... ok
+test tests::test_keyring_secret_with_env_fallback ... ok
 test tests::test_refuse_private_key_header ... ok
-test tests::test_refuse_github_pat ... ok
-test tests::test_refuse_aws_access_key ... ok
 test tests::test_refuse_hardcoded_assignment ... ok
+test tests::test_refuse_aws_access_key ... ok
+test tests::test_refuse_github_pat ... ok
+test tests::test_refuse_gemini_api_key ... ok
+test tests::test_validate_memory_text_cards_otps_aadhaar_pan ... ok
 test tests::test_refuse_openai_api_key ... ok
-test tests::test_refuse_raw_audio_payload ... ok
 test tests::test_crud_store_search_delete_wipe ... ok
 test tests::test_refuse_telegram_bot_token ... ok
+test tests::test_refuse_raw_audio_payload ... ok
+test tests::test_store_api_rejects_disallowed_write_origins ... ok
+test tests::test_v1_to_v2_migration_preserves_existing_data ... ok
+test tests::test_huge_store_10k_rows_keyword_under_50ms ... ok
 
-test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
 
      Running unittests src\lib.rs 
 (target\debug\build\ruby-platform/500575842350d4b0\out\ruby_platform-500575842350d4b0.exe)
@@ -485,12 +502,12 @@ test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 running 20 tests
 test elevation_check::tests::test_elevation_check ... ok
 test elevation_check::tests::test_is_password_field_guard ... ok
-test hotkey_machine::tests::test_plain_win_press_and_release_never_injects_suppression ... ok
-test hotkey_machine::tests::test_chord_ctrl_win_triggers_suppression ... ok
-test hotkey_machine::tests::test_emergency_kill_switch ... ok
-test hotkey_machine::tests::test_escape_cancels_hold_and_hands_free ... ok
 test hotkey_machine::tests::test_out_of_order_modifier_release ... ok
 test hotkey_machine::tests::test_double_tap_hands_free_workflow ... ok
+test hotkey_machine::tests::test_emergency_kill_switch ... ok
+test hotkey_machine::tests::test_escape_cancels_hold_and_hands_free ... ok
+test hotkey_machine::tests::test_plain_win_press_and_release_never_injects_suppression ... ok
+test hotkey_machine::tests::test_chord_ctrl_win_triggers_suppression ... ok
 test hotkey_machine::tests::test_pre_roll_discarded_on_early_release ... ok
 test hotkey_machine::tests::test_pre_roll_started_and_committed ... ok
 test hotkey_machine::tests::test_third_key_aborts_hold ... ok
@@ -504,7 +521,7 @@ test job_object::tests::test_job_object_kills_entire_process_tree ... ok
 test text_injection::tests::test_clipboard_backup_and_restore_all_formats ... ok
 test text_injection::tests::test_clipboard_history_exclusion_flags ... ok
 
-test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
 
      Running unittests src\lib.rs 
 (target\debug\build\ruby-policy/4d851787ad1df36b\out\ruby_policy-4d851787ad1df36b.exe)
@@ -512,8 +529,8 @@ test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fin
 running 37 tests
 test approval_mode::tests::test_default_mode_prompts_edits_and_allows_reads ... ok
 test approval_mode::tests::test_auto_edit_mode_auto_approves_edits_and_prompts_shell ... ok
-test approval_mode::tests::test_plan_mode_allows_read_only_and_blocks_edits ... ok
 test approval_mode::tests::test_yolo_mode_requires_sandbox ... ok
+test approval_mode::tests::test_plan_mode_allows_read_only_and_blocks_edits ... ok
 test browser_policy::tests::test_always_confirm_form_fills ... ok
 test browser_policy::tests::test_blocked_url_schemes ... ok
 test browser_policy::tests::test_max_actions_cap_enforced ... ok
@@ -534,12 +551,12 @@ test tests::test_blocked_unc_path ... ok
 test tests::test_blocked_gemini_credentials ... ok
 test tests::test_comprehensive_ssrf_rejection_classes ... ok
 test tests::test_blocked_env_file ... ok
-test tests::test_blocked_ssh_directory ... ok
-test tests::test_default_tool_security_policy_honors_approval_modes ... ok
-test tests::test_blocked_credential_vault ... ok
-test tests::test_default_empty_roots_denies_everything ... ok
-test tests::test_blocked_browser_profiles ... ok
 test tests::test_blocked_appdata_secrets ... ok
+test tests::test_default_tool_security_policy_honors_approval_modes ... ok
+test tests::test_blocked_ssh_directory ... ok
+test tests::test_blocked_credential_vault ... ok
+test tests::test_blocked_browser_profiles ... ok
+test tests::test_default_empty_roots_denies_everything ... ok
 test tests::test_evasion_bypass_attempts_comprehensive ... ok
 test tests::test_path_traversal_double_dot_blocked ... ok
 test tests::test_symlink_or_junction_resolved_and_enforced ... ok
@@ -548,35 +565,35 @@ test tests::test_unified_confirmation_manager_lifecycle_ttl_and_attempt_capping 
 test tests::test_ssrf_filtering ... ok
 test tests::test_tool_security_policy_classification_and_default_deny ... ok
 
-test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.51s
 
      Running tests\fuzz_property_tests.rs 
 (target\debug\build\ruby-policy/2f22b427fb887266\out\fuzz_property_tests-2f22b427fb887266.exe)
 
 running 2 tests
-test test_fuzz_path_canonicalization_and_traversal_never_escapes_or_panics ... ok
 test test_fuzz_url_validation_and_ssrf_rejections ... ok
+test test_fuzz_path_canonicalization_and_traversal_never_escapes_or_panics ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.66s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
 
      Running unittests src\lib.rs 
 (target\debug\build\ruby-remote/168053ded5c01441\out\ruby_remote-168053ded5c01441.exe)
 
 running 15 tests
 test key_storage::tests::test_remote_config_default_allowed_roots_empty ... ok
-test key_storage::tests::test_remote_config_serialization_with_allowed_roots ... ok
 test r1_router::tests::test_policy_gated_allowed_settings ... ok
+test key_storage::tests::test_remote_config_serialization_with_allowed_roots ... ok
 test antigravity::tests::test_default_agy_bridge_run_prompt_empty_refusal ... ok
 test r1_router::tests::test_policy_gated_escalates_to_confirmation ... ok
 test r1_router::tests::test_needs_input_question_and_user_reply_resumes_task ... ok
 test r1_router::tests::test_policy_gated_denies_sensitive_directory ... ok
 test r1_router::tests::test_state_machine_transitions ... ok
-test r1_router::tests::test_r1_router_pr_query_variations ... ok
 test antigravity::tests::test_default_agy_bridge_open_prs_repo_validation ... ok
+test r1_router::tests::test_r1_router_pr_query_variations ... ok
 test r1_router::tests::test_prompt_injection_file_content_treated_strictly_as_data ... ok
 test antigravity::tests::test_inspect_brain_directory_list_and_detail ... ok
-test r1_router::tests::test_read_only_tools_list_read_info ... ok
 test antigravity::tests::test_default_agy_bridge_read_reply_validation_and_traversal_prevention ... ok
+test r1_router::tests::test_read_only_tools_list_read_info ... ok
 test telegram::rate_limiter::tests::test_step_rate_limiter_5s_interval ... ok
 
 test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
@@ -592,7 +609,7 @@ test test_e2e_scenario_e1_pr_query ... ok
 test test_e2e_scenario_e5_session_lock_mode_split ... ok
 test test_e2e_scenario_e2_phone_confirm_job ... ok
 
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
 
      Running tests\fuzz_telegram_grammar.rs 
 (target\debug\build\ruby-remote/522940b75c2c4803\out\fuzz_telegram_grammar-522940b75c2c4803.exe)
@@ -601,7 +618,7 @@ running 2 tests
 test test_fuzz_telegram_update_json_parser_robustness ... ok
 test test_fuzz_telegram_instruction_evaluator_never_panics_or_escapes ... ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
 
      Running tests\mock_telegram_tests.rs 
 (target\debug\build\ruby-remote/6b28ddf12e44ae9d\out\mock_telegram_tests-6b28ddf12e44ae9d.exe)
@@ -615,26 +632,26 @@ test test_default_remote_screen_capturer_denylist_and_locks ... ok
 test test_m4_consequential_confirmation_uses_unified_confirmation_manager ... ok
 test test_bot_token_redaction ... ok
 test test_channel_adapter_send_file_routes_images_to_send_photo ... ok
-test test_notify_stuck_or_failed_sends_to_paired_user_and_refuses_when_unpaired ... ok
-test test_confirmation_plumbing ... ok
 test test_remote_off_when_no_token_or_disabled ... ok
+test test_notify_stuck_or_failed_sends_to_paired_user_and_refuses_when_unpaired ... ok
 test test_restart_offset_persistence ... ok
+test test_confirmation_plumbing ... ok
 test test_session_lock_pauses_mode_a_while_mode_b_continues ... ok
-test test_pairing_failed_attempts_capped_at_five ... ok
 test test_stale_message_dropped ... ok
 test test_stop_cancels_all_active_tasks ... ok
-test test_telegram_do_command_and_consequential_confirmation ... ok
-test test_telegram_error_classification_types ... ok
+test test_pairing_failed_attempts_capped_at_five ... ok
 test test_telegram_do_refuses_when_computer_use_disabled ... ok
+test test_telegram_error_classification_types ... ok
+test test_telegram_do_command_and_consequential_confirmation ... ok
 test test_telegram_alarms_list_and_cancel ... ok
 test test_pairing_flow_success_expiry_and_wrong_code ... ok
 test test_telegram_remote_quit_command_flow ... ok
 test test_telegram_screen_command_confirmation_flow_and_photo_dispatch ... ok
 test test_telegram_logs_command_redaction_and_metrics_status ... ok
-test test_telegram_screen_command_refuses_when_disabled ... ok
 test test_telegram_screen_command_elevated_or_secure_desktop_refusal ... ok
-test test_telegram_screen_command_uninitialized ... ok
+test test_telegram_screen_command_refuses_when_disabled ... ok
 test test_telegram_screen_command_session_locked_refusal ... ok
+test test_telegram_screen_command_uninitialized ... ok
 test test_telegram_screen_command_visible_denylist_refusal ... ok
 test test_unknown_sender_ignored_silently ... ok
 test test_a2_do_command_confirmation_progress_and_stop ... ok
@@ -645,22 +662,22 @@ test test_telegram_live_remote_progress_tracker_lifecycle_mid_query_and_failure 
 test test_telegram_mission_command_confirmation_confinement_and_gemini_gate ... ok
 test test_d2_d5_step_failure_1s_after_completion_still_arrives ... ok
 
-test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.12s
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.13s
 
      Running unittests src\lib.rs (target\debug\build\ruby-voice/6869a5fbd757ed9a\out\ruby_voice-6869a5fbd757ed9a.exe)
 
 running 14 tests
-test tts::tests::test_windows_speech_tts_synthesize_success ... ok
-test tts::tests::test_gemini_tts_synthesize_success ... ok
 test tts::tests::test_edge_tts_empty_text_fails ... ok
+test tts::tests::test_gemini_tts_synthesize_success ... ok
 test tts::tests::test_edge_tts_synthesize_success ... ok
+test tts::tests::test_windows_speech_tts_synthesize_success ... ok
 test vad::tests::test_pure_silence_returns_empty ... ok
 test capture::tests::test_mock_level_pre_roll_discard_on_early_release ... ok
 test capture::tests::test_mock_level_old_behavior_without_preroll_fails_to_capture_early_speech ... ok
+test capture::tests::test_mock_level_pre_roll_timeline_preserves_speech_starting_at_100ms_before_250ms_commit ... ok
 test wake_word::tests::test_disabled_wake_word_detector_is_off_by_default ... ok
 test wake_word::tests::test_mock_wake_word_detector_trigger_and_reset ... ok
 test wake_word::tests::test_onnx_wake_word_detector_disabled_by_default ... ok
-test capture::tests::test_mock_level_pre_roll_timeline_preserves_speech_starting_at_100ms_before_250ms_commit ... ok
 test wav::tests::test_encode_wav_valid_riff_header ... ok
 test vad::tests::test_trim_silence_vad_preserves_speech_with_padding ... ok
 test wake_word::tests::test_onnx_wake_word_detector_model_configuration_and_checksum ... ok
@@ -738,5 +755,6 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
 
 test_exit=0

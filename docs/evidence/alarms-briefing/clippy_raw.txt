@@ -1,8 +1,15 @@
-﻿cargo :     Checking ruby-desktop v0.1.0 (D:\projects\ruby-agent\crates\ruby-desktop)
-At line:1 char:276
-+ ... mt_raw.txt; cargo clippy --workspace --all-targets -- -D warnings 2>& ...
+﻿cargo :     Checking ruby-gemini v0.1.0 (D:\projects\ruby-agent\crates\ruby-gemini)
+At line:1 char:247
++ ... lippyOut = (cargo clippy --workspace --all-targets -- -D warnings 2>& ...
 +                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : NotSpecified: (    Checking ru...s\ruby-desktop):String) [], RemoteException
+    + CategoryInfo          : NotSpecified: (    Checking ru...es\ruby-gemini):String) [], RemoteException
     + FullyQualifiedErrorId : NativeCommandError
  
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.07s
+    Checking ruby-actions v0.1.0 (D:\projects\ruby-agent\crates\ruby-actions)
+    Checking ruby-dictation v0.1.0 (D:\projects\ruby-agent\crates\ruby-dictation)
+    Checking ruby-core v0.1.0 (D:\projects\ruby-agent\crates\ruby-core)
+    Checking ruby-remote v0.1.0 (D:\projects\ruby-agent\crates\ruby-remote)
+    Checking ruby-desktop v0.1.0 (D:\projects\ruby-agent\crates\ruby-desktop)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 05s
+
+clippy_exit=0

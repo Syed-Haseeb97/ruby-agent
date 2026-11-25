@@ -1,5 +1,5 @@
 ﻿{
-    "timestamp_utc":  "2026-11-25T09:39:59.0331524Z",
+    "timestamp_utc":  "2026-11-25T19:30:07.2809530Z",
     "host_cpu":  "Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz",
     "logical_cores":  8,
     "targets":  {
@@ -15,7 +15,7 @@
                      "idle_ram_mb":  null,
                      "orb_gpu_cpu_per_frame":  "UNVERIFIED-ON-DEVICE (ruby-desktop not running)",
                      "startup_to_orb_ms":  "UNVERIFIED-ON-DEVICE (requires live Tauri launch)",
-                     "mock_dictation_suite_ms":  29696.2,
-                     "console_vitest_render_ms":  8900.8
+                     "mock_dictation_suite_ms":  48957.9,
+                     "console_vitest_render_ms":  96799.2
                  }
 }

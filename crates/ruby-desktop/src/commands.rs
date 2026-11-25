@@ -2785,12 +2785,13 @@ pub fn add_memory_full_cmd(
 ) -> Result<i64, String> {
     let id = state
         .sqlite_store
-        .add_memory_full(
+        .add_memory_with_origin(
             &text,
             kind,
             ruby_memory::MemorySource::UserSaid,
             pinned.unwrap_or(false),
             None,
+            ruby_memory::WriteOrigin::ExplicitUserCommand,
         )
         .map_err(|e| e.to_string())?;
     ruby_core::memory_manager::log_memory_event(&state.logger, "manual_add", &[id], 1, 0);
@@ -3016,12 +3017,13 @@ pub fn apply_memories_import_cmd(
         }
         if state
             .sqlite_store
-            .add_memory_full(
+            .add_memory_with_origin(
                 &m.text,
                 m.kind,
                 ruby_memory::MemorySource::Imported,
                 m.pinned,
                 None,
+                ruby_memory::WriteOrigin::ExplicitUserCommand,
             )
             .is_ok()
         {
@@ -5137,7 +5139,7 @@ mod voice_live_tests {
         let cur_w = ruby_core::watchers::WatcherConfig::default();
 
         // Rejects secret-containing JSON
-        let fake_val = ["AIza", "SyD-123456789012345678901234567890"].concat();
+        let fake_val = "AIzaSyD-123456789012345678901234567890";
         let bad = format!(r#"{{"schema_version":1,"api_key":"{fake_val}"}}"#);
         assert!(validate_and_diff_settings_import(&bad, &cur_app, &cur_w).is_err());
 

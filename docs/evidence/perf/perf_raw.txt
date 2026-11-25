@@ -1,8 +1,8 @@
-﻿Ruby Performance Measurement Log (2026-11-25T15:10:01.2138742+05:30)
+﻿Ruby Performance Measurement Log (2026-11-26T01:00:09.5828257+05:30)
 Host CPU: Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz (8 cores)
 Live ruby-desktop process detected: False
 Idle CPU %: UNVERIFIED-ON-DEVICE (target < 2%)
 Idle RAM MB: UNVERIFIED-ON-DEVICE (target < 250 MB)
 Orb FPS Caps: 12 fps idle / 30 fps active / paused when hidden or session locked
-Mock dictation test suite duration: 29696.2 ms
-Console Vitest render suite duration: 8900.8 ms
+Mock dictation test suite duration: 48957.9 ms
+Console Vitest render suite duration: 96799.2 ms

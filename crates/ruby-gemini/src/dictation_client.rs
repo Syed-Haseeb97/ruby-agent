@@ -313,10 +313,16 @@ pub fn sanity_check_transcription(text: &str, audio_duration_secs: f64) -> Resul
         return Ok(String::new());
     }
 
-    // 1. Word-count bound: typical speech ≤ 4 words/sec; allow 6 words/sec with margin.
-    //    Minimum floor: 20 words to avoid false rejects on very short audio.
+    // 1. Word-count bound: typical speech ≤ 4 words/sec.
+    //    Use a tighter per-second bound (4.5 w/s, min 3 words) for short audio (≤ 2.5s)
+    //    so a 10-15 word conversational answer cannot slip past a 20-word floor;
+    //    allow up to 6.0 words/sec for longer clips.
     let word_count = text.split_whitespace().count();
-    let max_words = ((audio_duration_secs * 6.0).ceil() as usize).max(20);
+    let max_words = if audio_duration_secs <= 2.5 {
+        ((audio_duration_secs.max(0.0) * 4.5).ceil() as usize).max(5)
+    } else {
+        (audio_duration_secs * 6.0).ceil() as usize
+    };
     if word_count > max_words {
         return Err(format!(
             "output_too_long: {} words for {:.1}s audio (max {})",
@@ -2357,6 +2363,16 @@ mod tests {
             err.contains("model_preamble_detected"),
             "unexpected err: {err}"
         );
+
+        // 5. Short-audio 10-15 word conversational answer to a spoken question (no 20-word floor loophole)
+        let short_answer_12 = "The weather in Tamil Nadu today is sunny and thirty four degrees.";
+        let err = sanity_check_transcription(short_answer_12, 1.8).unwrap_err();
+        assert!(err.contains("output_too_long"), "unexpected err: {err}");
+
+        let short_answer_15 =
+            "In Tamil Nadu it is currently warm and partly cloudy with light coastal winds.";
+        let err = sanity_check_transcription(short_answer_15, 2.5).unwrap_err();
+        assert!(err.contains("output_too_long"), "unexpected err: {err}");
     }
 
     #[test]

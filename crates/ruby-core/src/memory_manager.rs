@@ -40,25 +40,8 @@ impl Default for MemorySettings {
     }
 }
 
-/// Part F1: Strict write-origin guard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WriteOrigin {
-    ExplicitUserCommand,
-    AcceptedProposal,
-    ChatSummary,
-    ExternalEmail,
-    WebPage,
-    ToolOutput,
-    OtherTelegramSender,
-    ModelGenerated,
-}
-
-pub fn is_allowed_memory_write(origin: WriteOrigin) -> bool {
-    matches!(
-        origin,
-        WriteOrigin::ExplicitUserCommand | WriteOrigin::AcceptedProposal | WriteOrigin::ChatSummary
-    )
-}
+/// Part F1: Strict write-origin guard (re-exported from `ruby_memory`).
+pub use ruby_memory::{is_allowed_memory_write, WriteOrigin};
 
 /// Part F3: Never log memory text — log IDs, counts, and timings only.
 pub fn log_memory_event(
@@ -119,7 +102,11 @@ pub async fn extract_and_propose_from_user_message(
     }
 
     let day_start = (now_utc - Duration::hours(24)).to_rfc3339();
-    if store.count_proposals_since(&day_start).unwrap_or(0) >= settings.max_proposals_per_day {
+    let existing_today = store.count_proposals_since(&day_start).unwrap_or(0);
+    let remaining_today = settings
+        .max_proposals_per_day
+        .saturating_sub(existing_today);
+    if remaining_today == 0 {
         return Ok(Vec::new());
     }
 
@@ -150,7 +137,7 @@ pub async fn extract_and_propose_from_user_message(
 
     let existing = store.get_recent_memories(100).unwrap_or_default();
     let mut created = Vec::new();
-    for cand in parsed.into_iter().take(2) {
+    for cand in parsed.into_iter().take(2.min(remaining_today)) {
         let c_text = cand.text.trim();
         if c_text.is_empty() || validate_memory_text(c_text).is_err() {
             continue;
@@ -445,7 +432,7 @@ pub async fn hybrid_recall_memories(
         .into_values()
         .map(|(m, mut s)| {
             if m.pinned {
-                s += 0.5;
+                s += 0.75;
             }
             if m.use_count > 0 {
                 s += (m.use_count.min(10) as f32) * 0.02;
@@ -517,12 +504,13 @@ pub async fn generate_and_store_session_summary(
         return Ok(None);
     }
     let id = store
-        .add_memory_full(
+        .add_memory_with_origin(
             &summary_text,
             MemoryKind::Other,
             MemorySource::ChatSummary,
             false,
             None,
+            WriteOrigin::ChatSummary,
         )
         .map_err(|e| e.to_string())?;
 
@@ -721,9 +709,220 @@ mod tests {
     fn test_memory_privacy_log_never_contains_memory_text() {
         let dir = tempdir().unwrap();
         let logger = RedactedJsonLogger::new(dir.path().to_path_buf());
-        log_memory_event(&logger, "recall", &[42, 99], 2, 12);
+        let store = SqliteMemoryStore::open_in_memory().unwrap();
+        let sensitive_text = "Private journal note: telescope-alpha-99 is my secret birthday wish";
+        let id = store
+            .add_memory_with_origin(
+                sensitive_text,
+                MemoryKind::Fact,
+                MemorySource::UserSaid,
+                false,
+                None,
+                WriteOrigin::ExplicitUserCommand,
+            )
+            .unwrap();
+        log_memory_event(&logger, "recall", &[id], 1, 12);
         let content = std::fs::read_to_string(logger.current_log_path()).unwrap();
-        assert!(content.contains("ids=[42, 99]"));
-        assert!(content.contains("count=2"));
+        assert!(content.contains(&format!("ids=[{id}]")));
+        assert!(content.contains("count=1"));
+        assert!(!content.contains("telescope-alpha-99"));
+        assert!(!content.contains("Private journal note"));
+    }
+
+    #[tokio::test]
+    async fn test_hybrid_recall_item_cap_5() {
+        let store = SqliteMemoryStore::open_in_memory().unwrap();
+        for i in 0..8 {
+            store
+                .add_memory_with_origin(
+                    &format!("Rust workspace milestone note {i}"),
+                    MemoryKind::Project,
+                    MemorySource::UserSaid,
+                    false,
+                    None,
+                    WriteOrigin::ExplicitUserCommand,
+                )
+                .unwrap();
+        }
+        let hits = hybrid_recall_memories(&store, None, "Rust workspace milestone", 10, 2000).await;
+        assert_eq!(
+            hits.len(),
+            5,
+            "recall must cap at 5 items even when max_items=10"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_hybrid_recall_char_budget_cutoff() {
+        let store = SqliteMemoryStore::open_in_memory().unwrap();
+        // token_budget=50 => char_budget = (50*4).max(160) = 200 chars.
+        // Each memory text is ~85 chars (+48 overhead = ~133 chars), so only 1 fits in 200 chars.
+        for i in 0..4 {
+            let text = format!(
+                "Workspace benchmark architecture detail number {i} for memory budget verification"
+            );
+            store
+                .add_memory_with_origin(
+                    &text,
+                    MemoryKind::Fact,
+                    MemorySource::UserSaid,
+                    false,
+                    None,
+                    WriteOrigin::ExplicitUserCommand,
+                )
+                .unwrap();
+        }
+        let hits =
+            hybrid_recall_memories(&store, None, "Workspace benchmark architecture", 5, 50).await;
+        assert_eq!(
+            hits.len(),
+            1,
+            "char budget must cut off before exceeding 200 chars"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_hybrid_recall_pin_and_recency_ordering() {
+        let store = SqliteMemoryStore::open_in_memory().unwrap();
+        let unpinned_id = store
+            .add_memory_with_origin(
+                "Coffee preference: black Americano",
+                MemoryKind::Preference,
+                MemorySource::UserSaid,
+                false,
+                None,
+                WriteOrigin::ExplicitUserCommand,
+            )
+            .unwrap();
+        let pinned_id = store
+            .add_memory_with_origin(
+                "Coffee preference: iced espresso",
+                MemoryKind::Preference,
+                MemorySource::UserSaid,
+                true,
+                None,
+                WriteOrigin::ExplicitUserCommand,
+            )
+            .unwrap();
+        let hits = hybrid_recall_memories(&store, None, "Coffee preference", 5, 400).await;
+        assert_eq!(hits.len(), 2);
+        assert_eq!(
+            hits[0].id, pinned_id,
+            "pinned memory must rank above unpinned"
+        );
+        assert_eq!(hits[1].id, unpinned_id);
+
+        // Now boost unpinned's use_count and verify it scores higher than an unused unpinned peer
+        let unused_id = store
+            .add_memory_with_origin(
+                "Coffee preference: cold brew",
+                MemoryKind::Preference,
+                MemorySource::UserSaid,
+                false,
+                None,
+                WriteOrigin::ExplicitUserCommand,
+            )
+            .unwrap();
+        store
+            .mark_memories_used(&[unpinned_id, unpinned_id, unpinned_id])
+            .unwrap();
+        let hits2 = hybrid_recall_memories(&store, None, "Coffee preference", 5, 400).await;
+        let pos_used = hits2.iter().position(|m| m.id == unpinned_id).unwrap();
+        let pos_unused = hits2.iter().position(|m| m.id == unused_id).unwrap();
+        assert!(
+            pos_used < pos_unused,
+            "used memory should rank above unused peer"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_daily_proposal_cap_5() {
+        let store = SqliteMemoryStore::open_in_memory().unwrap();
+        let settings = MemorySettings {
+            max_proposals_per_day: 5,
+            ..Default::default()
+        };
+        let now = Utc::now();
+
+        for round in 0..3 {
+            let client = FakeChat {
+                reply: format!(
+                    r#"[{{"text": "User hobby item {round}a", "kind": "fact"}}, {{"text": "User hobby item {round}b", "kind": "fact"}}]"#
+                ),
+            };
+            let _ = extract_and_propose_from_user_message(
+                &format!("I enjoy hobby item {round}a and {round}b every week"),
+                &client,
+                &store,
+                &settings,
+                now,
+            )
+            .await
+            .unwrap();
+        }
+        // After 3 rounds of 2 proposals (6 > 5), the 3rd round was blocked or capped at 5
+        let pending = store
+            .list_pending_proposals(&(now - Duration::hours(1)).to_rfc3339())
+            .unwrap();
+        assert!(
+            pending.len() <= 5,
+            "daily proposal count must not exceed 5, got {}",
+            pending.len()
+        );
+
+        // Subsequent call on the same day must produce 0 proposals
+        let client_extra = FakeChat {
+            reply: r#"[{"text": "Extra seventh proposal", "kind": "fact"}]"#.to_string(),
+        };
+        let extra = extract_and_propose_from_user_message(
+            "I also like extra seventh proposal",
+            &client_extra,
+            &store,
+            &settings,
+            now,
+        )
+        .await
+        .unwrap();
+        assert!(
+            extra.is_empty(),
+            "must not create proposals once daily cap of 5 is reached"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_90_day_summary_retention_rollup() {
+        let store = SqliteMemoryStore::open_in_memory().unwrap();
+        let now = Utc::now();
+        let summary_id = store
+            .add_memory_with_origin(
+                "Session summary (recent): discussed memory tests",
+                MemoryKind::Other,
+                MemorySource::ChatSummary,
+                false,
+                None,
+                WriteOrigin::ChatSummary,
+            )
+            .unwrap();
+
+        // A summary created today must be retained under the 90-day cutoff
+        let retention_cutoff_90d = (now - Duration::days(90)).to_rfc3339();
+        assert_eq!(
+            store.rollup_old_summaries(&retention_cutoff_90d).unwrap(),
+            0
+        );
+
+        // Once the 90-day retention window has elapsed (simulated 91 days later), it rolls up
+        let simulated_91d_later_cutoff = (now + Duration::days(1)).to_rfc3339();
+        let rolled = store
+            .rollup_old_summaries(&simulated_91d_later_cutoff)
+            .unwrap();
+        assert_eq!(rolled, 1);
+
+        let active_summaries = store
+            .list_memories_filtered(None, Some(MemorySource::ChatSummary), false, false, 20)
+            .unwrap();
+        assert_eq!(active_summaries.len(), 1);
+        assert!(active_summaries[0].text.starts_with("Monthly digest"));
+        assert_ne!(active_summaries[0].id, summary_id);
     }
 }
