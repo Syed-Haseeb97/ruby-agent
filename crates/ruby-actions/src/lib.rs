@@ -53,6 +53,17 @@ pub trait ActionExecutor: Send + Sync {
     async fn execute(&self, action: LocalAction) -> Result<String, ActionError>;
 }
 
+pub type ReminderSchedulerFn =
+    std::sync::Arc<dyn Fn(u64, &str) -> Result<String, String> + Send + Sync>;
+
+static REMINDER_SCHEDULER_HOOK: std::sync::OnceLock<ReminderSchedulerFn> =
+    std::sync::OnceLock::new();
+
+/// Registers the real backend scheduler callback used by `LocalAction::SetReminder`.
+pub fn register_reminder_scheduler(hook: ReminderSchedulerFn) {
+    let _ = REMINDER_SCHEDULER_HOOK.set(hook);
+}
+
 pub struct AllowlistedActionExecutor;
 
 impl AllowlistedActionExecutor {
@@ -286,7 +297,14 @@ impl ActionExecutor for AllowlistedActionExecutor {
                         "Reminder message exceeds 500 character limit".to_string(),
                     ));
                 }
-                Ok(format!("Reminder set for {seconds}s: '{message}'"))
+                if let Some(hook) = REMINDER_SCHEDULER_HOOK.get() {
+                    hook(seconds, &message).map_err(ActionError::Failed)
+                } else {
+                    Err(ActionError::Failed(
+                        "Alarm scheduler not initialized; cannot schedule real reminder"
+                            .to_string(),
+                    ))
+                }
             }
 
             LocalAction::SetWindowsStartup { enable } => {

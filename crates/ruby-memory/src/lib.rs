@@ -274,9 +274,299 @@ impl SqliteMemoryStore {
             CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
                 INSERT INTO memories_fts(memories_fts, rowid, text) VALUES('delete', old.id, old.text);
                 INSERT INTO memories_fts(rowid, text) VALUES (new.id, new.text);
-            END;",
+            END;
+            CREATE TABLE IF NOT EXISTS alarms (
+                id TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                fire_at_utc TEXT NOT NULL,
+                repeat_rule TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS todos (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                due_date TEXT,
+                completed INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS briefing_rules (
+                id TEXT PRIMARY KEY,
+                pattern TEXT NOT NULL,
+                target_importance TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS briefing_cache (
+                id TEXT PRIMARY KEY,
+                generated_at_utc TEXT NOT NULL,
+                report_json TEXT NOT NULL
+            );",
         )?;
         Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AlarmRepeatRule {
+    Once,
+    Daily,
+    Weekdays,
+}
+
+impl AlarmRepeatRule {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Once => "once",
+            Self::Daily => "daily",
+            Self::Weekdays => "weekdays",
+        }
+    }
+
+    pub fn parse_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "daily" => Self::Daily,
+            "weekdays" => Self::Weekdays,
+            _ => Self::Once,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AlarmStatus {
+    Scheduled,
+    Ringing,
+    Snoozed,
+    Dismissed,
+    Missed,
+    Cancelled,
+}
+
+impl AlarmStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Scheduled => "scheduled",
+            Self::Ringing => "ringing",
+            Self::Snoozed => "snoozed",
+            Self::Dismissed => "dismissed",
+            Self::Missed => "missed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn parse_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "ringing" => Self::Ringing,
+            "snoozed" => Self::Snoozed,
+            "dismissed" => Self::Dismissed,
+            "missed" => Self::Missed,
+            "cancelled" => Self::Cancelled,
+            _ => Self::Scheduled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AlarmRecord {
+    pub id: String,
+    pub label: String,
+    pub fire_at_utc: String,
+    pub repeat_rule: AlarmRepeatRule,
+    pub status: AlarmStatus,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TodoRecord {
+    pub id: String,
+    pub title: String,
+    pub due_date: Option<String>,
+    pub completed: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BriefingRuleRecord {
+    pub id: String,
+    pub pattern: String,
+    pub target_importance: String,
+    pub created_at: String,
+}
+
+impl SqliteMemoryStore {
+    pub fn insert_alarm(&self, alarm: &AlarmRecord) -> Result<(), MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO alarms (id, label, fire_at_utc, repeat_rule, status, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                alarm.id,
+                alarm.label,
+                alarm.fire_at_utc,
+                alarm.repeat_rule.as_str(),
+                alarm.status.as_str(),
+                alarm.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_alarms(&self) -> Result<Vec<AlarmRecord>, MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, label, fire_at_utc, repeat_rule, status, created_at FROM alarms ORDER BY fire_at_utc ASC",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(AlarmRecord {
+                    id: row.get(0)?,
+                    label: row.get(1)?,
+                    fire_at_utc: row.get(2)?,
+                    repeat_rule: AlarmRepeatRule::parse_str(&row.get::<_, String>(3)?),
+                    status: AlarmStatus::parse_str(&row.get::<_, String>(4)?),
+                    created_at: row.get(5)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn update_alarm_status(&self, id: &str, status: AlarmStatus) -> Result<bool, MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        let rows = conn.execute(
+            "UPDATE alarms SET status = ?1 WHERE id = ?2",
+            params![status.as_str(), id],
+        )?;
+        Ok(rows > 0)
+    }
+
+    pub fn update_alarm_schedule(
+        &self,
+        id: &str,
+        fire_at_utc: &str,
+        status: AlarmStatus,
+    ) -> Result<bool, MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        let rows = conn.execute(
+            "UPDATE alarms SET fire_at_utc = ?1, status = ?2 WHERE id = ?3",
+            params![fire_at_utc, status.as_str(), id],
+        )?;
+        Ok(rows > 0)
+    }
+
+    pub fn cancel_all_alarms(&self) -> Result<usize, MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        let rows = conn.execute(
+            "UPDATE alarms SET status = 'cancelled' WHERE status IN ('scheduled', 'snoozed', 'ringing')",
+            [],
+        )?;
+        Ok(rows)
+    }
+
+    pub fn add_todo(&self, todo: &TodoRecord) -> Result<(), MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO todos (id, title, due_date, completed, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                todo.id,
+                todo.title,
+                todo.due_date,
+                if todo.completed { 1 } else { 0 },
+                todo.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_todos(&self) -> Result<Vec<TodoRecord>, MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, title, due_date, completed, created_at FROM todos ORDER BY created_at DESC",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(TodoRecord {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    due_date: row.get(2)?,
+                    completed: row.get::<_, i64>(3)? != 0,
+                    created_at: row.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn complete_todo(&self, id: &str, completed: bool) -> Result<bool, MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        let rows = conn.execute(
+            "UPDATE todos SET completed = ?1 WHERE id = ?2",
+            params![if completed { 1 } else { 0 }, id],
+        )?;
+        Ok(rows > 0)
+    }
+
+    pub fn delete_todo(&self, id: &str) -> Result<bool, MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        let rows = conn.execute("DELETE FROM todos WHERE id = ?1", params![id])?;
+        Ok(rows > 0)
+    }
+
+    pub fn add_briefing_rule(&self, rule: &BriefingRuleRecord) -> Result<(), MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO briefing_rules (id, pattern, target_importance, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![rule.id, rule.pattern, rule.target_importance, rule.created_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_briefing_rules(&self) -> Result<Vec<BriefingRuleRecord>, MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, pattern, target_importance, created_at FROM briefing_rules ORDER BY created_at DESC",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(BriefingRuleRecord {
+                    id: row.get(0)?,
+                    pattern: row.get(1)?,
+                    target_importance: row.get(2)?,
+                    created_at: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn delete_briefing_rule(&self, id: &str) -> Result<bool, MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        let rows = conn.execute("DELETE FROM briefing_rules WHERE id = ?1", params![id])?;
+        Ok(rows > 0)
+    }
+
+    pub fn save_briefing_cache(
+        &self,
+        key: &str,
+        generated_at_utc: &str,
+        report_json: &str,
+    ) -> Result<(), MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO briefing_cache (id, generated_at_utc, report_json) VALUES (?1, ?2, ?3)",
+            params![key, generated_at_utc, report_json],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_briefing_cache(&self, key: &str) -> Result<Option<(String, String)>, MemoryError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT generated_at_utc, report_json FROM briefing_cache WHERE id = ?1")?;
+        let mut rows = stmt.query(params![key])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some((row.get(0)?, row.get(1)?)))
+        } else {
+            Ok(None)
+        }
     }
 }
 
@@ -387,6 +677,15 @@ pub fn set_secret(key_name: &str, secret_value: &str) -> Result<(), String> {
         .set_password(secret_value.trim())
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Deletes a secret from Windows Credential Manager.
+pub fn delete_secret(key_name: &str) -> Result<(), String> {
+    let entry = Entry::new(KEYRING_SERVICE, key_name).map_err(|e| e.to_string())?;
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 #[cfg(test)]

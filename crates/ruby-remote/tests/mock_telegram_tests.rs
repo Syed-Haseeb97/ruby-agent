@@ -2685,3 +2685,77 @@ async fn test_d4_do_command_removed_from_help_and_replies_not_available() {
         "not available remotely yet"
     );
 }
+
+#[tokio::test]
+async fn test_telegram_alarms_list_and_cancel() {
+    let mock = MockTelegramServer::start().await;
+    let temp_dir = tempfile::tempdir().unwrap();
+    let audit_file = temp_dir.path().join("audit.log");
+    let client = Arc::new(TelegramClient::with_base_url(
+        "MOCK_BOT_TOKEN".to_string(),
+        mock.base_url.clone(),
+    ));
+    let config = Arc::new(Mutex::new(RemoteConfig {
+        enabled: true,
+        paired_user_id: Some(777),
+        allowed_roots: vec![],
+        ..Default::default()
+    }));
+    let adapter = TelegramAdapter::with_components(
+        client,
+        config,
+        PairingManager::new(),
+        TaskManager::new(),
+        ConfirmationManager::new(),
+        AuditLogger::new(audit_file),
+    );
+
+    let store = Arc::new(ruby_memory::SqliteMemoryStore::open_in_memory().unwrap());
+    let sched = Arc::new(ruby_core::alarms::SharedScheduler::new(
+        store,
+        Arc::new(ruby_core::alarms::SystemClock),
+        ruby_core::alarms::ist_offset_secs(),
+    ));
+    let (rec, _) = sched
+        .schedule_alarm(
+            "Drink water",
+            chrono::Utc::now() + chrono::Duration::minutes(30),
+            ruby_memory::AlarmRepeatRule::Once,
+        )
+        .unwrap();
+    adapter.set_alarm_scheduler(sched.clone());
+
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    adapter
+        .process_update(
+            serde_json::json!({
+                "update_id": 200,
+                "message": { "message_id": 10, "from": { "id": 777 }, "chat": { "id": 777, "type": "private" }, "date": now_secs, "text": "/alarms" }
+            }),
+            now_secs,
+        )
+        .await
+        .unwrap();
+
+    adapter
+        .process_update(
+            serde_json::json!({
+                "update_id": 201,
+                "message": { "message_id": 11, "from": { "id": 777 }, "chat": { "id": 777, "type": "private" }, "date": now_secs, "text": format!("/cancel_alarm {}", rec.id) }
+            }),
+            now_secs,
+        )
+        .await
+        .unwrap();
+
+    let sent = mock.sent_messages.lock().unwrap().clone();
+    assert!(sent[0]["text"].as_str().unwrap().contains("Drink water"));
+    assert!(sent[1]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Cancelled alarm"));
+    assert!(sched.list_active_alarms().unwrap().is_empty());
+}

@@ -1,0 +1,8 @@
+﻿cargo :     Checking ruby-desktop v0.1.0 (D:\projects\ruby-agent\crates\ruby-desktop)
+At line:1 char:276
++ ... mt_raw.txt; cargo clippy --workspace --all-targets -- -D warnings 2>& ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (    Checking ru...s\ruby-desktop):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.07s

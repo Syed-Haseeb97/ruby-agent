@@ -189,6 +189,11 @@ pub async fn send_chat_message(
         );
     }
 
+    // 0b. Natural-language Alarms, Reminders, Local To-Dos & Morning Briefing
+    if let Some(reply) = try_handle_alarm_or_briefing_chat(&app, &state, trimmed).await? {
+        return Ok(reply);
+    }
+
     // 1. Tool confirmation shortcut: /yes <code>
     if let Some(code) = trimmed.strip_prefix("/yes ") {
         let code = code.trim();
@@ -1454,6 +1459,827 @@ pub async fn test_voice_pipeline(
         "steps": log_steps,
         "note": "UNVERIFIED-ON-DEVICE: audio output requires a physical speaker"
     }))
+}
+
+// ─── Part 1 & 2: Alarms, Reminders, To-Dos & Morning Briefing Commands ──────
+
+/// Shows a Windows desktop toast notification via PowerShell WinRT ToastNotificationManager.
+/// UNVERIFIED-ON-DEVICE.
+pub fn show_windows_toast(title: &str, body: &str) {
+    #[cfg(windows)]
+    {
+        let t = title.replace('\'', "''").replace('\n', " ");
+        let b = body.replace('\'', "''").replace('\n', " ");
+        let script = format!(
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
+             $template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
+             $texts = $template.GetElementsByTagName('text'); \
+             $texts.Item(0).AppendChild($template.CreateTextNode('{t}')) | Out-Null; \
+             $texts.Item(1).AppendChild($template.CreateTextNode('{b}')) | Out-Null; \
+             $toast = [Windows.UI.Notifications.ToastNotification]::new($template); \
+             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Ruby Assistant').Show($toast)"
+        );
+        std::thread::spawn(move || {
+            let _ = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+                .output();
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (title, body);
+    }
+}
+
+fn briefing_dir() -> std::path::PathBuf {
+    let paths = ruby_config::RubyPaths::resolve();
+    paths
+        .workspace_dir
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .to_path_buf()
+}
+
+pub fn load_briefing_accounts_from_disk() -> Vec<ruby_core::briefing::ConnectedAccountConfig> {
+    let p = briefing_dir().join("briefing_accounts.json");
+    if let Ok(raw) = std::fs::read_to_string(p) {
+        if let Ok(list) = serde_json::from_str(&raw) {
+            return list;
+        }
+    }
+    Vec::new()
+}
+
+pub fn save_briefing_accounts_to_disk(
+    accounts: &[ruby_core::briefing::ConnectedAccountConfig],
+) -> Result<(), String> {
+    let p = briefing_dir().join("briefing_accounts.json");
+    let json = serde_json::to_string_pretty(accounts).map_err(|e| e.to_string())?;
+    std::fs::write(p, json).map_err(|e| e.to_string())
+}
+
+pub fn load_briefing_prefs_from_disk() -> ruby_core::briefing::BriefingPreferences {
+    let p = briefing_dir().join("briefing_prefs.json");
+    if let Ok(raw) = std::fs::read_to_string(p) {
+        if let Ok(prefs) = serde_json::from_str(&raw) {
+            return prefs;
+        }
+    }
+    ruby_core::briefing::BriefingPreferences::default()
+}
+
+pub fn save_briefing_prefs_to_disk(
+    prefs: &ruby_core::briefing::BriefingPreferences,
+) -> Result<(), String> {
+    let p = briefing_dir().join("briefing_prefs.json");
+    let json = serde_json::to_string_pretty(prefs).map_err(|e| e.to_string())?;
+    std::fs::write(p, json).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_alarms(state: State<'_, AppState>) -> Result<Vec<ruby_memory::AlarmRecord>, String> {
+    state.alarm_scheduler.list_active_alarms()
+}
+
+#[tauri::command]
+pub fn schedule_alarm_cmd(
+    state: State<'_, AppState>,
+    request: String,
+) -> Result<serde_json::Value, String> {
+    let now = chrono::Utc::now();
+    let tz = ruby_core::alarms::local_timezone_offset_secs();
+    match ruby_core::alarms::parse_alarm_request(&request, now, tz) {
+        ruby_core::alarms::AlarmParseResult::Parsed(p) => {
+            let (rec, msg) =
+                state
+                    .alarm_scheduler
+                    .schedule_alarm(&p.label, p.fire_at_utc, p.repeat_rule)?;
+            Ok(serde_json::json!({ "status": "scheduled", "alarm": rec, "message": msg }))
+        }
+        ruby_core::alarms::AlarmParseResult::Ambiguous(q) => {
+            Ok(serde_json::json!({ "status": "ambiguous", "message": q }))
+        }
+        ruby_core::alarms::AlarmParseResult::NotAnAlarm => {
+            Err("Could not recognize an alarm or reminder request.".to_string())
+        }
+    }
+}
+
+#[tauri::command]
+pub fn dismiss_alarm_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<ruby_memory::AlarmRecord>, String> {
+    let res = state.alarm_scheduler.dismiss_alarm(&id)?;
+    let mut orb = state.orb_state.lock().unwrap();
+    orb.operational = OperationalState::Idle;
+    let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn snooze_alarm_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    minutes: u32,
+) -> Result<Option<String>, String> {
+    let res = state.alarm_scheduler.snooze_alarm(&id, minutes)?;
+    let mut orb = state.orb_state.lock().unwrap();
+    orb.operational = OperationalState::Idle;
+    let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+    Ok(res.map(|(_, msg)| msg))
+}
+
+#[tauri::command]
+pub fn cancel_alarm_cmd(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    state.alarm_scheduler.cancel_alarm(&id)
+}
+
+#[tauri::command]
+pub fn test_alarm_10s(state: State<'_, AppState>) -> Result<String, String> {
+    let fire_at = chrono::Utc::now() + chrono::Duration::seconds(10);
+    let (_rec, msg) = state.alarm_scheduler.schedule_alarm(
+        "Test Alarm (10s)",
+        fire_at,
+        ruby_memory::AlarmRepeatRule::Once,
+    )?;
+    Ok(format!("{msg} (Test alarm will ring in 10 seconds)"))
+}
+
+#[tauri::command]
+pub fn configure_wake_timer_cmd(enabled: bool, hhmm: String) -> Result<String, String> {
+    ruby_core::alarms::configure_windows_wake_timer(enabled, &hhmm)
+}
+
+#[tauri::command]
+pub fn list_todos_cmd(state: State<'_, AppState>) -> Result<Vec<ruby_memory::TodoRecord>, String> {
+    state.sqlite_store.list_todos().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn add_todo_cmd(
+    state: State<'_, AppState>,
+    title: String,
+    due_date: Option<String>,
+) -> Result<ruby_memory::TodoRecord, String> {
+    let rec = ruby_memory::TodoRecord {
+        id: format!("todo-{}", &uuid::Uuid::new_v4().to_string()[..8]),
+        title: title.trim().to_string(),
+        due_date,
+        completed: false,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    state
+        .sqlite_store
+        .add_todo(&rec)
+        .map_err(|e| e.to_string())?;
+    Ok(rec)
+}
+
+#[tauri::command]
+pub fn toggle_todo_cmd(
+    state: State<'_, AppState>,
+    id: String,
+    completed: bool,
+) -> Result<bool, String> {
+    state
+        .sqlite_store
+        .complete_todo(&id, completed)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_todo_cmd(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    state
+        .sqlite_store
+        .delete_todo(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn list_briefing_accounts(
+    state: State<'_, AppState>,
+) -> Vec<ruby_core::briefing::ConnectedAccountConfig> {
+    state.briefing_accounts.lock().unwrap().clone()
+}
+
+#[tauri::command]
+pub async fn connect_google_account(
+    state: State<'_, AppState>,
+    client_id: String,
+    client_secret: Option<String>,
+    label: String,
+    email: String,
+) -> Result<ruby_core::briefing::ConnectedAccountConfig, String> {
+    let tokens = ruby_core::briefing::google::run_google_loopback_oauth(
+        &client_id,
+        client_secret.as_deref(),
+        |url| {
+            #[cfg(windows)]
+            {
+                std::process::Command::new("cmd")
+                    .args(["/C", "start", "", url])
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+            }
+            let _ = url;
+            Ok(())
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let account_id = format!("google-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+    ruby_core::briefing::google::save_google_tokens_to_keyring(&account_id, &tokens)?;
+
+    let cfg = ruby_core::briefing::ConnectedAccountConfig {
+        id: account_id,
+        label: if label.trim().is_empty() {
+            "Gmail".to_string()
+        } else {
+            label.trim().to_string()
+        },
+        email: email.trim().to_string(),
+        kind: ruby_core::briefing::AccountKind::GoogleOAuth,
+        imap_host: None,
+        imap_port: None,
+        needs_reconnect: false,
+    };
+    let mut guard = state.briefing_accounts.lock().unwrap();
+    guard.push(cfg.clone());
+    save_briefing_accounts_to_disk(&guard)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+pub fn add_imap_account(
+    state: State<'_, AppState>,
+    label: String,
+    email: String,
+    host: String,
+    port: u16,
+    app_password: String,
+) -> Result<ruby_core::briefing::ConnectedAccountConfig, String> {
+    let account_id = format!("imap-{}", &uuid::Uuid::new_v4().to_string()[..8]);
+    ruby_memory::set_secret(&format!("imap_pass_{account_id}"), &app_password)?;
+    let cfg = ruby_core::briefing::ConnectedAccountConfig {
+        id: account_id,
+        label: label.trim().to_string(),
+        email: email.trim().to_string(),
+        kind: ruby_core::briefing::AccountKind::GenericImap,
+        imap_host: Some(host.trim().to_string()),
+        imap_port: Some(port),
+        needs_reconnect: false,
+    };
+    let mut guard = state.briefing_accounts.lock().unwrap();
+    guard.push(cfg.clone());
+    save_briefing_accounts_to_disk(&guard)?;
+    Ok(cfg)
+}
+
+#[tauri::command]
+pub fn disconnect_briefing_account(
+    state: State<'_, AppState>,
+    account_id: String,
+) -> Result<Vec<ruby_core::briefing::ConnectedAccountConfig>, String> {
+    let _ = ruby_core::briefing::google::delete_google_tokens_from_keyring(&account_id);
+    let _ = ruby_memory::delete_secret(&format!("imap_pass_{account_id}"));
+    let mut guard = state.briefing_accounts.lock().unwrap();
+    guard.retain(|a| a.id != account_id);
+    save_briefing_accounts_to_disk(&guard)?;
+    Ok(guard.clone())
+}
+
+#[tauri::command]
+pub fn get_briefing_preferences(
+    state: State<'_, AppState>,
+) -> ruby_core::briefing::BriefingPreferences {
+    state.briefing_prefs.lock().unwrap().clone()
+}
+
+#[tauri::command]
+pub fn save_briefing_preferences(
+    state: State<'_, AppState>,
+    prefs: ruby_core::briefing::BriefingPreferences,
+) -> Result<(), String> {
+    let mut s_cfg = ruby_core::alarms::BriefingScheduleConfig {
+        enabled: prefs.enabled,
+        weekdays_only: prefs.weekdays_only,
+        ..Default::default()
+    };
+    let parts: Vec<&str> = prefs.schedule_hhmm.split(':').collect();
+    if parts.len() == 2 {
+        if let (Ok(h), Ok(m)) = (parts[0].parse::<u32>(), parts[1].parse::<u32>()) {
+            s_cfg.hour = h;
+            s_cfg.minute = m;
+        }
+    }
+    state.alarm_scheduler.set_briefing_schedule(s_cfg);
+    save_briefing_prefs_to_disk(&prefs)?;
+    *state.briefing_prefs.lock().unwrap() = prefs;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_briefing_rules(
+    state: State<'_, AppState>,
+) -> Result<Vec<ruby_memory::BriefingRuleRecord>, String> {
+    state
+        .sqlite_store
+        .list_briefing_rules()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn add_briefing_rule_cmd(
+    state: State<'_, AppState>,
+    pattern: String,
+    target_importance: String,
+) -> Result<ruby_memory::BriefingRuleRecord, String> {
+    let rule = ruby_memory::BriefingRuleRecord {
+        id: format!("rule-{}", &uuid::Uuid::new_v4().to_string()[..8]),
+        pattern: pattern.trim().to_string(),
+        target_importance,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    state
+        .sqlite_store
+        .add_briefing_rule(&rule)
+        .map_err(|e| e.to_string())?;
+    Ok(rule)
+}
+
+#[tauri::command]
+pub fn delete_briefing_rule_cmd(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    state
+        .sqlite_store
+        .delete_briefing_rule(&id)
+        .map_err(|e| e.to_string())
+}
+
+pub async fn execute_morning_briefing_internal(
+    state: &AppState,
+    force_refresh: bool,
+) -> Result<ruby_core::briefing::MorningBriefingReport, String> {
+    let now = chrono::Utc::now();
+
+    // 10-minute cache check
+    if !force_refresh {
+        if let Some(cached) = state.last_briefing_report.lock().unwrap().clone() {
+            if (now - cached.generated_at_utc).num_minutes() < 10 {
+                return Ok(cached);
+            }
+        }
+    }
+
+    let accounts = state.briefing_accounts.lock().unwrap().clone();
+    let prefs = state.briefing_prefs.lock().unwrap().clone();
+    let tz_off = ruby_core::alarms::local_timezone_offset_secs();
+    let since_utc = now - chrono::Duration::hours(prefs.window_hours as i64);
+    let cal_end = now + chrono::Duration::days(prefs.calendar_days as i64);
+
+    let mut statuses = Vec::new();
+    let mut all_emails = Vec::new();
+    let mut all_events = Vec::new();
+    let mut all_tasks = Vec::new();
+
+    for acc in &accounts {
+        match acc.kind {
+            ruby_core::briefing::AccountKind::GoogleOAuth => {
+                if let Some(tokens) =
+                    ruby_core::briefing::google::load_google_tokens_from_keyring(&acc.id)
+                {
+                    let mail_p = ruby_core::briefing::GmailRestProvider::new(
+                        acc.id.clone(),
+                        acc.label.clone(),
+                        tokens.access_token.clone(),
+                    );
+                    let cal_p = ruby_core::briefing::GoogleCalendarProvider::new(
+                        acc.id.clone(),
+                        acc.label.clone(),
+                        tokens.access_token.clone(),
+                    );
+                    let task_p = ruby_core::briefing::GoogleTasksProvider::new(
+                        acc.label.clone(),
+                        tokens.access_token.clone(),
+                    );
+
+                    use ruby_core::briefing::{CalendarProvider, MailProvider, TaskProvider};
+                    match mail_p
+                        .fetch_recent_emails(since_utc, ruby_core::briefing::MAX_EMAILS_PER_ACCOUNT)
+                        .await
+                    {
+                        Ok(list) => {
+                            let unread = list.iter().filter(|e| e.is_unread).count();
+                            statuses.push(ruby_core::briefing::AccountCheckStatus {
+                                account_id: acc.id.clone(),
+                                label: acc.label.clone(),
+                                unread_count: unread,
+                                ok: true,
+                                needs_reconnect: false,
+                                status_line: format!("{}: {unread} unread, checked", acc.label),
+                            });
+                            all_emails.extend(list);
+                        }
+                        Err(ruby_core::briefing::BriefingError::InvalidGrant(_))
+                        | Err(ruby_core::briefing::BriefingError::Auth(_)) => {
+                            statuses.push(ruby_core::briefing::AccountCheckStatus {
+                                account_id: acc.id.clone(),
+                                label: acc.label.clone(),
+                                unread_count: 0,
+                                ok: false,
+                                needs_reconnect: true,
+                                status_line: format!(
+                                    "{}: Re-connect Gmail (token expired)",
+                                    acc.label
+                                ),
+                            });
+                        }
+                        Err(e) => {
+                            statuses.push(ruby_core::briefing::AccountCheckStatus {
+                                account_id: acc.id.clone(),
+                                label: acc.label.clone(),
+                                unread_count: 0,
+                                ok: false,
+                                needs_reconnect: false,
+                                status_line: format!("{}: error ({e})", acc.label),
+                            });
+                        }
+                    }
+                    if let Ok(evs) = cal_p.fetch_events(now, cal_end).await {
+                        all_events.extend(evs);
+                    }
+                    if let Ok(ts) = task_p.fetch_tasks().await {
+                        all_tasks.extend(ts);
+                    }
+                } else {
+                    statuses.push(ruby_core::briefing::AccountCheckStatus {
+                        account_id: acc.id.clone(),
+                        label: acc.label.clone(),
+                        unread_count: 0,
+                        ok: false,
+                        needs_reconnect: true,
+                        status_line: format!("{}: Re-connect Gmail (no token)", acc.label),
+                    });
+                }
+            }
+            ruby_core::briefing::AccountKind::GenericImap => {
+                let pass =
+                    ruby_memory::get_secret(&format!("imap_pass_{}", acc.id)).unwrap_or_default();
+                let imap_p = ruby_core::briefing::ImapMailProvider::new(
+                    acc.id.clone(),
+                    acc.label.clone(),
+                    acc.imap_host.clone().unwrap_or_default(),
+                    acc.imap_port.unwrap_or(993),
+                    acc.email.clone(),
+                    pass,
+                );
+                use ruby_core::briefing::MailProvider;
+                match imap_p
+                    .fetch_recent_emails(since_utc, ruby_core::briefing::MAX_EMAILS_PER_ACCOUNT)
+                    .await
+                {
+                    Ok(list) => {
+                        let unread = list.len();
+                        statuses.push(ruby_core::briefing::AccountCheckStatus {
+                            account_id: acc.id.clone(),
+                            label: acc.label.clone(),
+                            unread_count: unread,
+                            ok: true,
+                            needs_reconnect: false,
+                            status_line: format!("{}: {unread} unread, checked", acc.label),
+                        });
+                        all_emails.extend(list);
+                    }
+                    Err(e) => {
+                        statuses.push(ruby_core::briefing::AccountCheckStatus {
+                            account_id: acc.id.clone(),
+                            label: acc.label.clone(),
+                            unread_count: 0,
+                            ok: false,
+                            needs_reconnect: false,
+                            status_line: format!("{}: error ({e})", acc.label),
+                        });
+                    }
+                }
+            }
+            ruby_core::briefing::AccountKind::OutlookStub => {
+                statuses.push(ruby_core::briefing::AccountCheckStatus {
+                    account_id: acc.id.clone(),
+                    label: acc.label.clone(),
+                    unread_count: 0,
+                    ok: false,
+                    needs_reconnect: false,
+                    status_line: format!("{}: Outlook stub (not implemented)", acc.label),
+                });
+            }
+        }
+    }
+
+    // Add local Ruby to-dos
+    if let Ok(todos) = state.sqlite_store.list_todos() {
+        for t in todos {
+            if !t.completed {
+                let due_utc = t
+                    .due_date
+                    .as_deref()
+                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                    .map(|d| d.with_timezone(&chrono::Utc));
+                all_tasks.push(ruby_core::briefing::TaskItem {
+                    id: t.id,
+                    source_label: "Ruby To-Do".to_string(),
+                    title: t.title,
+                    due_utc,
+                    completed: false,
+                });
+            }
+        }
+    }
+
+    let rules = state.sqlite_store.list_briefing_rules().unwrap_or_default();
+    let classified = ruby_core::briefing::classify_emails_batch(
+        Some(Arc::clone(&state.provider_chain)),
+        &all_emails,
+        &rules,
+    )
+    .await;
+
+    let alarms = state
+        .alarm_scheduler
+        .list_active_alarms()
+        .unwrap_or_default();
+    let report = ruby_core::briefing::build_briefing_report(
+        now, tz_off, statuses, classified, all_events, all_tasks, alarms, &prefs,
+    );
+
+    *state.last_briefing_report.lock().unwrap() = Some(report.clone());
+    if let Ok(json) = serde_json::to_string(&report) {
+        let _ = state
+            .sqlite_store
+            .save_briefing_cache("latest", &now.to_rfc3339(), &json);
+    }
+
+    if prefs.telegram_push_enabled {
+        let spoken = ruby_core::briefing::format_briefing_spoken_summary(&report, prefs.language);
+        let _ = state
+            .remote_adapter
+            .broadcast_notification(&format!("☀️ Morning Briefing:\n{spoken}"))
+            .await;
+    }
+
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn run_morning_briefing_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    force_refresh: Option<bool>,
+) -> Result<ruby_core::briefing::MorningBriefingReport, String> {
+    let _ = app.emit(
+        "briefing_progress",
+        serde_json::json!({ "message": "Checking inboxes & calendars..." }),
+    );
+    let report = execute_morning_briefing_internal(&state, force_refresh.unwrap_or(true)).await?;
+    let _ = app.emit("morning_briefing_ready", &report);
+    Ok(report)
+}
+
+#[tauri::command]
+pub fn test_briefing_notification(app: AppHandle) -> Result<(), String> {
+    show_windows_toast("Ruby Morning Briefing", "Your morning report is ready");
+    let _ = app.emit(
+        "console_notice",
+        "Test notification triggered: Your morning report is ready",
+    );
+    Ok(())
+}
+
+async fn try_handle_alarm_or_briefing_chat(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    trimmed: &str,
+) -> Result<Option<ChatTurnResult>, String> {
+    let lower = trimmed.to_ascii_lowercase();
+    let now = chrono::Utc::now();
+    let tz = ruby_core::alarms::local_timezone_offset_secs();
+
+    // 1. Alarm management commands ("what alarms do I have", "cancel...", "snooze...")
+    if let Some(cmd) = ruby_core::alarms::parse_alarm_command(trimmed) {
+        let reply_text = match cmd {
+            ruby_core::alarms::AlarmCommand::List => {
+                let list = state.alarm_scheduler.list_active_alarms()?;
+                if list.is_empty() {
+                    "You have no active alarms scheduled.".to_string()
+                } else {
+                    let mut out = format!("You have {} active alarm(s):\n", list.len());
+                    for a in list {
+                        let t_str = chrono::DateTime::parse_from_rfc3339(&a.fire_at_utc)
+                            .map(|dt| {
+                                ruby_core::alarms::format_resolved_time(
+                                    dt.with_timezone(&chrono::Utc),
+                                    now,
+                                    tz,
+                                )
+                            })
+                            .unwrap_or(a.fire_at_utc);
+                        out.push_str(&format!("- [{}] {} — {}\n", a.id, a.label, t_str));
+                    }
+                    out
+                }
+            }
+            ruby_core::alarms::AlarmCommand::CancelAll => {
+                let n = state.alarm_scheduler.cancel_all()?;
+                format!("Cancelled {n} alarm(s).")
+            }
+            ruby_core::alarms::AlarmCommand::CancelMatching(q) => {
+                let n = state.alarm_scheduler.cancel_matching_alarm(&q)?;
+                if n > 0 {
+                    format!("Cancelled {n} matching alarm(s) for '{q}'.")
+                } else {
+                    format!("No active alarm matched '{q}'.")
+                }
+            }
+            ruby_core::alarms::AlarmCommand::Snooze(mins) => {
+                let list = state.alarm_scheduler.list_active_alarms()?;
+                if let Some(ringing) = list
+                    .iter()
+                    .find(|a| a.status == ruby_memory::AlarmStatus::Ringing)
+                    .or_else(|| list.first())
+                {
+                    let res = state.alarm_scheduler.snooze_alarm(&ringing.id, mins)?;
+                    res.map(|(_, msg)| msg)
+                        .unwrap_or_else(|| "No alarm to snooze.".to_string())
+                } else {
+                    "No active alarm to snooze.".to_string()
+                }
+            }
+        };
+        return Ok(Some(ChatTurnResult {
+            response_text: reply_text,
+            emotion: Emotion::Neutral,
+            served_backend: "ruby-scheduler".to_string(),
+            tts_engine: "none".to_string(),
+            suggested_action: None,
+        }));
+    }
+
+    // 2. Natural alarm / reminder creation
+    match ruby_core::alarms::parse_alarm_request(trimmed, now, tz) {
+        ruby_core::alarms::AlarmParseResult::Parsed(p) => {
+            let (_rec, msg) =
+                state
+                    .alarm_scheduler
+                    .schedule_alarm(&p.label, p.fire_at_utc, p.repeat_rule)?;
+            return Ok(Some(ChatTurnResult {
+                response_text: msg,
+                emotion: Emotion::Happy,
+                served_backend: "ruby-scheduler".to_string(),
+                tts_engine: "none".to_string(),
+                suggested_action: None,
+            }));
+        }
+        ruby_core::alarms::AlarmParseResult::Ambiguous(question) => {
+            return Ok(Some(ChatTurnResult {
+                response_text: question,
+                emotion: Emotion::Curious,
+                served_backend: "ruby-scheduler".to_string(),
+                tts_engine: "none".to_string(),
+                suggested_action: None,
+            }));
+        }
+        ruby_core::alarms::AlarmParseResult::NotAnAlarm => {}
+    }
+
+    // 3. Local To-Do addition ("add to my todo: submit lab record by Friday")
+    if let Some(idx) = lower.find("add to my todo") {
+        let rest = trimmed[idx + "add to my todo".len()..]
+            .trim_start_matches([':', ' ', '-'])
+            .trim();
+        if !rest.is_empty() {
+            let rec = ruby_memory::TodoRecord {
+                id: format!("todo-{}", &uuid::Uuid::new_v4().to_string()[..8]),
+                title: rest.to_string(),
+                due_date: None,
+                completed: false,
+                created_at: now.to_rfc3339(),
+            };
+            state
+                .sqlite_store
+                .add_todo(&rec)
+                .map_err(|e| e.to_string())?;
+            return Ok(Some(ChatTurnResult {
+                response_text: format!("Added to your to-do list: \"{}\"", rec.title),
+                emotion: Emotion::Happy,
+                served_backend: "ruby-todos".to_string(),
+                tts_engine: "none".to_string(),
+                suggested_action: None,
+            }));
+        }
+    }
+
+    // 4. Learning rule ("always mark mails from X as low")
+    if let Some(pos) = lower.find("always mark mails from ") {
+        let rest = &trimmed[pos + "always mark mails from ".len()..];
+        let pat = rest.split(" as ").next().unwrap_or(rest).trim().to_string();
+        if !pat.is_empty() {
+            let rule = ruby_memory::BriefingRuleRecord {
+                id: format!("rule-{}", &uuid::Uuid::new_v4().to_string()[..8]),
+                pattern: pat.clone(),
+                target_importance: "low".to_string(),
+                created_at: now.to_rfc3339(),
+            };
+            state
+                .sqlite_store
+                .add_briefing_rule(&rule)
+                .map_err(|e| e.to_string())?;
+            return Ok(Some(ChatTurnResult {
+                response_text: format!(
+                    "Saved rule: always mark mails from '{pat}' as low importance."
+                ),
+                emotion: Emotion::Neutral,
+                served_backend: "ruby-briefing".to_string(),
+                tts_engine: "none".to_string(),
+                suggested_action: None,
+            }));
+        }
+    }
+
+    // 5. Morning Briefing queries & follow-ups
+    if lower.contains("what do we have today")
+        || lower.contains("morning report")
+        || lower.contains("morning briefing")
+        || lower == "refresh briefing"
+        || lower == "refresh"
+    {
+        let force = lower.contains("refresh");
+        let report = execute_morning_briefing_internal(state, force).await?;
+        let _ = app.emit("morning_briefing_ready", &report);
+        let prefs = state.briefing_prefs.lock().unwrap().clone();
+        let summary = ruby_core::briefing::format_briefing_spoken_summary(&report, prefs.language);
+        return Ok(Some(ChatTurnResult {
+            response_text: summary,
+            emotion: Emotion::Neutral,
+            served_backend: "ruby-briefing".to_string(),
+            tts_engine: "none".to_string(),
+            suggested_action: None,
+        }));
+    }
+
+    if lower.contains("anything new since the briefing") {
+        let prev = state.last_briefing_report.lock().unwrap().clone();
+        let current = execute_morning_briefing_internal(state, true).await?;
+        let _ = app.emit("morning_briefing_ready", &current);
+        let reply = match prev {
+            Some(p) => ruby_core::briefing::compute_briefing_delta(&p, &current),
+            None => "Generated a fresh morning briefing for you.".to_string(),
+        };
+        return Ok(Some(ChatTurnResult {
+            response_text: reply,
+            emotion: Emotion::Neutral,
+            served_backend: "ruby-briefing".to_string(),
+            tts_engine: "none".to_string(),
+            suggested_action: None,
+        }));
+    }
+
+    if lower.contains("read my briefing") {
+        let report = execute_morning_briefing_internal(state, false).await?;
+        let prefs = state.briefing_prefs.lock().unwrap().clone();
+        let spoken = ruby_core::briefing::format_briefing_spoken_summary(&report, prefs.language);
+        let cancel = state.tts_playback.cancel_token();
+        if let Ok((bytes, _)) = state.tts_chain.synthesize(&spoken, None, &cancel).await {
+            let playback = Arc::clone(&state.tts_playback);
+            tokio::spawn(async move {
+                playback.play(&bytes, || {}, || {}).await;
+            });
+        }
+        return Ok(Some(ChatTurnResult {
+            response_text: spoken,
+            emotion: Emotion::Neutral,
+            served_backend: "ruby-briefing".to_string(),
+            tts_engine: "Edge-TTS".to_string(),
+            suggested_action: None,
+        }));
+    }
+
+    if let Some(cached) = state.last_briefing_report.lock().unwrap().clone() {
+        if let Some(ans) = ruby_core::briefing::answer_briefing_followup(&cached, trimmed, tz) {
+            return Ok(Some(ChatTurnResult {
+                response_text: ans,
+                emotion: Emotion::Neutral,
+                served_backend: "ruby-briefing".to_string(),
+                tts_engine: "none".to_string(),
+                suggested_action: None,
+            }));
+        }
+    }
+
+    Ok(None)
 }
 
 #[cfg(test)]

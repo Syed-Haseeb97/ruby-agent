@@ -44,6 +44,11 @@ pub struct AppState {
     pub tts_playback: Arc<TtsPlaybackController>,
     pub tool_manager: Arc<ruby_mcp::PolicyGatedToolManager>,
     pub memory_store: Arc<dyn ruby_memory::MemoryStore>,
+    pub sqlite_store: Arc<ruby_memory::SqliteMemoryStore>,
+    pub alarm_scheduler: Arc<ruby_core::alarms::SharedScheduler>,
+    pub briefing_accounts: Arc<Mutex<Vec<ruby_core::briefing::ConnectedAccountConfig>>>,
+    pub briefing_prefs: Arc<Mutex<ruby_core::briefing::BriefingPreferences>>,
+    pub last_briefing_report: Arc<Mutex<Option<ruby_core::briefing::MorningBriefingReport>>>,
     pub computer_use_kill_switch: Arc<ruby_actions::computer_use::KillSwitchToken>,
     pub computer_use_audit: Arc<Mutex<Vec<ruby_actions::computer_use::StepRecord>>>,
     pub computer_use_active_goal: Arc<Mutex<Option<String>>>,
@@ -329,11 +334,49 @@ pub fn run() {
     ));
 
     let db_path = ruby_memory::get_default_db_path();
-    let memory_store: Arc<dyn ruby_memory::MemoryStore> =
+    let sqlite_store: Arc<ruby_memory::SqliteMemoryStore> =
         match ruby_memory::SqliteMemoryStore::open(&db_path) {
             Ok(s) => Arc::new(s),
             Err(_) => Arc::new(ruby_memory::SqliteMemoryStore::open_in_memory().unwrap()),
         };
+    let memory_store: Arc<dyn ruby_memory::MemoryStore> =
+        Arc::clone(&sqlite_store) as Arc<dyn ruby_memory::MemoryStore>;
+
+    let tz_offset = ruby_core::alarms::local_timezone_offset_secs();
+    let alarm_scheduler = Arc::new(ruby_core::alarms::SharedScheduler::new(
+        Arc::clone(&sqlite_store),
+        Arc::new(ruby_core::alarms::SystemClock),
+        tz_offset,
+    ));
+    remote_adapter.set_alarm_scheduler(Arc::clone(&alarm_scheduler));
+
+    {
+        let sched_hook = Arc::clone(&alarm_scheduler);
+        ruby_actions::register_reminder_scheduler(Arc::new(move |seconds, message| {
+            let fire_at = chrono::Utc::now() + chrono::Duration::seconds(seconds as i64);
+            let (_rec, msg) =
+                sched_hook.schedule_alarm(message, fire_at, ruby_memory::AlarmRepeatRule::Once)?;
+            Ok(msg)
+        }));
+    }
+
+    let briefing_accounts_list = commands::load_briefing_accounts_from_disk();
+    let briefing_prefs_val = commands::load_briefing_prefs_from_disk();
+    {
+        let mut s_cfg = ruby_core::alarms::BriefingScheduleConfig {
+            enabled: briefing_prefs_val.enabled,
+            weekdays_only: briefing_prefs_val.weekdays_only,
+            ..Default::default()
+        };
+        let parts: Vec<&str> = briefing_prefs_val.schedule_hhmm.split(':').collect();
+        if parts.len() == 2 {
+            if let (Ok(h), Ok(m)) = (parts[0].parse::<u32>(), parts[1].parse::<u32>()) {
+                s_cfg.hour = h;
+                s_cfg.minute = m;
+            }
+        }
+        alarm_scheduler.set_briefing_schedule(s_cfg);
+    }
 
     let computer_use_kill_switch = Arc::new(ruby_actions::computer_use::KillSwitchToken::new());
     let computer_use_audit = Arc::new(Mutex::new(Vec::new()));
@@ -405,6 +448,11 @@ pub fn run() {
         tts_playback,
         tool_manager,
         memory_store,
+        sqlite_store: Arc::clone(&sqlite_store),
+        alarm_scheduler: Arc::clone(&alarm_scheduler),
+        briefing_accounts: Arc::new(Mutex::new(briefing_accounts_list)),
+        briefing_prefs: Arc::new(Mutex::new(briefing_prefs_val)),
+        last_briefing_report: Arc::new(Mutex::new(None)),
         computer_use_kill_switch: Arc::clone(&computer_use_kill_switch),
         computer_use_audit,
         computer_use_active_goal: Arc::clone(&computer_use_active_goal),
@@ -469,7 +517,29 @@ pub fn run() {
         commands::finish_orb_drag,
         commands::toggle_console_window,
         commands::force_orb_preview_state,
-        commands::test_voice_pipeline
+        commands::test_voice_pipeline,
+        commands::list_alarms,
+        commands::schedule_alarm_cmd,
+        commands::dismiss_alarm_cmd,
+        commands::snooze_alarm_cmd,
+        commands::cancel_alarm_cmd,
+        commands::test_alarm_10s,
+        commands::configure_wake_timer_cmd,
+        commands::list_todos_cmd,
+        commands::add_todo_cmd,
+        commands::toggle_todo_cmd,
+        commands::delete_todo_cmd,
+        commands::list_briefing_accounts,
+        commands::connect_google_account,
+        commands::add_imap_account,
+        commands::disconnect_briefing_account,
+        commands::get_briefing_preferences,
+        commands::save_briefing_preferences,
+        commands::list_briefing_rules,
+        commands::add_briefing_rule_cmd,
+        commands::delete_briefing_rule_cmd,
+        commands::run_morning_briefing_now,
+        commands::test_briefing_notification
     ]);
 
     #[cfg(not(feature = "test-capture"))]
@@ -523,7 +593,29 @@ pub fn run() {
         commands::finish_orb_drag,
         commands::toggle_console_window,
         commands::force_orb_preview_state,
-        commands::test_voice_pipeline
+        commands::test_voice_pipeline,
+        commands::list_alarms,
+        commands::schedule_alarm_cmd,
+        commands::dismiss_alarm_cmd,
+        commands::snooze_alarm_cmd,
+        commands::cancel_alarm_cmd,
+        commands::test_alarm_10s,
+        commands::configure_wake_timer_cmd,
+        commands::list_todos_cmd,
+        commands::add_todo_cmd,
+        commands::toggle_todo_cmd,
+        commands::delete_todo_cmd,
+        commands::list_briefing_accounts,
+        commands::connect_google_account,
+        commands::add_imap_account,
+        commands::disconnect_briefing_account,
+        commands::get_briefing_preferences,
+        commands::save_briefing_preferences,
+        commands::list_briefing_rules,
+        commands::add_briefing_rule_cmd,
+        commands::delete_briefing_rule_cmd,
+        commands::run_morning_briefing_now,
+        commands::test_briefing_notification
     ]);
 
     let remote_adapter_bg = Arc::clone(&remote_adapter);
@@ -563,6 +655,7 @@ pub fn run() {
     let seq_counter_setup = Arc::clone(&seq_counter_ref);
     let orb_state_setup = Arc::clone(&orb_state_ref);
     let provider_chain_setup = Arc::clone(&provider_chain);
+    let alarm_sched_setup = Arc::clone(&alarm_scheduler);
 
     builder
         .setup(move |app| {
@@ -663,6 +756,87 @@ pub fn run() {
                     }),
                 );
             }));
+
+            // Shared Backend Scheduler (Alarms/Reminders + Morning Briefing)
+            let sched_loop = Arc::clone(&alarm_sched_setup);
+            let sched_app = app_handle.clone();
+            let sched_orb = Arc::clone(&orb_state_setup);
+            let sched_seq = Arc::clone(&seq_counter_setup);
+            tauri::async_runtime::spawn(async move {
+                // 1. Report any alarms missed while Ruby was closed
+                if let Ok(missed) = sched_loop.check_missed_alarms_on_startup() {
+                    if !missed.is_empty() {
+                        let summary = missed.join("; ");
+                        let _ = sched_app.emit("console_notice", &summary);
+                        let _ = sched_app.emit("missed_alarms", &missed);
+                        commands::show_windows_toast("Ruby Missed Alarm", &summary);
+                    }
+                }
+
+                // 2. 1-second tick loop (runs even when console window is closed)
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    if let Ok(fired) = sched_loop.tick_due_alarms() {
+                        for ev in fired {
+                            // Set Orb to attention state (no blinking/pulsing)
+                            {
+                                let mut orb = sched_orb.lock().unwrap();
+                                orb.operational = OperationalState::Acting;
+                                orb.thinking_spin_active = false;
+                                let seq = sched_seq.fetch_add(1, Ordering::SeqCst) + 1;
+                                let _ = sched_app.emit(
+                                    "orb_state_changed",
+                                    &SequencedOrbEvent { seq, state: *orb },
+                                );
+                            }
+                            let _ = sched_app.emit("alarm_fired", &ev);
+                            commands::show_windows_toast(
+                                "Ruby Alarm",
+                                &format!("{} ({})", ev.alarm.label, ev.formatted_time),
+                            );
+
+                            // Play bundled WAV ringtone via rodio (independent of TTS)
+                            let audio_ctrl = sched_loop.audio().clone();
+                            tokio::task::spawn_blocking(move || {
+                                if let Err(e) = audio_ctrl.start_ringing_blocking() {
+                                    tracing::warn!(error = %e, "alarm_rodio_playback_failed");
+                                }
+                            });
+
+                            // Speak label if TTS works
+                            let app_tts = sched_app.clone();
+                            let speak_label = ev.alarm.label.clone();
+                            tokio::spawn(async move {
+                                let state = app_tts.state::<AppState>();
+                                let cancel = state.tts_playback.cancel_token();
+                                if let Ok((bytes, _)) = state
+                                    .tts_chain
+                                    .synthesize(&format!("Alarm: {speak_label}"), None, &cancel)
+                                    .await
+                                {
+                                    state.tts_playback.play(&bytes, || {}, || {}).await;
+                                }
+                            });
+                        }
+                    }
+
+                    // 3. Morning Briefing scheduled / missed-start check
+                    if sched_loop.check_morning_briefing_due() {
+                        let app_b = sched_app.clone();
+                        tokio::spawn(async move {
+                            let state = app_b.state::<AppState>();
+                            if let Ok(report) = commands::execute_morning_briefing_internal(&state, false).await {
+                                let _ = app_b.emit("morning_briefing_ready", &report);
+                                commands::show_windows_toast("Ruby Morning Briefing", "Your morning report is ready");
+                                let mut orb = state.orb_state.lock().unwrap();
+                                orb.operational = OperationalState::Acting;
+                                let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+                                let _ = app_b.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+                            }
+                        });
+                    }
+                }
+            });
             let seq_counter_cb = Arc::clone(&seq_counter_setup);
             let orb_state_cb = Arc::clone(&orb_state_setup);
             let seq_counter_thread = Arc::clone(&seq_counter_setup);

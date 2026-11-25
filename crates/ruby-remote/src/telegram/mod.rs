@@ -104,6 +104,7 @@ pub struct TelegramAdapter {
     progress_reader: Arc<Mutex<Option<ruby_core::progress::ProgressReader>>>,
     step_rate_limiter: StepRateLimiter,
     mission_client_override: Arc<Mutex<Option<Arc<dyn ruby_core::AgyClient>>>>,
+    alarm_scheduler: Arc<Mutex<Option<Arc<ruby_core::alarms::SharedScheduler>>>>,
 }
 
 impl TelegramAdapter {
@@ -148,11 +149,16 @@ impl TelegramAdapter {
             progress_reader: Arc::new(Mutex::new(None)),
             step_rate_limiter: StepRateLimiter::default(),
             mission_client_override: Arc::new(Mutex::new(None)),
+            alarm_scheduler: Arc::new(Mutex::new(None)),
         }
     }
 
     pub fn set_metrics_collector(&self, collector: Arc<ruby_core::MetricsCollector>) {
         *self.metrics.lock().unwrap() = Some(collector);
+    }
+
+    pub fn set_alarm_scheduler(&self, sched: Arc<ruby_core::alarms::SharedScheduler>) {
+        *self.alarm_scheduler.lock().unwrap() = Some(sched);
     }
 
     pub fn set_screen_capturer(&self, capturer: Arc<dyn RemoteScreenCapturer>) {
@@ -240,6 +246,7 @@ impl TelegramAdapter {
             progress_reader: Arc::new(Mutex::new(None)),
             step_rate_limiter: StepRateLimiter::default(),
             mission_client_override: Arc::new(Mutex::new(None)),
+            alarm_scheduler: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -273,6 +280,7 @@ impl TelegramAdapter {
             progress_reader: Arc::new(Mutex::new(None)),
             step_rate_limiter: StepRateLimiter::default(),
             mission_client_override: Arc::new(Mutex::new(None)),
+            alarm_scheduler: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -570,6 +578,8 @@ impl TelegramAdapter {
                 • /logs <id> - Retrieve execution logs for a background task\n\
                 • /status - Laptop power, battery, uptime, active tasks & progress (done/current/remaining)\n\
                 • /progress - Direct alias for live task progress tracker view\n\
+                • /alarms - List scheduled alarms and reminders\n\
+                • /cancel_alarm <id> - Cancel a scheduled alarm by ID\n\
                 • /tasks - View recent tasks and current states\n\
                 • /stop - Immediately cancel all active and queued tasks\n\
                 • /ag [id] - Inspect Antigravity agent conversations & artifact summaries\n\
@@ -798,6 +808,56 @@ impl TelegramAdapter {
                 self.audit_logger
                     .log_entry(sender_id, None, "ag", "success");
                 self.send_redacted_reply(chat_id, &ag_reply).await?;
+            }
+            "/alarms" => {
+                let sched_opt = self.alarm_scheduler.lock().unwrap().clone();
+                let reply = match sched_opt {
+                    None => "⏰ Alarm scheduler not initialized.".to_string(),
+                    Some(sched) => match sched.list_active_alarms() {
+                        Ok(list) if list.is_empty() => "⏰ No active alarms scheduled.".to_string(),
+                        Ok(list) => {
+                            let now_u = chrono::Utc::now();
+                            let tz_off = ruby_core::alarms::local_timezone_offset_secs();
+                            let mut out = format!("⏰ Scheduled Alarms ({}):\n", list.len());
+                            for a in list {
+                                let t_str = chrono::DateTime::parse_from_rfc3339(&a.fire_at_utc)
+                                    .map(|dt| {
+                                        ruby_core::alarms::format_resolved_time(
+                                            dt.with_timezone(&chrono::Utc),
+                                            now_u,
+                                            tz_off,
+                                        )
+                                    })
+                                    .unwrap_or_else(|_| a.fire_at_utc.clone());
+                                out.push_str(&format!(
+                                    "• [{}] {} — {} ({:?}, {:?})\n",
+                                    a.id, a.label, t_str, a.repeat_rule, a.status
+                                ));
+                            }
+                            out
+                        }
+                        Err(e) => format!("❌ Failed to list alarms: {e}"),
+                    },
+                };
+                self.send_redacted_reply(chat_id, &reply).await?;
+            }
+            "/cancel_alarm" => {
+                let id = args.trim();
+                if id.is_empty() {
+                    self.send_redacted_reply(chat_id, "Usage: /cancel_alarm <id>")
+                        .await?;
+                } else {
+                    let sched_opt = self.alarm_scheduler.lock().unwrap().clone();
+                    let reply = match sched_opt {
+                        None => "⏰ Alarm scheduler not initialized.".to_string(),
+                        Some(sched) => match sched.cancel_alarm(id) {
+                            Ok(true) => format!("✅ Cancelled alarm [{id}]."),
+                            Ok(false) => format!("❌ No alarm found with ID [{id}]."),
+                            Err(e) => format!("❌ Error cancelling alarm: {e}"),
+                        },
+                    };
+                    self.send_redacted_reply(chat_id, &reply).await?;
+                }
             }
             "/status" | "/progress" => {
                 let power = get_system_power_status();

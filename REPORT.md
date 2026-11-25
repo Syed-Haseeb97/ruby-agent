@@ -1,30 +1,22 @@
-# M0 / M1 On-Device Fix & Console Redesign Report
+# Ruby Alarms & Morning Briefing Report
 
-## Root-Cause Findings
+## Summary of Implementation
 
-### A1. White Box Around the Orb
-1. **DWM per-pixel alpha compositing**: `configure_orb_window_win32` (`crates/ruby-desktop/src/lib.rs`) previously set only `DWMWA_NCRENDERING_POLICY = DWMNCRP_DISABLED` and `WS_EX_LAYERED`, without calling `DwmExtendFrameIntoClientArea(hwnd, &MARGINS { -1, -1, -1, -1 })` or setting `DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_DONOTROUND`.
-2. **WebView2 default background**: `orb_win.set_background_color(Some(Color(0, 0, 0, 0)))` was not called in `setup`, leaving WebView2's default opaque white backing before/behind the CSS canvas.
-3. **HTML/CSS**: `crates/ruby-desktop/frontend/index.html` did not set `background: transparent` on `html, body, #root`, and `OrbView.tsx` / `tauri.conf.json` used a `300x280` window instead of `72x72`.
-- **Fix**: Added `set_background_color(Some(Color(0,0,0,0)))`, `DwmExtendFrameIntoClientArea(-1)` + `DWMWCP_DONOTROUND`, `background: transparent` on `html, body, #root`, `72x72` default size, and startup logging + static test `test_tauri_conf_orb_flags`.
+### Part 1: Real Alarms & Reminders
+- **`LocalAction::SetReminder` replaced** (`crates/ruby-actions/src/lib.rs`): Now invokes a registered `ReminderSchedulerFn` hook backed by `SharedScheduler`, persisting alarms/reminders in SQLite rather than returning a dummy string.
+- **Natural Language Parsing (`crates/ruby-core/src/alarms.rs`)**: Parses English, Hinglish, and Tamil-English (`"set an alarm for 4 pm"`, `"wake me at 6:30"`, `"remind me in 20 minutes to drink water"`, `"kal subah 7 am alarm lagao"`, `"nalai 7 am alarm vai"`), resolves against local timezone (`Asia/Kolkata +05:30` default / Windows local offset), rolls past-today times to tomorrow, asks once on ambiguous input, and supports `Once | Daily | Weekdays` repeat rules.
+- **SQLite Persistence & Shared Scheduler (`crates/ruby-memory/src/lib.rs`, `crates/ruby-core/src/alarms.rs`)**: Alarms (`id`, `label`, `fire_at_utc`, `repeat_rule`, `status`, `created_at`) survive restarts. On startup, `check_missed_alarms_on_startup()` reports missed alarms (`"You missed the 4:00 PM alarm"`).
+- **Sound, Toast, Orb & Controls**: Bundled 16 kHz PCM WAV chime plays in a loop via `rodio` (`AlarmAudioController`, independent of TTS) with a 2-minute auto-stop, Windows toast notification, static Orb attention state (`OperationalState::Acting`, no pulsing/blinking), TTS label announcement, and Dismiss / Snooze (5m, 10m) controls.
+- **Telegram**: Added `/alarms` and `/cancel_alarm <id>` in `crates/ruby-remote/src/telegram/mod.rs`.
+- **Power/Sleep Disclosure**: Alarms will NOT fire while the laptop is asleep or shut down unless a Windows wake timer is configured. Optional Windows Task Scheduler wake-timer (`configure_windows_wake_timer`) is OFF by default and documented in Settings.
+- **Settings**: Added **"Test alarm in 10 seconds"** button and Windows wake-timer toggle.
 
-### A5. Thinking Animation Reliability
-1. **TTS `on_end` clobber race**: In `crates/ruby-desktop/src/commands.rs`, `send_chat_message` spawned TTS playback whose `on_end` closure unconditionally reset `orb.operational = OperationalState::Idle` even if a second request had already started `Thinking`.
-2. **Fix**: Added `OperationalState::Transcribing` and `OrbStateMachine` in `crates/ruby-core/src/lib.rs` with monotonic `req_id` tracking, transition logging (`orb_state_transition`), and 6 unit tests covering fast response, error, cancel, overlapping requests, and late events after idle. Replaced `300 deg/sec` spin with slow `90 deg/sec` continuous meridian rotation (zero pulsing/blinking).
-
-### A6. Default TTS Engine & Why Speech May Be Silent
-- **Default chain** (`crates/ruby-desktop/src/lib.rs:124`): `EdgeTtsEngine` -> `GeminiTtsEngine` -> `WindowsSpeechEngine`.
-- **Why speech was silent**: `TtsPlaybackController::play` (`crates/ruby-core/src/tts.rs:313-355`) caught `OutputStream::try_default`, `Sink::try_new`, and `rodio::Decoder::new` errors only at `tracing::debug!` and silently fell back to a 200ms sleep loop (`!played_real`), while `send_chat_message` swallowed synthesis errors with `.unwrap_or_else(|_| (vec![], "none"))`.
-- **Fix**: Added `TtsPlaybackController::play_with_diagnostics` and `test_voice_pipeline` command (Settings -> Advanced -> **Test voice**), surfacing every stage and exact error in the UI.
-
-### B1 & B2. Dictation Answering Questions & Stray `"cargo run -p ruby-desktop"` Text
-1. **Why Gemini answered `"what's the weather in Tamil Nadu"` with a May 2024 multi-paragraph response and an `"antigravity.exe"` section**:
-   - `crates/ruby-dictation/src/engine.rs:220-222` calls `self.dictation_client.transcribe_and_cleanup(&wav_bytes, proc_ref)`, passing the foreground process name (e.g. `"ruby-desktop.exe"`, `"antigravity.exe"`) as the 2nd argument.
-   - `crates/ruby-core/src/provider_chain.rs:1121-1131` (`ProviderChainDictationClient`, which is the live client wired in `lib.rs:593`) treated that 2nd argument as **`prompt_override`** and left `req.system_instruction = None`! Thus Gemini received `"antigravity.exe"` / `"ruby-desktop.exe"` as the prompt with NO `DICTATION_SYSTEM_PROMPT` and acted as a general chatbot.
-   - **Fix**: Updated `ProviderChainDictationClient::transcribe_and_cleanup` to pass `target_process_name` as context, always attach `DICTATION_SYSTEM_PROMPT` + `temperature: 0.0`, and enforce `sanity_check_transcription` (word-per-second bound, no markdown headers, no code fences, no conversational preambles).
-2. **Why stray `"cargo run -p ruby-desktop"` appeared**:
-   - `crates/ruby-platform/src/text_injection.rs:125-198` (`paste_text_with_clipboard_restore`) snapshots the user's clipboard (which contained `"cargo run -p ruby-desktop"`), writes the dictated text, calls `send_ctrl_v()`, sleeps only **80 ms** (`line 173`), and then restores the old clipboard. WebView2/Chromium apps frequently process `WM_PASTE` after >80 ms, causing the restored clipboard to race with paste.
-   - **Fix**: Increased paste settle delay to **250 ms** (`crates/ruby-platform/src/text_injection.rs:174`), and implemented **B3** (`finish_and_route(..., false)` when `GetForegroundWindow() == console_hwnd`) so dictation inside Ruby's own console routes straight to chat without touching the clipboard.
+### Part 2: Morning Briefing
+- **Read-Only Sources (`crates/ruby-core/src/briefing/`)**:
+  - Google OAuth 2.0 (Loopback + PKCE `S256`, strictly `gmail.readonly`, `calendar.readonly`, `tasks.readonly`) storing tokens in Windows Credential Manager (`keyring`). Detects `invalid_grant` (e.g. 7-day Testing app expiry) and surfaces `"Re-connect Gmail"` while documenting how to publish to `"In production"`.
+  - Gmail REST (`unread + last 24h`, capped at 100/account, HTML stripped, quotes removed, truncated to 1500 chars), Google Calendar (today + tomorrow, conflicts & tight gaps), Google Tasks, Generic IMAP over TLS (`native-tls`, app password in keyring), Local Ruby To-Dos (`todos` SQLite table), and `OutlookProviderStub` (stubbed).
+- **Untrusted-Data Classifier & Safety (`classifier.rs`)**: Batched calls through `ProviderChain` with NO tools/actions, `<untrusted_email_data>` delimiters, JSON schema validation + heuristic fallback, prompt-injection detection (`suspicious_injection`), OTP redaction (`"There is a verification/security email."`), learned importance rules (`briefing_rules` table), and zero email-body logging.
+- **Report, Cache, Delta & Follow-Ups (`report.rs`)**: Ordered 1..6 (`Top priorities`, `Today's schedule`, `Needs a reply`, `Deadlines & tasks`, `Alarms set for today`, `Everything else`), 10-minute cache, `"anything new since the briefing"` delta, `"read my briefing"` 30–60s TTS summary (English/Hinglish), follow-up answers (`"read the one from ..."`, `"what's free at 3 pm"`), optional Telegram push (OFF by default), and `MorningBriefingCard.tsx` + Settings UI.
 
 ---
 
@@ -32,30 +24,27 @@
 
 | Item | Status | Evidence |
 | --- | --- | --- |
-| `cargo fmt --all -- --check` | VERIFIED | `docs/evidence/m0-m1-fix/fmt_raw.txt` (`fmt_exit=0`) |
-| `cargo clippy --workspace --all-targets -- -D warnings` | VERIFIED | `docs/evidence/m0-m1-fix/clippy_raw.txt` (0 warnings/errors) |
-| `cargo test --workspace` | VERIFIED | `docs/evidence/m0-m1-fix/cargo_test_raw.txt` (all unit & integration tests pass; 3 `#[ignore]` live agy tests skipped) |
-| `vitest` (`console.test.tsx` + `settings.test.tsx`) | VERIFIED | `docs/evidence/m0-m1-fix/vitest_raw.txt` (17/17 passed) |
-| `tsc && vite build` (local bundled fonts, no CDN) | VERIFIED | `crates/ruby-desktop/dist/assets/*.woff2` built cleanly |
-| `tauri.conf.json` orb flags & CSP check | VERIFIED | `crates/ruby-desktop/src/lib.rs::test_tauri_conf_orb_flags` |
-| Snap-to-corner pure function (4 corners, multi-monitor, negative coords, 4 taskbar edges) | VERIFIED | `crates/ruby-desktop/src/lib.rs::snap_tests::*` (7 tests) |
-| `OrbStateMachine` (thinking, fast, error, cancel, overlapping, late-after-idle) | VERIFIED | `crates/ruby-core/src/lib.rs::tests::test_orb_sm_*` (6 tests) |
-| Dictation prompt & `sanity_check_transcription` (B1) | VERIFIED | `crates/ruby-gemini/src/dictation_client.rs::tests::test_b1_*` |
-| Telegram D1–D5 (unplanned `"total unknown"`, failure 1s after completion bypasses 5s limiter, plain-text queries, `/do` disabled) | VERIFIED | `crates/ruby-remote/tests/mock_telegram_tests.rs::test_d1_*`..`test_d4_*` |
-| `gitleaks git --verbose` at HEAD | VERIFIED | `docs/evidence/m0-m1-fix/gitleaks_raw.txt` (`214 commits scanned`, `~18935552 bytes (18.94 MB)`, `no leaks found`) |
-| Orb visual transparency (no white box) on Windows DWM | **UNVERIFIED-ON-DEVICE** | Requires live Windows session (`docs/M0_M1_FIX_CHECKLIST.md` #1) |
-| Debug screenshot toggle (`WDA_EXCLUDEFROMCAPTURE` live clear) | **UNVERIFIED-ON-DEVICE** | Requires live screenshot capture (`docs/M0_M1_FIX_CHECKLIST.md` #2) |
-| Orb size S/M/L at 100/125/150% DPI & circle click-through | **UNVERIFIED-ON-DEVICE** | Requires physical display (`docs/M0_M1_FIX_CHECKLIST.md` #3) |
-| Orb drag, 200 ms ease-out snap, Notepad focus retention, Alt+Tab exclusion | **UNVERIFIED-ON-DEVICE** | Requires live mouse & window manager (`docs/M0_M1_FIX_CHECKLIST.md` #4–5) |
-| Orb thinking animation across 10 live requests & Orb Preview faces | **UNVERIFIED-ON-DEVICE** | Requires live window (`docs/M0_M1_FIX_CHECKLIST.md` #6–7) |
-| Audible TTS playback ("Test voice" heard on speakers) | **UNVERIFIED-ON-DEVICE** | Requires physical speaker (`docs/M0_M1_FIX_CHECKLIST.md` #8) |
-| Live mic dictation in Notepad & Ruby console | **UNVERIFIED-ON-DEVICE** | Requires physical mic & live API (`docs/M0_M1_FIX_CHECKLIST.md` #9–10) |
-| Real-phone Telegram messaging | **UNVERIFIED-ON-DEVICE** | Tested only against `MockTelegramServer` |
+| `cargo fmt --all -- --check` | VERIFIED | `docs/evidence/alarms-briefing/fmt_raw.txt` (`fmt_exit=0`) |
+| `cargo clippy --workspace --all-targets -- -D warnings` | VERIFIED | `docs/evidence/alarms-briefing/clippy_raw.txt` (`Finished dev profile`, 0 warnings/errors) |
+| `cargo test --workspace` | VERIFIED | `docs/evidence/alarms-briefing/cargo_test_raw.txt` (all unit & integration tests passed; 0 failed) |
+| `vitest` & `tsc && vite build` | VERIFIED | `docs/evidence/alarms-briefing/vitest_raw.txt` + `dist/` bundle |
+| Alarm parsing (am/pm, 24h, tomorrow, Hinglish, Tamil-English, relative, rollover, ambiguous, garbage) | VERIFIED | `crates/ruby-core/src/alarms.rs::tests::test_parse_*` |
+| SQLite persistence across restart, missed-alarm check, snooze, cancel, overlapping alarms, MockClock scheduler | VERIFIED | `crates/ruby-core/src/alarms.rs::tests::test_persistence_*`, `test_mock_clock_*`, `test_cancel_*` |
+| Bundled alarm WAV header validity | VERIFIED | `crates/ruby-core/src/alarms.rs::tests::test_bundled_alarm_wav_is_valid_riff` |
+| Telegram `/alarms` and `/cancel_alarm` | VERIFIED | `crates/ruby-remote/tests/mock_telegram_tests.rs::test_telegram_alarms_list_and_cancel` |
+| Morning Briefing fixtures, `invalid_grant`, Outlook stub, HTML/quote strip, prompt-injection, OTP redaction, delta, follow-ups | VERIFIED | `crates/ruby-core/src/briefing/mod.rs::tests::*` |
+| `gitleaks git --verbose` at HEAD | VERIFIED | `docs/evidence/alarms-briefing/gitleaks_raw.txt` (`231 commits scanned`, `~24282419 bytes (24.28 MB)`, `no leaks found`) |
+| Audible alarm ringtone on speaker & TTS playback | **UNVERIFIED-ON-DEVICE** | Requires physical speaker (`docs/ALARMS_BRIEFING_CHECKLIST.md` #1–2) |
+| Windows Toast notification & click-to-open | **UNVERIFIED-ON-DEVICE** | Requires live Windows session (`docs/ALARMS_BRIEFING_CHECKLIST.md` #1, #9) |
+| Real-clock firing, restart recovery, and Windows Task Scheduler wake timer | **UNVERIFIED-ON-DEVICE** | Requires live app & clock (`docs/ALARMS_BRIEFING_CHECKLIST.md` #3, #9) |
+| Live Google OAuth browser consent, Gmail/Calendar/Tasks & IMAP login | **UNVERIFIED-ON-DEVICE** | Requires user OAuth & credentials (`docs/ALARMS_BRIEFING_CHECKLIST.md` #4–8, #11) |
+| Voice briefing queries (`"what do we have today"`) via live mic | **UNVERIFIED-ON-DEVICE** | Requires physical mic (`docs/ALARMS_BRIEFING_CHECKLIST.md` #10) |
+| Real-phone Telegram `/alarms` & morning briefing push | **UNVERIFIED-ON-DEVICE** | Tested only against `MockTelegramServer` |
 
 ---
 
 ## WHAT WAS NOT DONE
-1. **On-device Windows GUI, mouse, microphone, and speaker verification**: No live `cargo run -p ruby-desktop` session was executed by the agent; all visual, focus, drag, audio, and mic items remain `UNVERIFIED-ON-DEVICE` until Haseeb completes `docs/M0_M1_FIX_CHECKLIST.md`.
-2. **`OrbStateMachine` in `send_chat_message`**: `OrbStateMachine` was implemented and unit-tested with all 6 scenarios in `ruby-core`, and `OperationalState::Transcribing` was wired into `dictation_engine` -> `lib.rs`, while `send_chat_message` in `commands.rs` still mutates `state.orb_state` directly rather than delegating its `tokio::spawn` `on_end` callback through `OrbStateMachine`.
-3. **Remote `/do`**: Rather than wiring a remote Computer Use loop over Telegram, `/do` was removed from `/help` and returns `"not available remotely yet"` per option 2 of D4.
-4. **No `git push` and no installer build (`cargo tauri build`)** were run, per instructions.
+1. **Live on-device testing**: No live Windows app launch, speaker playback, Windows toast, OAuth browser login, IMAP login, or real-phone Telegram test was run by the agent; all of these are listed in `docs/ALARMS_BRIEFING_CHECKLIST.md` as `UNVERIFIED-ON-DEVICE`.
+2. **Outlook / Microsoft Graph provider**: Stubbed via `OutlookProviderStub` (`BriefingError::Other`) as requested ("stub the provider trait and document it, do not build yet").
+3. **Drafting email replies**: Explicitly out of scope for this round.
+4. **No `git push`** and **no installer build (`cargo tauri build`)** were performed.

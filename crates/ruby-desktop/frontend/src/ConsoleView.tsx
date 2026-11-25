@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import "./fonts.css";
 import { ConsoleMarkdown } from "./ConsoleMarkdown";
+import { MorningBriefingCard, MorningBriefingReport } from "./MorningBriefingCard";
 import { SettingsPanel } from "./SettingsPanel";
 import { DoctorModal } from "./DoctorModal";
 import { SetupWizard } from "./SetupWizard";
@@ -87,9 +88,23 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
   const [isDoctorOpen, setIsDoctorOpen] = useState(false);
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
-  const [activeDrawer, setActiveDrawer] = useState<"none" | "operator" | "mission" | "voice" | "remote">(
-    "none"
-  );
+  const [activeDrawer, setActiveDrawer] = useState<
+    "none" | "alarms" | "briefing" | "operator" | "mission" | "voice" | "remote"
+  >("none");
+  const [ringingAlarm, setRingingAlarm] = useState<{
+    id: string;
+    label: string;
+    formatted_time: string;
+  } | null>(null);
+  const [alarmsList, setAlarmsList] = useState<
+    Array<{ id: string; label: string; fire_at_utc: string; repeat_rule: string; status: string }>
+  >([]);
+  const [todosList, setTodosList] = useState<
+    Array<{ id: string; title: string; due_date: string | null; completed: boolean }>
+  >([]);
+  const [newTodoTitle, setNewTodoTitle] = useState("");
+  const [briefingReport, setBriefingReport] = useState<MorningBriefingReport | null>(null);
+  const [briefingProgress, setBriefingProgress] = useState<string | null>(null);
 
   // Chat state
   const [messages, setMessages] = useState<MessageItem[]>(
@@ -351,6 +366,40 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
     })
       .then((u) => unlisteners.push(u))
       .catch(() => {});
+    listen<{ alarm: { id: string; label: string }; formatted_time: string }>("alarm_fired", (ev) => {
+      if (ev.payload?.alarm) {
+        setRingingAlarm({
+          id: ev.payload.alarm.id,
+          label: ev.payload.alarm.label,
+          formatted_time: ev.payload.formatted_time,
+        });
+      }
+    })
+      .then((u) => unlisteners.push(u))
+      .catch(() => {});
+    listen<MorningBriefingReport>("morning_briefing_ready", (ev) => {
+      if (ev.payload) {
+        setBriefingReport(ev.payload);
+        setBriefingProgress(null);
+        setActiveDrawer("briefing");
+      }
+    })
+      .then((u) => unlisteners.push(u))
+      .catch(() => {});
+    listen<{ message: string }>("briefing_progress", (ev) => {
+      if (ev.payload?.message) {
+        setBriefingProgress(ev.payload.message);
+      }
+    })
+      .then((u) => unlisteners.push(u))
+      .catch(() => {});
+
+    invoke<Array<{ id: string; label: string; fire_at_utc: string; repeat_rule: string; status: string }>>("list_alarms")
+      .then(setAlarmsList)
+      .catch(() => {});
+    invoke<Array<{ id: string; title: string; due_date: string | null; completed: boolean }>>("list_todos_cmd")
+      .then(setTodosList)
+      .catch(() => {});
 
     return () => {
       unlisteners.forEach((u) => u());
@@ -476,7 +525,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "0.375rem", flexWrap: "wrap" }}>
-          {(["operator", "mission", "voice", "remote"] as const).map((tab) => {
+          {(["alarms", "briefing", "operator", "mission", "voice", "remote"] as const).map((tab) => {
             const active = activeDrawer === tab;
             return (
               <button
@@ -595,6 +644,61 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
         </div>
       )}
 
+      {/* ── Active Ringing Alarm Banner (Dismiss / Snooze 5m / 10m) ───────── */}
+      {ringingAlarm && (
+        <div
+          role="alertdialog"
+          data-testid="alarm-ringing-banner"
+          style={{
+            flexShrink: 0,
+            padding: "0.625rem 1rem",
+            backgroundColor: "#F6ECD9",
+            borderBottom: "1px solid #86560D",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "0.75rem",
+            flexWrap: "wrap",
+          }}
+        >
+          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: "12px", fontWeight: 600, color: "#86560D" }}>
+            ALARM RINGING: {ringingAlarm.label} ({ringingAlarm.formatted_time})
+          </span>
+          <div style={{ display: "flex", gap: "0.375rem" }}>
+            <button
+              type="button"
+              onClick={async () => {
+                await invoke("snooze_alarm_cmd", { id: ringingAlarm.id, minutes: 5 }).catch(() => {});
+                setRingingAlarm(null);
+              }}
+              style={{ borderRadius: "9999px", border: "1px solid #86560D", backgroundColor: "#FFFFFF", color: "#86560D", padding: "0.25rem 0.65rem", fontFamily: "'Geist Mono', monospace", fontSize: "11px", cursor: "pointer" }}
+            >
+              Snooze 5m
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await invoke("snooze_alarm_cmd", { id: ringingAlarm.id, minutes: 10 }).catch(() => {});
+                setRingingAlarm(null);
+              }}
+              style={{ borderRadius: "9999px", border: "1px solid #86560D", backgroundColor: "#FFFFFF", color: "#86560D", padding: "0.25rem 0.65rem", fontFamily: "'Geist Mono', monospace", fontSize: "11px", cursor: "pointer" }}
+            >
+              Snooze 10m
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await invoke("dismiss_alarm_cmd", { id: ringingAlarm.id }).catch(() => {});
+                setRingingAlarm(null);
+              }}
+              style={{ borderRadius: "9999px", border: "none", backgroundColor: "#16181D", color: "#F5F3EE", padding: "0.25rem 0.75rem", fontFamily: "'Geist Mono', monospace", fontSize: "11px", cursor: "pointer" }}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ── Optional Help Card (B3 Dictation Modes Documentation) ─────────── */}
       {isHelpOpen && (
         <section
@@ -630,13 +734,118 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
           data-testid="console-drawer"
           style={{
             flexShrink: 0,
-            maxHeight: "38vh",
+            maxHeight: "48vh",
             overflowY: "auto",
             padding: "0.75rem 1rem",
             backgroundColor: "#FFFFFF",
             borderBottom: "1px solid #C8C2B5",
           }}
         >
+          {activeDrawer === "briefing" && (
+            <MorningBriefingCard
+              report={briefingReport}
+              progressText={briefingProgress}
+              onRefresh={async () => {
+                setBriefingProgress("Checking inboxes & calendars...");
+                const rep = await invoke<MorningBriefingReport>("run_morning_briefing_now", { forceRefresh: true });
+                setBriefingReport(rep);
+                setBriefingProgress(null);
+              }}
+              onReadAloud={() => {
+                sendChatText("read my briefing");
+              }}
+            />
+          )}
+
+          {activeDrawer === "alarms" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong style={{ fontFamily: "'Geist Mono', monospace", fontSize: "11px", textTransform: "uppercase" }}>
+                  Alarms &amp; Reminders ({alarmsList.length})
+                </strong>
+                <button
+                  type="button"
+                  onClick={async () => setAlarmsList(await invoke("list_alarms"))}
+                  style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.15rem 0.6rem", fontSize: "11px", fontFamily: "'Geist Mono', monospace" }}
+                >
+                  Refresh
+                </button>
+              </div>
+              {alarmsList.length === 0 ? (
+                <span style={{ fontSize: "12px", color: "#5F626A" }}>No active alarms. Try &ldquo;set an alarm for 4 pm&rdquo;.</span>
+              ) : (
+                alarmsList.map((a) => (
+                  <div key={a.id} style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", borderTop: "1px solid #C8C2B5", paddingTop: "0.25rem" }}>
+                    <span>
+                      <strong>{a.label}</strong> — {new Date(a.fire_at_utc).toLocaleString()} ({a.repeat_rule}, {a.status})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await invoke("cancel_alarm_cmd", { id: a.id });
+                        setAlarmsList(await invoke("list_alarms"));
+                      }}
+                      style={{ borderRadius: "9999px", border: "1px solid #B53A26", color: "#B53A26", backgroundColor: "#FFFFFF", padding: "0.1rem 0.5rem", fontSize: "10px" }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ))
+              )}
+
+              <div style={{ borderTop: "1px solid #C8C2B5", paddingTop: "0.5rem" }}>
+                <strong style={{ fontFamily: "'Geist Mono', monospace", fontSize: "11px", textTransform: "uppercase" }}>
+                  Ruby To-Dos ({todosList.length})
+                </strong>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!newTodoTitle.trim()) return;
+                    await invoke("add_todo_cmd", { title: newTodoTitle.trim(), dueDate: null });
+                    setNewTodoTitle("");
+                    setTodosList(await invoke("list_todos_cmd"));
+                  }}
+                  style={{ display: "flex", gap: "0.5rem", marginTop: "0.35rem" }}
+                >
+                  <input
+                    value={newTodoTitle}
+                    onChange={(e) => setNewTodoTitle(e.target.value)}
+                    placeholder="Add a local to-do..."
+                    style={{ flex: 1, border: "1px solid #C8C2B5", borderRadius: "0.5rem", padding: "0.3rem 0.6rem", fontSize: "12px" }}
+                  />
+                  <button type="submit" style={{ borderRadius: "9999px", backgroundColor: "#16181D", color: "#F5F3EE", border: "none", padding: "0.3rem 0.75rem", fontSize: "11px" }}>
+                    Add
+                  </button>
+                </form>
+                {todosList.map((t) => (
+                  <div key={t.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", marginTop: "0.25rem" }}>
+                    <label style={{ display: "flex", alignItems: "center", gap: "0.35rem", textDecoration: t.completed ? "line-through" : "none" }}>
+                      <input
+                        type="checkbox"
+                        checked={t.completed}
+                        onChange={async (e) => {
+                          await invoke("toggle_todo_cmd", { id: t.id, completed: e.target.checked });
+                          setTodosList(await invoke("list_todos_cmd"));
+                        }}
+                      />
+                      {t.title}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await invoke("delete_todo_cmd", { id: t.id });
+                        setTodosList(await invoke("list_todos_cmd"));
+                      }}
+                      style={{ background: "none", border: "none", color: "#B53A26", cursor: "pointer", fontSize: "11px" }}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {activeDrawer === "operator" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
               <div style={{ display: "flex", gap: "0.5rem" }}>

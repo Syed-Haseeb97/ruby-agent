@@ -96,10 +96,50 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
   const [voiceTestError, setVoiceTestError] = useState<string | null>(null);
   const [voiceTesting, setVoiceTesting] = useState(false);
 
+  // Alarms & Morning Briefing State (Parts 1 & 2)
+  const [wakeTimerEnabled, setWakeTimerEnabled] = useState(false);
+  const [briefingAccounts, setBriefingAccounts] = useState<
+    Array<{ id: string; label: string; email: string; kind: string; needs_reconnect: boolean }>
+  >([]);
+  const [briefingPrefs, setBriefingPrefs] = useState<{
+    enabled: boolean;
+    schedule_hhmm: string;
+    weekdays_only: boolean;
+    window_hours: number;
+    calendar_days: number;
+    language: "English" | "Hinglish";
+    telegram_push_enabled: boolean;
+    enabled_categories: string[];
+  }>({
+    enabled: true,
+    schedule_hhmm: "07:30",
+    weekdays_only: false,
+    window_hours: 24,
+    calendar_days: 2,
+    language: "English",
+    telegram_push_enabled: false,
+    enabled_categories: [],
+  });
+  const [briefingRules, setBriefingRules] = useState<
+    Array<{ id: string; pattern: string; target_importance: string }>
+  >([]);
+  const [googleClientId, setGoogleClientId] = useState("");
+  const [googleClientSecret, setGoogleClientSecret] = useState("");
+  const [googleLabel, setGoogleLabel] = useState("Gmail personal");
+  const [googleEmail, setGoogleEmail] = useState("");
+  const [imapLabel, setImapLabel] = useState("");
+  const [imapEmail, setImapEmail] = useState("");
+  const [imapHost, setImapHost] = useState("imap.gmail.com");
+  const [imapPort, setImapPort] = useState(993);
+  const [imapPass, setImapPass] = useState("");
+
   useEffect(() => {
     if (isOpen) {
       loadConfig();
       loadProviderChain();
+      invoke<any>("list_briefing_accounts").then(setBriefingAccounts).catch(() => {});
+      invoke<any>("get_briefing_preferences").then((p) => p && setBriefingPrefs(p)).catch(() => {});
+      invoke<any>("list_briefing_rules").then(setBriefingRules).catch(() => {});
     }
   }, [isOpen]);
 
@@ -928,6 +968,273 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   TTS Error: {voiceTestError}
                 </div>
               )}
+            </div>
+          </div>
+
+          {/* Alarms & Morning Briefing (Parts 1 & 2) */}
+          <div className="space-y-4 pt-2 border-t border-[#C8C2B5]">
+            <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#5F626A]">
+              Alarms &amp; Morning Briefing
+            </h3>
+
+            {/* Test Alarm in 10s & Wake Timer */}
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-[#C8C2B5]/50">
+              <div>
+                <span className="text-sm font-semibold text-[#16181D]">Alarms &amp; Power Disclosure</span>
+                <p className="text-xs text-[#5F626A]">
+                  Alarms will NOT fire while the laptop is asleep or shut down unless a Windows wake timer is configured.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const msg = await invoke<string>("test_alarm_10s");
+                    setStatusMessage(msg);
+                  } catch (err: any) {
+                    setErrorMessage(String(err));
+                  }
+                }}
+                className="rounded-full bg-[#16181D] text-[#F5F3EE] px-4 py-1.5 text-xs font-mono"
+              >
+                Test alarm in 10 seconds
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between py-2 border-b border-[#C8C2B5]/50">
+              <div>
+                <span className="text-sm font-semibold text-[#16181D]">
+                  Windows Task Scheduler Wake Timer (Optional)
+                </span>
+                <p className="text-xs text-[#5F626A]">
+                  OFF by default. Attempts to register a Windows scheduled wake task for your morning briefing time.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="Windows Task Scheduler Wake Timer"
+                checked={wakeTimerEnabled}
+                onChange={async (e) => {
+                  const en = e.target.checked;
+                  setWakeTimerEnabled(en);
+                  try {
+                    const msg = await invoke<string>("configure_wake_timer_cmd", {
+                      enabled: en,
+                      hhmm: briefingPrefs.schedule_hhmm,
+                    });
+                    setStatusMessage(msg);
+                  } catch (err: any) {
+                    setErrorMessage(String(err));
+                  }
+                }}
+                className="w-4 h-4 accent-[#16181D]"
+              />
+            </div>
+
+            {/* Morning Briefing Schedule & Preferences */}
+            <div className="space-y-2 py-2 border-b border-[#C8C2B5]/50">
+              <div className="flex flex-wrap gap-3 items-center">
+                <label className="text-xs font-mono">
+                  Time:{" "}
+                  <input
+                    type="time"
+                    value={briefingPrefs.schedule_hhmm}
+                    onChange={(e) => setBriefingPrefs((p) => ({ ...p, schedule_hhmm: e.target.value }))}
+                    className="border border-[#C8C2B5] rounded px-2 py-0.5 bg-[#F5F3EE]"
+                  />
+                </label>
+                <label className="text-xs font-mono">
+                  Window (h):{" "}
+                  <input
+                    type="number"
+                    min={1}
+                    max={168}
+                    value={briefingPrefs.window_hours}
+                    onChange={(e) =>
+                      setBriefingPrefs((p) => ({ ...p, window_hours: Number(e.target.value) || 24 }))
+                    }
+                    className="border border-[#C8C2B5] rounded px-2 py-0.5 w-16 bg-[#F5F3EE]"
+                  />
+                </label>
+                <label className="text-xs font-mono">
+                  Language:{" "}
+                  <select
+                    value={briefingPrefs.language}
+                    onChange={(e) =>
+                      setBriefingPrefs((p) => ({
+                        ...p,
+                        language: e.target.value as "English" | "Hinglish",
+                      }))
+                    }
+                    className="border border-[#C8C2B5] rounded px-2 py-0.5 bg-[#FFFFFF]"
+                  >
+                    <option value="English">English</option>
+                    <option value="Hinglish">Hinglish</option>
+                  </select>
+                </label>
+                <label className="text-xs font-mono flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={briefingPrefs.weekdays_only}
+                    onChange={(e) =>
+                      setBriefingPrefs((p) => ({ ...p, weekdays_only: e.target.checked }))
+                    }
+                  />
+                  Weekdays only
+                </label>
+                <label className="text-xs font-mono flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={briefingPrefs.telegram_push_enabled}
+                    onChange={(e) =>
+                      setBriefingPrefs((p) => ({ ...p, telegram_push_enabled: e.target.checked }))
+                    }
+                  />
+                  Telegram push
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await invoke("save_briefing_preferences", { prefs: briefingPrefs });
+                    setStatusMessage("Morning briefing preferences saved.");
+                  }}
+                  className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-3 py-1 text-xs font-mono"
+                >
+                  Save Briefing Schedule
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await invoke("run_morning_briefing_now", { forceRefresh: true });
+                      setStatusMessage("Morning briefing generated. Open Briefing tab in console.");
+                    } catch (err: any) {
+                      setErrorMessage(String(err));
+                    }
+                  }}
+                  className="rounded-full bg-[#16181D] text-[#F5F3EE] px-3 py-1 text-xs font-mono"
+                >
+                  Run briefing now
+                </button>
+                <button
+                  type="button"
+                  onClick={() => invoke("test_briefing_notification")}
+                  className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-3 py-1 text-xs font-mono"
+                >
+                  Test notification
+                </button>
+              </div>
+            </div>
+
+            {/* Connected Accounts (Google OAuth + Generic IMAP) */}
+            <div className="space-y-2 py-2 border-b border-[#C8C2B5]/50">
+              <span className="text-sm font-semibold text-[#16181D]">
+                Connected Mailboxes &amp; Calendars ({briefingAccounts.length})
+              </span>
+              <p className="text-xs text-[#5F626A]">
+                Read-only scopes (gmail.readonly, calendar.readonly, tasks.readonly). Tokens stay in Windows Credential Manager.
+                Note: if your Google Cloud OAuth app is left in &ldquo;Testing&rdquo; status, refresh tokens expire after ~7 days — publish your personal OAuth app to &ldquo;In production&rdquo; so tokens persist.
+              </p>
+              {briefingAccounts.map((acc) => (
+                <div key={acc.id} className="flex justify-between items-center text-xs font-mono bg-[#F5F3EE] px-3 py-1.5 rounded border border-[#C8C2B5]">
+                  <span>
+                    {acc.label} ({acc.email}) [{acc.kind}] {acc.needs_reconnect ? "— Re-connect Gmail!" : ""}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const updated = await invoke<any>("disconnect_briefing_account", { accountId: acc.id });
+                      setBriefingAccounts(updated);
+                    }}
+                    className="text-[#B53A26] underline"
+                  >
+                    Disconnect
+                  </button>
+                </div>
+              ))}
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <input value={googleLabel} onChange={(e) => setGoogleLabel(e.target.value)} placeholder="Account label (e.g. Gmail personal)" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs" />
+                <input value={googleEmail} onChange={(e) => setGoogleEmail(e.target.value)} placeholder="Email address" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs" />
+                <input value={googleClientId} onChange={(e) => setGoogleClientId(e.target.value)} placeholder="Google OAuth Client ID" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs font-mono" />
+                <input type="password" value={googleClientSecret} onChange={(e) => setGoogleClientSecret(e.target.value)} placeholder="Client Secret (if required)" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs font-mono" />
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const acc = await invoke<any>("connect_google_account", {
+                      clientId: googleClientId,
+                      clientSecret: googleClientSecret || null,
+                      label: googleLabel,
+                      email: googleEmail,
+                    });
+                    setBriefingAccounts((prev) => [...prev, acc]);
+                    setStatusMessage(`Connected ${acc.label}`);
+                  } catch (err: any) {
+                    setErrorMessage(`Google OAuth failed: ${err}`);
+                  }
+                }}
+                className="rounded-full border border-[#16181D] bg-[#FFFFFF] px-3 py-1 text-xs font-mono"
+              >
+                Connect Google (Browser PKCE)
+              </button>
+
+              <div className="grid grid-cols-3 gap-2 pt-2">
+                <input value={imapLabel} onChange={(e) => setImapLabel(e.target.value)} placeholder="IMAP label (College)" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs" />
+                <input value={imapEmail} onChange={(e) => setImapEmail(e.target.value)} placeholder="IMAP user/email" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs" />
+                <input value={imapHost} onChange={(e) => setImapHost(e.target.value)} placeholder="IMAP host" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs font-mono" />
+                <input type="number" value={imapPort} onChange={(e) => setImapPort(Number(e.target.value) || 993)} placeholder="993" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs font-mono" />
+                <input type="password" value={imapPass} onChange={(e) => setImapPass(e.target.value)} placeholder="App password" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs font-mono" />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const acc = await invoke<any>("add_imap_account", {
+                        label: imapLabel || "IMAP",
+                        email: imapEmail,
+                        host: imapHost,
+                        port: imapPort,
+                        appPassword: imapPass,
+                      });
+                      setBriefingAccounts((prev) => [...prev, acc]);
+                      setImapPass("");
+                      setStatusMessage(`Added IMAP account ${acc.label}`);
+                    } catch (err: any) {
+                      setErrorMessage(String(err));
+                    }
+                  }}
+                  className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-3 py-1 text-xs font-mono"
+                >
+                  Add IMAP
+                </button>
+              </div>
+            </div>
+
+            {/* Learned Rules & Privacy Disclosure */}
+            <div className="space-y-1.5">
+              <span className="text-xs font-mono font-semibold text-[#5F626A]">
+                Learned Importance Rules ({briefingRules.length})
+              </span>
+              {briefingRules.map((r) => (
+                <div key={r.id} className="flex justify-between text-xs font-mono bg-[#F5F3EE] px-2 py-1 rounded">
+                  <span>&ldquo;{r.pattern}&rdquo; → {r.target_importance}</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await invoke("delete_briefing_rule_cmd", { id: r.id });
+                      setBriefingRules((prev) => prev.filter((x) => x.id !== r.id));
+                    }}
+                    className="text-[#B53A26]"
+                  >
+                    Delete
+                  </button>
+                </div>
+              ))}
+              <p className="text-[11px] text-[#5F626A] bg-[#F5F3EE] p-2 rounded border border-[#C8C2B5]">
+                <strong>Privacy Disclosure:</strong> Only email sender, subject, and HTML-stripped body (truncated to 1500 chars) are sent to your active provider chain ({lastServed || "configured provider"}) for read-only classification. OTP codes and email bodies are never logged.
+              </p>
             </div>
           </div>
 

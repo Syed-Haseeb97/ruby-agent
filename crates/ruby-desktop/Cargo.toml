@@ -21,6 +21,7 @@ ruby-core.workspace = true
 ruby-dictation.workspace = true
 ruby-remote.workspace = true
 uuid.workspace = true
+chrono.workspace = true
 keyring = "3"
 
 tauri = { version = "2.2", features = ["tray-icon"] }
