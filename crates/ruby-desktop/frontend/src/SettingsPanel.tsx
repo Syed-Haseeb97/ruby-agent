@@ -151,6 +151,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
   const [importJsonText, setImportJsonText] = useState("");
   const [importDiff, setImportDiff] = useState<Array<{ field: string; old_value: string; new_value: string }>>([]);
   const [exportedJson, setExportedJson] = useState("");
+  const [memSettings, setMemSettings] = useState({
+    proposals_enabled: true,
+    max_proposals_per_day: 5,
+    pause_for_session: false,
+    summaries_enabled: true,
+    summary_retention_days: 90,
+    recall_token_budget: 400,
+    embeddings_enabled: true,
+  });
+  const [memDbInfo, setMemDbInfo] = useState<{ path: string; size_bytes: number } | null>(null);
   const [briefingAccounts, setBriefingAccounts] = useState<
     Array<{ id: string; label: string; email: string; kind: string; needs_reconnect: boolean }>
   >([]);
@@ -196,6 +206,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
       invoke<any>("get_watcher_config").then((w) => w && setWatcherCfg(w)).catch(() => {});
       invoke<any>("list_routines").then((r) => Array.isArray(r) && setRoutinesList(r)).catch(() => {});
       invoke<any>("get_persona_config").then((p) => p && setPersonaCfg(p)).catch(() => {});
+      invoke<any>("get_memory_settings_cmd").then((m) => m && setMemSettings(m)).catch(() => {});
+      invoke<any>("get_memory_db_info_cmd").then((d) => d && setMemDbInfo(d)).catch(() => {});
     }
   }, [isOpen]);
 
@@ -1709,6 +1721,91 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 </div>
               )}
             </div>
+          </section>
+
+          {/* Memory & Conversation Summaries (B4, C2, D1, F4) */}
+          <section className="space-y-3 border-t border-[#C8C2B5] pt-4">
+            <h3 className="font-mono text-xs uppercase tracking-widest text-[#16181D] font-semibold">
+              Memory &amp; Conversation Summaries
+            </h3>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={memSettings.proposals_enabled}
+                  onChange={(e) => setMemSettings((m) => ({ ...m, proposals_enabled: e.target.checked }))}
+                />
+                <span>Memory Proposals (default ON)</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={memSettings.pause_for_session}
+                  onChange={(e) => setMemSettings((m) => ({ ...m, pause_for_session: e.target.checked }))}
+                />
+                <span>Pause proposals for this conversation</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={memSettings.summaries_enabled}
+                  onChange={(e) => setMemSettings((m) => ({ ...m, summaries_enabled: e.target.checked }))}
+                />
+                <span>Auto-summarize sessions (default ON)</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={memSettings.embeddings_enabled}
+                  onChange={(e) => setMemSettings((m) => ({ ...m, embeddings_enabled: e.target.checked }))}
+                />
+                <span>Meaning recall embeddings (Gemini + fallback)</span>
+              </label>
+              <div>
+                <label className="block font-mono text-[11px] text-[#5F626A] mb-1">Max proposals / day</label>
+                <input
+                  type="number"
+                  value={memSettings.max_proposals_per_day}
+                  onChange={(e) => setMemSettings((m) => ({ ...m, max_proposals_per_day: Number(e.target.value) || 5 }))}
+                  className="w-full border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                />
+              </div>
+              <div>
+                <label className="block font-mono text-[11px] text-[#5F626A] mb-1">Summary retention (days)</label>
+                <input
+                  type="number"
+                  value={memSettings.summary_retention_days}
+                  onChange={(e) => setMemSettings((m) => ({ ...m, summary_retention_days: Number(e.target.value) || 90 }))}
+                  className="w-full border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                />
+              </div>
+            </div>
+            {memDbInfo && (
+              <div className="flex items-center justify-between p-2 rounded border border-[#C8C2B5] bg-[#F5F3EE] text-[11px] font-mono">
+                <span>DB: {memDbInfo.path} ({(memDbInfo.size_bytes / 1024).toFixed(1)} KB)</span>
+                <button
+                  type="button"
+                  onClick={() => invoke("open_memory_folder_cmd")}
+                  className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-3 py-0.5 text-[11px]"
+                >
+                  Open folder
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await invoke("save_memory_settings_cmd", { settings: memSettings });
+                  setStatusMessage("Memory settings saved.");
+                } catch (err) {
+                  setErrorMessage(String(err));
+                }
+              }}
+              className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-4 py-1.5 text-xs font-mono hover:bg-stone-50"
+            >
+              Save Memory Settings
+            </button>
           </section>
 
           {/* Notifications */}

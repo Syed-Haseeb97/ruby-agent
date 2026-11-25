@@ -231,4 +231,36 @@ describe("Editorial ConsoleView (Part C)", () => {
     expect(Math.round(computeOrbFrameIntervalMs("Thinking", "balanced"))).toBe(Math.round(1000 / 30));
     expect(Math.round(computeOrbFrameIntervalMs("Idle", "performance"))).toBe(Math.round(1000 / 8));
   });
+
+  it("renders MemoryPanel search, filters, edit, delete confirmation, and import preview", async () => {
+    const { MemoryPanel } = await import("./MemoryPanel");
+    render(<MemoryPanel isOpen={true} onClose={() => {}} />);
+    expect(screen.getByLabelText("Search memories")).toBeTruthy();
+    expect(screen.getByLabelText("Filter by kind")).toBeTruthy();
+    expect(screen.getByLabelText("Filter by source")).toBeTruthy();
+    expect(screen.getByLabelText("Import memories JSON")).toBeTruthy();
+    expect(screen.getByText(/Export JSON/i)).toBeTruthy();
+    expect(screen.getByText(/Preview Import/i)).toBeTruthy();
+  });
+
+  it("renders Memories used disclosure under assistant messages", () => {
+    render(
+      <ConsoleView
+        initialMessages={[
+          {
+            id: "a1",
+            role: "assistant",
+            text: "You prefer Earl Grey tea.",
+            memoriesUsed: [
+              { id: 1, category: "preference", text: "I drink Earl Grey tea", created_at: "2026-11-25T00:00:00Z" },
+            ],
+            timestamp: "10:00",
+          },
+        ]}
+      />
+    );
+    const disclosure = screen.getByTestId("memories-used-disclosure");
+    expect(disclosure.textContent).toContain("Memories used (1)");
+    expect(disclosure.textContent).toContain("I drink Earl Grey tea");
+  });
 });

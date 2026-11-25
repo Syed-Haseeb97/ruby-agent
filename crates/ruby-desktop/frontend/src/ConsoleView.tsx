@@ -7,6 +7,7 @@ import { MorningBriefingCard, MorningBriefingReport } from "./MorningBriefingCar
 import { SettingsPanel } from "./SettingsPanel";
 import { DoctorModal } from "./DoctorModal";
 import { SetupWizard } from "./SetupWizard";
+import { MemoryPanel, MemoryEntryItem } from "./MemoryPanel";
 
 export interface RemoteStatus {
   enabled: boolean;
@@ -24,6 +25,7 @@ export interface ChatTurnResult {
   served_backend: string;
   tts_engine: string;
   suggested_action?: string;
+  memories_used?: MemoryEntryItem[];
 }
 
 export interface MessageItem {
@@ -34,6 +36,7 @@ export interface MessageItem {
   servedBackend?: string;
   ttsEngine?: string;
   suggestedAction?: string;
+  memoriesUsed?: MemoryEntryItem[];
   timestamp: string;
 }
 
@@ -172,6 +175,13 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
   const [selWindow, setSelWindow] = useState<string>("");
   const [selResult, setSelResult] = useState<{ output_text: string; can_replace: boolean } | null>(null);
   const [selBusy, setSelBusy] = useState<boolean>(false);
+  const [isMemoryOpen, setIsMemoryOpen] = useState<boolean>(false);
+  const [privateChat, setPrivateChat] = useState<boolean>(false);
+  const [pendingProposals, setPendingProposals] = useState<
+    Array<{ id: string; text: string; kind: string; supersedes_text?: string | null }>
+  >([]);
+  const [editingProposalId, setEditingProposalId] = useState<string | null>(null);
+  const [editingProposalText, setEditingProposalText] = useState<string>("");
 
   // ── Scroll Management ─────────────────────────────────────────────────────
   const handleScroll = useCallback(() => {
@@ -263,6 +273,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
           servedBackend: result.served_backend,
           ttsEngine: result.tts_engine,
           suggestedAction: result.suggested_action,
+          memoriesUsed: result.memories_used,
           timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         };
         setMessages((prev) => [...prev, assistantMsg]);
@@ -405,6 +416,19 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
       .catch(() => {});
     invoke<Array<{ id: string; title: string; due_date: string | null; completed: boolean }>>("list_todos_cmd")
       .then(setTodosList)
+      .catch(() => {});
+    listen<Array<{ id: string; text: string; kind: string; supersedes_text?: string | null }>>(
+      "memory_proposals_updated",
+      (ev) => {
+        if (Array.isArray(ev.payload)) {
+          setPendingProposals((prev) => [...ev.payload, ...prev]);
+        }
+      }
+    )
+      .then((u) => unlisteners.push(u))
+      .catch(() => {});
+    invoke<Array<{ id: string; text: string; kind: string; supersedes_text?: string | null }>>("list_proposals_cmd")
+      .then((p) => Array.isArray(p) && setPendingProposals(p))
       .catch(() => {});
 
     return () => {
@@ -637,6 +661,46 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             }}
           >
             Selection
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const next = await invoke<boolean>("toggle_private_chat_cmd");
+                setPrivateChat(next);
+              } catch {
+                setPrivateChat((p) => !p);
+              }
+            }}
+            data-testid="private-chat-toggle"
+            style={{
+              borderRadius: "9999px",
+              border: `1px solid ${privateChat ? "#86560D" : "#C8C2B5"}`,
+              backgroundColor: privateChat ? "#F6ECD9" : "#FFFFFF",
+              color: privateChat ? "#86560D" : "#16181D",
+              padding: "0.25rem 0.625rem",
+              fontFamily: "'Geist Mono', monospace",
+              fontSize: "11px",
+              cursor: "pointer",
+            }}
+          >
+            {privateChat ? "Private chat ON" : "Private chat OFF"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsMemoryOpen(true)}
+            style={{
+              borderRadius: "9999px",
+              border: "1px solid #C8C2B5",
+              backgroundColor: "#FFFFFF",
+              color: "#16181D",
+              padding: "0.25rem 0.625rem",
+              fontFamily: "'Geist Mono', monospace",
+              fontSize: "11px",
+              cursor: "pointer",
+            }}
+          >
+            Memory
           </button>
           <button
             type="button"
@@ -1133,8 +1197,105 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                 <span>{msg.timestamp}</span>
               </div>
               <ConsoleMarkdown content={msg.text} />
+              {msg.role === "assistant" && msg.memoriesUsed && msg.memoriesUsed.length > 0 && (
+                <details data-testid="memories-used-disclosure" style={{ marginTop: "0.5rem", borderTop: "1px solid #E5E0D5", paddingTop: "0.35rem", fontSize: "11px", color: "#5F626A" }}>
+                  <summary style={{ cursor: "pointer", fontFamily: "'Geist Mono', monospace", fontSize: "10px" }}>
+                    Memories used ({msg.memoriesUsed.length})
+                  </summary>
+                  <ul style={{ margin: "0.35rem 0 0 1rem", padding: 0 }}>
+                    {msg.memoriesUsed.map((mem) => (
+                      <li key={mem.id} style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", marginBottom: "0.2rem" }}>
+                        <span>{mem.text}</span>
+                        <span style={{ display: "flex", gap: "0.3rem" }}>
+                          <button type="button" onClick={() => setIsMemoryOpen(true)} style={{ fontSize: "10px", textDecoration: "underline", background: "none", border: "none", cursor: "pointer" }}>Open</button>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </article>
           ))}
+
+          {/* Static Memory Proposal Card (B2) */}
+          {pendingProposals.length > 0 && (
+            <div data-testid="memory-proposal-card" style={{ alignSelf: "flex-start", maxWidth: "85%", backgroundColor: "#FFFFFF", border: "1px solid #C8C2B5", borderRadius: "0.875rem", padding: "0.65rem 0.9rem", fontSize: "12px" }}>
+              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: "10px", textTransform: "uppercase", color: "#5F626A" }}>
+                {pendingProposals[0].supersedes_text ? "Memory Update Proposal" : "Memory Proposal"}
+              </div>
+              {pendingProposals[0].supersedes_text && (
+                <div style={{ fontSize: "11px", color: "#86560D", marginTop: "0.2rem" }}>
+                  Replaces: &ldquo;{pendingProposals[0].supersedes_text}&rdquo;
+                </div>
+              )}
+              {editingProposalId === pendingProposals[0].id ? (
+                <div style={{ display: "flex", gap: "0.4rem", marginTop: "0.35rem" }}>
+                  <input value={editingProposalText} onChange={(e) => setEditingProposalText(e.target.value)} style={{ flex: 1, border: "1px solid #C8C2B5", borderRadius: "0.4rem", padding: "0.2rem 0.4rem", fontSize: "12px" }} />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const p = pendingProposals[0];
+                      await invoke("accept_proposal_cmd", { proposalId: p.id, editedText: editingProposalText });
+                      setEditingProposalId(null);
+                      setPendingProposals((prev) => prev.slice(1));
+                    }}
+                    style={{ borderRadius: "9999px", backgroundColor: "#16181D", color: "#F5F3EE", padding: "0.2rem 0.6rem", fontSize: "11px" }}
+                  >
+                    Save
+                  </button>
+                </div>
+              ) : (
+                <div style={{ marginTop: "0.25rem", color: "#16181D" }}>
+                  Remember: <strong>{pendingProposals[0].text}</strong>?
+                </div>
+              )}
+              <div style={{ display: "flex", gap: "0.35rem", marginTop: "0.45rem" }}>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const p = pendingProposals[0];
+                    await invoke("accept_proposal_cmd", { proposalId: p.id, editedText: null });
+                    setPendingProposals((prev) => prev.slice(1));
+                  }}
+                  style={{ borderRadius: "9999px", backgroundColor: "#1D6B52", color: "#FFFFFF", padding: "0.2rem 0.65rem", fontSize: "11px" }}
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingProposalId(pendingProposals[0].id);
+                    setEditingProposalText(pendingProposals[0].text);
+                  }}
+                  style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.2rem 0.65rem", fontSize: "11px" }}
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const p = pendingProposals[0];
+                    await invoke("reject_proposal_cmd", { proposalId: p.id });
+                    setPendingProposals((prev) => prev.slice(1));
+                  }}
+                  style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.2rem 0.65rem", fontSize: "11px" }}
+                >
+                  No
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const p = pendingProposals[0];
+                    await invoke("suppress_proposal_cmd", { proposalId: p.id, pattern: p.text });
+                    setPendingProposals((prev) => prev.slice(1));
+                  }}
+                  style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.2rem 0.65rem", fontSize: "11px" }}
+                >
+                  Never ask about this
+                </button>
+              </div>
+            </div>
+          )}
 
           {isThinking && (
             <div
@@ -1483,7 +1644,8 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
         </div>
       )}
 
-      {/* ── Settings / Doctor / Setup Wizard ─────────────────────────────── */}
+      {/* ── Settings / Memory / Doctor / Setup Wizard ───────────────────── */}
+      <MemoryPanel isOpen={isMemoryOpen} onClose={() => setIsMemoryOpen(false)} />
       <SettingsPanel isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
       <DoctorModal isOpen={isDoctorOpen} onClose={() => setIsDoctorOpen(false)} />
       <SetupWizard isOpen={isWizardOpen} onComplete={() => setIsWizardOpen(false)} />

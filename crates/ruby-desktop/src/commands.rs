@@ -141,6 +141,8 @@ pub struct ChatTurnResult {
     pub tts_engine: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggested_action: Option<String>,
+    #[serde(default)]
+    pub memories_used: Vec<ruby_memory::MemoryEntry>,
 }
 
 pub async fn determine_chat_suggestion_async(
@@ -216,6 +218,7 @@ pub async fn send_chat_message(
             served_backend: "tool_execution".into(),
             tts_engine: "none".into(),
             suggested_action: None,
+            memories_used: Vec::new(),
         });
     }
 
@@ -242,6 +245,7 @@ pub async fn send_chat_message(
             served_backend: "memory_store".into(),
             tts_engine: "none".into(),
             suggested_action: None,
+            memories_used: Vec::new(),
         });
     }
 
@@ -268,6 +272,7 @@ pub async fn send_chat_message(
             served_backend: "memory_search".into(),
             tts_engine: "none".into(),
             suggested_action: None,
+            memories_used: Vec::new(),
         });
     }
 
@@ -279,14 +284,53 @@ pub async fn send_chat_message(
         req_id
     };
 
-    // 5. Multi-turn LLM chat call (with Persona + ReplyLanguage system fragment)
+    // 5. Multi-turn LLM chat call (with Persona + Hybrid Memory Recall as passive DATA)
     let persona_frag = {
         let p = state.persona_config.lock().unwrap();
         ruby_core::persona::persona_system_prompt_fragment(&p)
     };
+    let mem_cfg = state.memory_settings.lock().unwrap().clone();
+    let recall_t0 = std::time::Instant::now();
+    let embedder_opt: Option<ruby_core::memory_manager::GeminiEmbeddingProvider> =
+        if mem_cfg.embeddings_enabled {
+            ruby_memory::get_secret("GEMINI_API_KEY")
+                .map(ruby_core::memory_manager::GeminiEmbeddingProvider::new)
+        } else {
+            None
+        };
+    let memories_used = ruby_core::memory_manager::hybrid_recall_memories(
+        &state.sqlite_store,
+        embedder_opt
+            .as_ref()
+            .map(|e| e as &dyn ruby_core::memory_manager::EmbeddingProvider),
+        trimmed,
+        5,
+        mem_cfg.recall_token_budget,
+    )
+    .await;
+    if let Some(first_mem) = memories_used.first() {
+        *state.last_memory_id.lock().unwrap() = Some(first_mem.id);
+    }
+    let used_ids: Vec<i64> = memories_used.iter().map(|m| m.id).collect();
+    ruby_core::memory_manager::log_memory_event(
+        &state.logger,
+        "hybrid_recall",
+        &used_ids,
+        memories_used.len(),
+        recall_t0.elapsed().as_millis() as u64,
+    );
+
+    let mut sys_content = persona_frag;
+    if !memories_used.is_empty() {
+        sys_content.push_str("\n\n");
+        sys_content.push_str(&ruby_memory::format_memories_as_passive_data(
+            &memories_used,
+        ));
+    }
+
     let mut history: Vec<ruby_gemini::ChatMessage> = vec![ruby_gemini::ChatMessage {
         role: ruby_gemini::ChatRole::System,
-        content: persona_frag,
+        content: sys_content,
     }];
     {
         let mut session = state.chat_session.lock().await;
@@ -402,6 +446,7 @@ pub async fn send_chat_message(
             served_backend: chat_resp.served_backend,
             tts_engine: "none".into(),
             suggested_action: None,
+            memories_used: Vec::new(),
         });
     }
 
@@ -499,12 +544,49 @@ pub async fn send_chat_message(
         }
     });
 
+    // Spawn cheap background memory proposal pass (USER message only, never if Private chat ON)
+    if !state.private_chat.load(Ordering::SeqCst) {
+        let user_msg_bg = trimmed.to_string();
+        let client_bg = Arc::clone(&state.chat_client);
+        let store_bg = Arc::clone(&state.sqlite_store);
+        let cfg_bg = state.memory_settings.lock().unwrap().clone();
+        let app_bg = app.clone();
+        let last_mem_bg = Arc::clone(&state.last_memory_id);
+        let logger_bg = Arc::clone(&state.logger);
+        tokio::spawn(async move {
+            if let Ok(props) = ruby_core::memory_manager::extract_and_propose_from_user_message(
+                &user_msg_bg,
+                &*client_bg,
+                &store_bg,
+                &cfg_bg,
+                chrono::Utc::now(),
+            )
+            .await
+            {
+                if !props.is_empty() {
+                    if let Some(sup_id) = props[0].supersedes_id {
+                        *last_mem_bg.lock().unwrap() = Some(sup_id);
+                    }
+                    ruby_core::memory_manager::log_memory_event(
+                        &logger_bg,
+                        "proposals_extracted",
+                        &[],
+                        props.len(),
+                        0,
+                    );
+                    let _ = app_bg.emit("memory_proposals_updated", &props);
+                }
+            }
+        });
+    }
+
     Ok(ChatTurnResult {
         response_text: answer_text,
         emotion,
         served_backend: chat_resp.served_backend,
         tts_engine: tts_engine_used.to_string(),
         suggested_action,
+        memories_used,
     })
 }
 
@@ -2621,6 +2703,417 @@ fn which_binary(name: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+// =====================================================================
+// MEMORY SCREEN & SETTINGS COMMANDS (Parts A–F)
+// =====================================================================
+
+fn memory_settings_path() -> std::path::PathBuf {
+    ruby_config::RubyPaths::resolve()
+        .memory_db_path
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .join("memory_settings.json")
+}
+
+pub fn load_memory_settings_from_disk() -> ruby_core::memory_manager::MemorySettings {
+    std::fs::read_to_string(memory_settings_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn list_memories_cmd(
+    state: State<'_, AppState>,
+    kind: Option<ruby_memory::MemoryKind>,
+    source: Option<ruby_memory::MemorySource>,
+    pinned_only: Option<bool>,
+    include_superseded: Option<bool>,
+    limit: Option<usize>,
+) -> Result<Vec<ruby_memory::MemoryEntry>, String> {
+    state
+        .sqlite_store
+        .list_memories_filtered(
+            kind,
+            source,
+            pinned_only.unwrap_or(false),
+            include_superseded.unwrap_or(false),
+            limit.unwrap_or(200),
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn search_memories_meaning_cmd(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<ruby_memory::MemoryEntry>, String> {
+    let t0 = std::time::Instant::now();
+    let cfg = state.memory_settings.lock().unwrap().clone();
+    let emb = if cfg.embeddings_enabled {
+        ruby_memory::get_secret("GEMINI_API_KEY")
+            .map(ruby_core::memory_manager::GeminiEmbeddingProvider::new)
+    } else {
+        None
+    };
+    let hits = ruby_core::memory_manager::hybrid_recall_memories(
+        &state.sqlite_store,
+        emb.as_ref()
+            .map(|e| e as &dyn ruby_core::memory_manager::EmbeddingProvider),
+        &query,
+        5,
+        cfg.recall_token_budget,
+    )
+    .await;
+    let ids: Vec<i64> = hits.iter().map(|m| m.id).collect();
+    ruby_core::memory_manager::log_memory_event(
+        &state.logger,
+        "search_meaning",
+        &ids,
+        hits.len(),
+        t0.elapsed().as_millis() as u64,
+    );
+    Ok(hits)
+}
+
+#[tauri::command]
+pub fn add_memory_full_cmd(
+    state: State<'_, AppState>,
+    text: String,
+    kind: ruby_memory::MemoryKind,
+    pinned: Option<bool>,
+) -> Result<i64, String> {
+    let id = state
+        .sqlite_store
+        .add_memory_full(
+            &text,
+            kind,
+            ruby_memory::MemorySource::UserSaid,
+            pinned.unwrap_or(false),
+            None,
+        )
+        .map_err(|e| e.to_string())?;
+    ruby_core::memory_manager::log_memory_event(&state.logger, "manual_add", &[id], 1, 0);
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn update_memory_cmd(
+    state: State<'_, AppState>,
+    id: i64,
+    text: String,
+) -> Result<bool, String> {
+    let ok = state
+        .sqlite_store
+        .update_memory_text(id, &text)
+        .map_err(|e| e.to_string())?;
+    ruby_core::memory_manager::log_memory_event(&state.logger, "update", &[id], 1, 0);
+    Ok(ok)
+}
+
+#[tauri::command]
+pub fn pin_memory_cmd(state: State<'_, AppState>, id: i64, pinned: bool) -> Result<bool, String> {
+    state
+        .sqlite_store
+        .set_memory_pinned(id, pinned)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_memory_history_cmd(
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<Vec<ruby_memory::MemoryEntry>, String> {
+    state
+        .sqlite_store
+        .get_memory_history(id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn bulk_delete_memories_cmd(
+    state: State<'_, AppState>,
+    ids: Vec<i64>,
+    confirmation_code: Option<String>,
+) -> Result<serde_json::Value, String> {
+    use ruby_memory::MemoryStore;
+    if let Some(code) = confirmation_code {
+        let valid = state
+            .pending_memory_deletes
+            .lock()
+            .unwrap()
+            .remove(code.trim());
+        let Some(target_ids) = valid else {
+            return Err("Invalid or expired confirmation code.".to_string());
+        };
+        let mut deleted = 0usize;
+        for id in &target_ids {
+            if state.sqlite_store.delete_memory(*id).unwrap_or(false) {
+                deleted += 1;
+            }
+        }
+        ruby_core::memory_manager::log_memory_event(
+            &state.logger,
+            "bulk_delete",
+            &target_ids,
+            deleted,
+            0,
+        );
+        return Ok(serde_json::json!({ "deleted": deleted }));
+    }
+    let code = ruby_policy::UnifiedConfirmationManager::generate_secure_code_6_digits();
+    state
+        .pending_memory_deletes
+        .lock()
+        .unwrap()
+        .insert(code.clone(), ids.clone());
+    Ok(serde_json::json!({
+        "requires_confirmation": true,
+        "code": code,
+        "count": ids.len(),
+    }))
+}
+
+#[tauri::command]
+pub fn list_proposals_cmd(
+    state: State<'_, AppState>,
+) -> Result<Vec<ruby_memory::MemoryProposal>, String> {
+    state
+        .sqlite_store
+        .list_pending_proposals(&chrono::Utc::now().to_rfc3339())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn accept_proposal_cmd(
+    state: State<'_, AppState>,
+    proposal_id: String,
+    edited_text: Option<String>,
+) -> Result<Option<i64>, String> {
+    let res = state
+        .sqlite_store
+        .accept_proposal(&proposal_id, edited_text.as_deref())
+        .map_err(|e| e.to_string())?;
+    if let Some(id) = res {
+        ruby_core::memory_manager::log_memory_event(&state.logger, "accept_proposal", &[id], 1, 0);
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn reject_proposal_cmd(
+    state: State<'_, AppState>,
+    proposal_id: String,
+) -> Result<bool, String> {
+    state
+        .sqlite_store
+        .reject_proposal(&proposal_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn suppress_proposal_cmd(
+    state: State<'_, AppState>,
+    proposal_id: String,
+    pattern: String,
+) -> Result<bool, String> {
+    state
+        .sqlite_store
+        .add_suppression(&pattern)
+        .map_err(|e| e.to_string())?;
+    state
+        .sqlite_store
+        .reject_proposal(&proposal_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_memory_stats_cmd(
+    state: State<'_, AppState>,
+) -> Result<ruby_memory::MemoryStats, String> {
+    state.sqlite_store.memory_stats().map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct MemoryExportBundle {
+    pub schema_version: u32,
+    pub memories: Vec<ruby_memory::MemoryEntry>,
+}
+
+#[tauri::command]
+pub fn export_memories_json_cmd(state: State<'_, AppState>) -> Result<String, String> {
+    let memories = state
+        .sqlite_store
+        .list_memories_filtered(None, None, false, false, 5000)
+        .map_err(|e| e.to_string())?;
+    let bundle = MemoryExportBundle {
+        schema_version: 1,
+        memories,
+    };
+    serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn preview_memories_import_cmd(
+    state: State<'_, AppState>,
+    raw_json: String,
+) -> Result<serde_json::Value, String> {
+    let parsed: MemoryExportBundle =
+        serde_json::from_str(&raw_json).map_err(|e| format!("Invalid memory JSON: {e}"))?;
+    if parsed.schema_version != 1 {
+        return Err("Unsupported memory export schema_version".to_string());
+    }
+    let existing = state
+        .sqlite_store
+        .list_memories_filtered(None, None, false, false, 5000)
+        .map_err(|e| e.to_string())?;
+    let mut new_items = Vec::new();
+    let mut skipped_duplicates = 0usize;
+    let mut skipped_refused = 0usize;
+    for m in &parsed.memories {
+        if ruby_memory::validate_memory_text(&m.text).is_err() {
+            skipped_refused += 1;
+            continue;
+        }
+        if existing
+            .iter()
+            .any(|e| e.text.eq_ignore_ascii_case(m.text.trim()))
+        {
+            skipped_duplicates += 1;
+            continue;
+        }
+        new_items.push(m.text.clone());
+    }
+    Ok(serde_json::json!({
+        "to_import": new_items.len(),
+        "skipped_duplicates": skipped_duplicates,
+        "skipped_refused": skipped_refused,
+        "preview": new_items.into_iter().take(10).collect::<Vec<_>>()
+    }))
+}
+
+#[tauri::command]
+pub fn apply_memories_import_cmd(
+    state: State<'_, AppState>,
+    raw_json: String,
+) -> Result<usize, String> {
+    let parsed: MemoryExportBundle =
+        serde_json::from_str(&raw_json).map_err(|e| format!("Invalid memory JSON: {e}"))?;
+    let existing = state
+        .sqlite_store
+        .list_memories_filtered(None, None, false, false, 5000)
+        .map_err(|e| e.to_string())?;
+    let mut imported = 0usize;
+    for m in parsed.memories {
+        if ruby_memory::validate_memory_text(&m.text).is_err() {
+            continue;
+        }
+        if existing
+            .iter()
+            .any(|e| e.text.eq_ignore_ascii_case(m.text.trim()))
+        {
+            continue;
+        }
+        if state
+            .sqlite_store
+            .add_memory_full(
+                &m.text,
+                m.kind,
+                ruby_memory::MemorySource::Imported,
+                m.pinned,
+                None,
+            )
+            .is_ok()
+        {
+            imported += 1;
+        }
+    }
+    ruby_core::memory_manager::log_memory_event(&state.logger, "import", &[], imported, 0);
+    Ok(imported)
+}
+
+#[tauri::command]
+pub fn toggle_private_chat_cmd(state: State<'_, AppState>) -> Result<bool, String> {
+    let prev = state.private_chat.load(Ordering::SeqCst);
+    let next = !prev;
+    state.private_chat.store(next, Ordering::SeqCst);
+    Ok(next)
+}
+
+#[tauri::command]
+pub fn get_private_chat_cmd(state: State<'_, AppState>) -> Result<bool, String> {
+    Ok(state.private_chat.load(Ordering::SeqCst))
+}
+
+#[tauri::command]
+pub fn get_memory_settings_cmd(
+    state: State<'_, AppState>,
+) -> Result<ruby_core::memory_manager::MemorySettings, String> {
+    Ok(state.memory_settings.lock().unwrap().clone())
+}
+
+#[tauri::command]
+pub fn save_memory_settings_cmd(
+    state: State<'_, AppState>,
+    settings: ruby_core::memory_manager::MemorySettings,
+) -> Result<ruby_core::memory_manager::MemorySettings, String> {
+    *state.memory_settings.lock().unwrap() = settings.clone();
+    let path = memory_settings_path();
+    if let Some(p) = path.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    let json = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| e.to_string())?;
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn get_memory_db_info_cmd() -> Result<serde_json::Value, String> {
+    let path = ruby_memory::get_default_db_path();
+    let size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    Ok(serde_json::json!({
+        "path": path.to_string_lossy(),
+        "size_bytes": size_bytes,
+    }))
+}
+
+#[tauri::command]
+pub fn open_memory_folder_cmd() -> Result<(), String> {
+    let path = ruby_memory::get_default_db_path();
+    let folder = path.parent().unwrap_or(std::path::Path::new("."));
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(folder)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn summarize_session_now_cmd(state: State<'_, AppState>) -> Result<Option<i64>, String> {
+    let private_chat = state.private_chat.load(Ordering::SeqCst);
+    let settings = state.memory_settings.lock().unwrap().clone();
+    let transcript: Vec<(String, String)> = {
+        let sess = state.chat_session.lock().await;
+        sess.messages
+            .iter()
+            .map(|m| (format!("{:?}", m.role), m.content.clone()))
+            .collect()
+    };
+    ruby_core::memory_manager::generate_and_store_session_summary(
+        &transcript,
+        private_chat,
+        false,
+        &settings,
+        &*state.chat_client,
+        &state.sqlite_store,
+        chrono::Utc::now(),
+    )
+    .await
+}
+
 #[tauri::command]
 pub fn get_persona_config(
     state: State<'_, AppState>,
@@ -2697,6 +3190,7 @@ async fn try_handle_jarvis_chat(
                 served_backend: "system_control".into(),
                 tts_engine: "none".into(),
                 suggested_action: None,
+                memories_used: Vec::new(),
             }));
         }
     }
@@ -2719,6 +3213,7 @@ async fn try_handle_jarvis_chat(
             served_backend: "routine".into(),
             tts_engine: "none".into(),
             suggested_action: None,
+            memories_used: Vec::new(),
         }));
     }
 
@@ -2732,6 +3227,7 @@ async fn try_handle_jarvis_chat(
             served_backend: "system_control".into(),
             tts_engine: "none".into(),
             suggested_action: None,
+            memories_used: Vec::new(),
         }));
     }
 
@@ -2760,6 +3256,7 @@ async fn try_handle_jarvis_chat(
                     served_backend: "screen_awareness".into(),
                     tts_engine: "none".into(),
                     suggested_action: None,
+                    memories_used: Vec::new(),
                 }));
             }
         };
@@ -2796,6 +3293,7 @@ async fn try_handle_jarvis_chat(
             served_backend: resp.served_backend,
             tts_engine: "none".into(),
             suggested_action: None,
+            memories_used: Vec::new(),
         }));
     }
 
@@ -2868,6 +3366,7 @@ async fn try_handle_alarm_or_briefing_chat(
             served_backend: "ruby-scheduler".to_string(),
             tts_engine: "none".to_string(),
             suggested_action: None,
+            memories_used: Vec::new(),
         }));
     }
 
@@ -2884,6 +3383,7 @@ async fn try_handle_alarm_or_briefing_chat(
                 served_backend: "ruby-scheduler".to_string(),
                 tts_engine: "none".to_string(),
                 suggested_action: None,
+                memories_used: Vec::new(),
             }));
         }
         ruby_core::alarms::AlarmParseResult::Ambiguous(question) => {
@@ -2893,6 +3393,7 @@ async fn try_handle_alarm_or_briefing_chat(
                 served_backend: "ruby-scheduler".to_string(),
                 tts_engine: "none".to_string(),
                 suggested_action: None,
+                memories_used: Vec::new(),
             }));
         }
         ruby_core::alarms::AlarmParseResult::NotAnAlarm => {}
@@ -2921,6 +3422,7 @@ async fn try_handle_alarm_or_briefing_chat(
                 served_backend: "ruby-todos".to_string(),
                 tts_engine: "none".to_string(),
                 suggested_action: None,
+                memories_used: Vec::new(),
             }));
         }
     }
@@ -2948,6 +3450,7 @@ async fn try_handle_alarm_or_briefing_chat(
                 served_backend: "ruby-briefing".to_string(),
                 tts_engine: "none".to_string(),
                 suggested_action: None,
+                memories_used: Vec::new(),
             }));
         }
     }
@@ -2970,6 +3473,7 @@ async fn try_handle_alarm_or_briefing_chat(
             served_backend: "ruby-briefing".to_string(),
             tts_engine: "none".to_string(),
             suggested_action: None,
+            memories_used: Vec::new(),
         }));
     }
 
@@ -2987,6 +3491,7 @@ async fn try_handle_alarm_or_briefing_chat(
             served_backend: "ruby-briefing".to_string(),
             tts_engine: "none".to_string(),
             suggested_action: None,
+            memories_used: Vec::new(),
         }));
     }
 
@@ -3007,6 +3512,7 @@ async fn try_handle_alarm_or_briefing_chat(
             served_backend: "ruby-briefing".to_string(),
             tts_engine: "Edge-TTS".to_string(),
             suggested_action: None,
+            memories_used: Vec::new(),
         }));
     }
 
@@ -3018,6 +3524,7 @@ async fn try_handle_alarm_or_briefing_chat(
                 served_backend: "ruby-briefing".to_string(),
                 tts_engine: "none".to_string(),
                 suggested_action: None,
+                memories_used: Vec::new(),
             }));
         }
     }
@@ -4441,6 +4948,7 @@ mod voice_live_tests {
             served_backend: "gemini-3.8-flash".into(),
             tts_engine: "none".into(),
             suggested_action: Some("computer_use".into()),
+            memories_used: Vec::new(),
         };
         let json = serde_json::to_string(&res_with_suggestion).unwrap();
         assert!(json.contains("\"suggested_action\":\"computer_use\""));
@@ -4458,6 +4966,7 @@ mod voice_live_tests {
             served_backend: "gemini-3.8-flash".into(),
             tts_engine: "none".into(),
             suggested_action: None,
+            memories_used: Vec::new(),
         };
         let json_none = serde_json::to_string(&res_no_suggestion).unwrap();
         assert!(!json_none.contains("suggested_action"));

@@ -1,25 +1,19 @@
-# Ruby Round 3 (Leftovers + Reliability + Perf + Merge Readiness) — Report
+# Ruby Memory System Upgrade — Report
 
 ## Summary
-- **Part A (Leftovers)**:
-  - **A1**: Routed every Orb state mutation in `commands.rs` and `lib.rs` through `OrbStateMachine` (`AppState::orb_sm`) + `emit_orb_state`. Added `test_no_direct_orb_state_mutation` static test.
-  - **A2**: Made Telegram `/do <goal>` real behind `computer_use_enabled`, confirmation code, `ProgressTracker` + rate-limited step updates, one remote task at a time, and `/stop` cancellation. Re-listed `/do` in `/help`.
-  - **A3**: Mission Mode plan-first approval (`MissionSupervisor::propose_plan` + `run_mission_with_plan`, `/mission <goal>` -> numbered plan -> `/yes <code>` / `/mission_edit` / `/no`).
-  - **A4**: `WakeWordRunner` behind `wake_word_enabled` (default OFF) with CPU-budgeted polling and zero-capture test when OFF.
-  - **A5**: `OfflineWhisperSttEngine` wired as last provider in `FallbackSttChain` (default OFF) with explicit `WhisperModelSize` (`tiny` 75 MB / `base` 142 MB / `small` 466 MB) download plan & i5 8th-gen CPU speed warning.
-  - **A6**: Real `SetWindowsStartup` via `StartupController` (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run\RubyAssistant` + read-back verification) + Settings toggle (default OFF).
-  - **A7**: Added `test_auto_rollback_off_leaves_files_untouched` in `crates/ruby-core/src/mission.rs`.
-- **Part B (Reliability)**:
-  - **B1**: `crates/ruby-core/src/crash_safety.rs` (`run_supervised_task`) catches panics, logs redacted payloads, emits console notices, restarts with exponential backoff (max 5 restarts / 10 min), tested with an injected panic.
-  - **B2**: `crates/ruby-core/src/logging.rs` adds 10 MB size-cap rotation + email-body & clipboard-text redaction + `test_redacts_keys_tokens_email_bodies_and_clipboard_text`.
-  - **B3**: `RubyDoctor::run_jarvis_diagnostics` checks all 12 hardware/key/tool/scheduler/briefing/remote items with `PASS`/`WARN`/`FAIL` + fixes, exposed in Settings and `/doctor` on Telegram.
-  - **B4**: Settings JSON export/import (`export_settings_json`, `preview_settings_import`, `apply_settings_import`) rejecting secrets and computing field-level diffs before applying.
-  - **B5**: `NamedSingleInstance::try_acquire` in `crates/ruby-desktop/src/lib.rs` focuses existing `"Ruby Console"` window on second launch.
-- **Part C (Performance Budget)**:
-  - **C2**: `LiquidOrbCanvas.tsx` caps FPS at 12 fps idle / 30 fps active (8 / 24 in Performance mode), pauses rendering on `document.hidden` or `sessionLocked`, no pulsing/blinking.
-  - **C1/C3**: `scripts/measure_perf.ps1` recorded raw numbers to `docs/evidence/perf/perf_metrics.json` and `docs/evidence/perf/perf_raw.txt`.
-- **Part D (Merge Readiness)**:
-  - Created `integration` branch from `main` replaying `m2-wip..m8-wip` in order (no `main` touch, no `git push`), documented in `docs/MERGE_PLAN.md`.
+- **Part A (Schema & Validation)**:
+  - `crates/ruby-memory/src/lib.rs`: Added versioned `schema_migrations` (v1 -> v2) preserving existing rows, `MemoryKind`, `MemorySource`, `pinned`, `updated_at`, `last_used_at`, `use_count`, `superseded_by`, `embedding` (`BLOB`), `embedding_model`, `memory_proposals`, `memory_suppressions`, and `embedding_cache` tables. Extended `validate_memory_text` for payment cards (Luhn), OTPs, Aadhaar-like 12-digit IDs, and PAN-like IDs.
+- **Part B (Proposed Memories & Explicit Commands)**:
+  - `crates/ruby-core/src/memory_manager.rs`: Background extraction from USER messages only (JSON schema validated, max 2 candidates, 24h expiry, suppression rules, contradiction/supersede proposals, daily cap), plus explicit commands (`remember that ...`, `forget that`, `forget everything about X`, `what do you remember about X`).
+- **Part C (Recall by Meaning & Embeddings)**:
+  - `crates/ruby-core/src/memory_manager.rs`: `EmbeddingProvider` trait, `GeminiEmbeddingProvider` with SHA-256 SQLite cache & batching, low-priority resumable `backfill_embeddings_batch`, hybrid FTS5 + cosine + pin + recency recall (max 5 items, hard 400-token budget, passive-data warning, keyword fallback on embedding failure).
+  - 10,000-row FTS5 keyword retrieval benchmark (`test_huge_store_10k_rows_keyword_under_50ms`) verified `< 50 ms`.
+- **Part D (Conversation Summaries & Private Chat)**:
+  - `generate_and_store_session_summary` (`kind=other, source=chat_summary`), blocked when `private_chat` or `touched_denylist`, 90-day retention with monthly digest rollup (`rollup_old_summaries`), and `recall_summaries_by_query`.
+- **Part E (Editorial Console Memory Screen)**:
+  - `crates/ruby-desktop/frontend/src/MemoryPanel.tsx`, `ConsoleView.tsx`, `SettingsPanel.tsx`: Full Memory screen (keyword/meaning search, kind/source/pinned filters, pin star, inline edit, confirmation-gated delete, superseded history, manual add, bulk delete, Export/Import JSON with preview diff), static Proposal card (`Save / Edit / No / Never ask about this`), static `Private chat` toggle, collapsed `"Memories used (n)"` disclosure, and Settings controls + DB path/size + `"Open folder"`.
+- **Part F (Safety & Privacy)**:
+  - `WriteOrigin` enforcement (`ExplicitUserCommand | AcceptedProposal | ChatSummary` only), Telegram `/wipe` refused as desktop-only, and `log_memory_event` logs IDs/counts/timings only (never memory text).
 
 ---
 
@@ -27,17 +21,16 @@
 
 | Item | Status | Evidence / Reason |
 |---|---|---|
-| `cargo fmt --all -- --check` | **VERIFIED** | `docs/evidence/round3/fmt_raw.txt` (`fmt_exit=0`) |
-| `cargo clippy --workspace --all-targets -- -D warnings` | **VERIFIED** | `docs/evidence/round3/clippy_raw.txt` (`clippy_exit=0`) |
-| `cargo test --workspace` | **VERIFIED** | `docs/evidence/round3/cargo_test_raw.txt` (`test_exit=0`) |
-| `vitest` & `vite build` | **VERIFIED** | `docs/evidence/round3/vitest_raw.txt` (20/20 passed) |
-| `gitleaks git --verbose` | **VERIFIED** | `docs/evidence/round3/gitleaks_raw.txt` |
-| A1–A7, B1–B4, C2 unit/mock tests | **VERIFIED (Fakes/Mocks)** | `test_no_direct_orb_state_mutation`, `test_a2_do_command_confirmation_progress_and_stop`, `test_wake_word_toggle_off_means_zero_audio_capture`, `test_whisper_download_plan_sizes_and_warning`, `test_screen_click_returns_not_implemented_and_startup_readback`, `test_auto_rollback_configurable`, `test_injected_panic_logs_redacted_restarts_and_stops_at_limit`, `test_redacts_keys_tokens_email_bodies_and_clipboard_text`, `test_jarvis_doctor_all_failure_modes`, `test_settings_export_import_rejects_secrets_and_diffs` |
-| Live idle CPU/RAM, orb frame cost, startup ms, live mic/speaker/toast/reboot/phone | **UNVERIFIED-ON-DEVICE** | Requires live Windows launch; see `docs/ROUND3_CHECKLIST.md` & `docs/evidence/perf/perf_raw.txt` |
+| `cargo fmt --all -- --check` | **VERIFIED** | `docs/evidence/memory/fmt_raw.txt` (`fmt_exit=0`) |
+| `cargo clippy --workspace --all-targets -- -D warnings` | **VERIFIED** | `docs/evidence/memory/clippy_raw.txt` (`clippy_exit=0`) |
+| `cargo test --workspace` | **VERIFIED** | `docs/evidence/memory/cargo_test_raw.txt` (`test_exit=0`) |
+| `vitest` & `vite build` | **VERIFIED** | `docs/evidence/memory/vitest_raw.txt` (22/22 passed; `vite build` succeeded) |
+| Schema migration v1->v2, 10k-row <50ms, proposals, hybrid recall, private chat, privacy log | **VERIFIED (Fakes/Mocks)** | `ruby_memory::tests::*`, `ruby_core::memory_manager::tests::*` |
+| Live Gemini embeddings, live proposal extraction, Console UI click-through, Telegram phone | **UNVERIFIED-ON-DEVICE** | Requires live keys & Windows session; see `docs/MEMORY_CHECKLIST.md` |
 
 ---
 
 ## WHAT WAS NOT DONE
-1. **Live Tauri process launch for 5-minute idle CPU/RAM sampling**: `scripts/measure_perf.ps1` ran against the repo/mock suites (`ruby-desktop.exe` not running live), so live idle CPU/RAM/startup numbers remain `UNVERIFIED-ON-DEVICE`.
-2. **Automatic Whisper model HTTP download execution**: Implemented explicit download plan (`size_mb`, `target_path`, `download_url`, `speed_warning`) without silently downloading 75–466 MB over the network.
+1. **30-minute idle timer auto-trigger**: `summarize_session_now_cmd` and `generate_and_store_session_summary` are wired and tested, while a live 30-minute wall-clock idle daemon timer was not exercised on-device.
+2. **Telegram inline proposal push**: Telegram `/wipe` refusal and confirmation rules are wired; pushing desktop-extracted proposals to Telegram as interactive inline messages awaits live bot testing.
 3. **`git push` & installer build**: Omitted per explicit instructions.

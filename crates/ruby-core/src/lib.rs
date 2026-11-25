@@ -13,6 +13,7 @@ pub mod checkpoint;
 pub mod crash_safety;
 pub mod doctor;
 pub mod logging;
+pub mod memory_manager;
 pub mod metrics;
 pub mod mission;
 pub mod persona;

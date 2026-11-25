@@ -1056,6 +1056,15 @@ impl TelegramAdapter {
                     .log_entry(sender_id, None, "status", "success");
                 self.send_redacted_reply(chat_id, &status_reply).await?;
             }
+            "/wipe" => {
+                self.audit_logger
+                    .log_entry(sender_id, None, "wipe", "refused_desktop_only");
+                self.send_redacted_reply(
+                    chat_id,
+                    "❌ /wipe is desktop-only and cannot be executed remotely.",
+                )
+                .await?;
+            }
             "/tasks" => {
                 let recent = self.task_mgr.get_recent_tasks(5);
                 let reply = if recent.is_empty() {

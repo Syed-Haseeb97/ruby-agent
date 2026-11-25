@@ -65,6 +65,10 @@ pub struct AppState {
     pub tts_cancel_token: Arc<AtomicBool>,
     pub quiet_mode: Arc<AtomicBool>,
     pub pending_system_confirmations: Arc<Mutex<std::collections::HashMap<String, String>>>,
+    pub private_chat: Arc<AtomicBool>,
+    pub last_memory_id: Arc<Mutex<Option<i64>>>,
+    pub memory_settings: Arc<Mutex<ruby_core::memory_manager::MemorySettings>>,
+    pub pending_memory_deletes: Arc<Mutex<std::collections::HashMap<String, Vec<i64>>>>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -568,6 +572,10 @@ pub fn run() {
         tts_cancel_token: Arc::new(AtomicBool::new(false)),
         quiet_mode: Arc::new(AtomicBool::new(false)),
         pending_system_confirmations: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        private_chat: Arc::new(AtomicBool::new(false)),
+        last_memory_id: Arc::new(Mutex::new(None)),
+        memory_settings: Arc::new(Mutex::new(commands::load_memory_settings_from_disk())),
+        pending_memory_deletes: Arc::new(Mutex::new(std::collections::HashMap::new())),
     });
 
     #[cfg(feature = "test-capture")]
@@ -666,7 +674,29 @@ pub fn run() {
         commands::preview_settings_import,
         commands::apply_settings_import,
         commands::prepare_whisper_download_cmd,
-        commands::run_jarvis_doctor_cmd
+        commands::run_jarvis_doctor_cmd,
+        commands::list_memories_cmd,
+        commands::search_memories_meaning_cmd,
+        commands::add_memory_full_cmd,
+        commands::update_memory_cmd,
+        commands::pin_memory_cmd,
+        commands::get_memory_history_cmd,
+        commands::bulk_delete_memories_cmd,
+        commands::list_proposals_cmd,
+        commands::accept_proposal_cmd,
+        commands::reject_proposal_cmd,
+        commands::suppress_proposal_cmd,
+        commands::get_memory_stats_cmd,
+        commands::export_memories_json_cmd,
+        commands::preview_memories_import_cmd,
+        commands::apply_memories_import_cmd,
+        commands::toggle_private_chat_cmd,
+        commands::get_private_chat_cmd,
+        commands::get_memory_settings_cmd,
+        commands::save_memory_settings_cmd,
+        commands::get_memory_db_info_cmd,
+        commands::open_memory_folder_cmd,
+        commands::summarize_session_now_cmd
     ]);
 
     #[cfg(not(feature = "test-capture"))]
@@ -764,7 +794,29 @@ pub fn run() {
         commands::preview_settings_import,
         commands::apply_settings_import,
         commands::prepare_whisper_download_cmd,
-        commands::run_jarvis_doctor_cmd
+        commands::run_jarvis_doctor_cmd,
+        commands::list_memories_cmd,
+        commands::search_memories_meaning_cmd,
+        commands::add_memory_full_cmd,
+        commands::update_memory_cmd,
+        commands::pin_memory_cmd,
+        commands::get_memory_history_cmd,
+        commands::bulk_delete_memories_cmd,
+        commands::list_proposals_cmd,
+        commands::accept_proposal_cmd,
+        commands::reject_proposal_cmd,
+        commands::suppress_proposal_cmd,
+        commands::get_memory_stats_cmd,
+        commands::export_memories_json_cmd,
+        commands::preview_memories_import_cmd,
+        commands::apply_memories_import_cmd,
+        commands::toggle_private_chat_cmd,
+        commands::get_private_chat_cmd,
+        commands::get_memory_settings_cmd,
+        commands::save_memory_settings_cmd,
+        commands::get_memory_db_info_cmd,
+        commands::open_memory_folder_cmd,
+        commands::summarize_session_now_cmd
     ]);
 
     let remote_adapter_bg = Arc::clone(&remote_adapter);
