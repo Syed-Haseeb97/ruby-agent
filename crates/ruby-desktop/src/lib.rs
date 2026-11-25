@@ -355,6 +355,7 @@ pub fn run() {
     let chat_client: Arc<dyn ChatClient> = Arc::new(
         ruby_core::provider_chain::ProviderChainChatClient::new(Arc::clone(&provider_chain)),
     );
+    let startup_t0 = std::time::Instant::now();
     let paths = ruby_config::RubyPaths::resolve();
     let trusted_roots = vec![paths.workspace_dir.clone()];
     let is_trusted = ruby_config::is_folder_trusted(&paths.workspace_dir, &trusted_roots);
@@ -927,6 +928,11 @@ pub fn run() {
                 if app_cfg.allow_screenshots {
                     set_window_display_affinity_live(&orb_win.as_ref().window(), true);
                 }
+
+                tracing::info!(
+                    startup_to_orb_ms = startup_t0.elapsed().as_millis() as u64,
+                    "orb_window_first_shown"
+                );
             }
 
             let console_hwnd_val = Arc::new(std::sync::atomic::AtomicIsize::new(0));

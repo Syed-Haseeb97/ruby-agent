@@ -430,7 +430,6 @@ pub fn get_default_db_path() -> PathBuf {
 }
 
 pub trait MemoryStore: Send + Sync {
-    fn add_memory(&self, category: &str, text: &str) -> Result<i64, MemoryError>;
     fn search_memories(&self, query: &str, limit: usize) -> Result<Vec<MemoryEntry>, MemoryError>;
     fn get_recent_memories(&self, limit: usize) -> Result<Vec<MemoryEntry>, MemoryError>;
     fn delete_memory(&self, id: i64) -> Result<bool, MemoryError>;
@@ -1042,6 +1041,7 @@ impl SqliteMemoryStore {
         Ok(new_id)
     }
 
+    #[cfg(test)]
     pub fn add_memory_full(
         &self,
         text: &str,
@@ -1056,6 +1056,19 @@ impl SqliteMemoryStore {
             source,
             pinned,
             supersedes_id,
+            WriteOrigin::ExplicitUserCommand,
+        )
+    }
+
+    #[cfg(test)]
+    pub fn add_memory(&self, category: &str, text: &str) -> Result<i64, MemoryError> {
+        let kind = MemoryKind::parse_str(category);
+        self.add_memory_with_origin(
+            text,
+            kind,
+            MemorySource::UserSaid,
+            false,
+            None,
             WriteOrigin::ExplicitUserCommand,
         )
     }
@@ -1458,18 +1471,6 @@ impl SqliteMemoryStore {
 }
 
 impl MemoryStore for SqliteMemoryStore {
-    fn add_memory(&self, category: &str, text: &str) -> Result<i64, MemoryError> {
-        let kind = MemoryKind::parse_str(category);
-        self.add_memory_with_origin(
-            text,
-            kind,
-            MemorySource::UserSaid,
-            false,
-            None,
-            WriteOrigin::ExplicitUserCommand,
-        )
-    }
-
     fn search_memories(&self, query: &str, limit: usize) -> Result<Vec<MemoryEntry>, MemoryError> {
         let clean_query = query.trim();
         if clean_query.is_empty() {

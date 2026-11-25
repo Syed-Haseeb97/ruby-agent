@@ -1,7 +1,10 @@
 ﻿{
-    "timestamp_utc":  "2026-11-25T19:30:07.2809530Z",
+    "timestamp_utc":  "2026-11-25T22:11:42.7899282Z",
     "host_cpu":  "Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz",
     "logical_cores":  8,
+    "live_process_detected":  false,
+    "status":  "UNVERIFIED",
+    "reason":  "ruby-desktop.exe is not running; refused to record non-live or test-suite timings as app performance",
     "targets":  {
                     "idle_cpu_pct_max":  2,
                     "idle_ram_mb_max":  250,
@@ -9,13 +12,11 @@
                     "orb_idle_fps_cap":  12,
                     "orb_active_fps_cap":  30
                 },
-    "live_process_detected":  false,
     "measured":  {
-                     "idle_cpu_pct":  null,
-                     "idle_ram_mb":  null,
-                     "orb_gpu_cpu_per_frame":  "UNVERIFIED-ON-DEVICE (ruby-desktop not running)",
-                     "startup_to_orb_ms":  "UNVERIFIED-ON-DEVICE (requires live Tauri launch)",
-                     "mock_dictation_suite_ms":  48957.9,
-                     "console_vitest_render_ms":  96799.2
+                     "idle_cpu_avg_pct":  "UNVERIFIED",
+                     "idle_cpu_peak_pct":  "UNVERIFIED",
+                     "idle_ram_avg_mb":  "UNVERIFIED",
+                     "idle_ram_peak_mb":  "UNVERIFIED",
+                     "startup_to_orb_ms":  "UNVERIFIED"
                  }
 }

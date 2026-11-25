@@ -602,12 +602,13 @@ mod tests {
     async fn test_proposals_cap_expiry_suppression_and_contradiction_supersede() {
         let store = SqliteMemoryStore::open_in_memory().unwrap();
         let old_id = store
-            .add_memory_full(
+            .add_memory_with_origin(
                 "I live in Chennai",
                 MemoryKind::Fact,
                 MemorySource::UserSaid,
                 false,
                 None,
+                WriteOrigin::ExplicitUserCommand,
             )
             .unwrap();
 
@@ -652,12 +653,13 @@ mod tests {
     async fn test_hybrid_recall_meaning_fallback_and_token_budget() {
         let store = SqliteMemoryStore::open_in_memory().unwrap();
         let id = store
-            .add_memory_full(
+            .add_memory_with_origin(
                 "I drink Earl Grey tea",
                 MemoryKind::Preference,
                 MemorySource::UserSaid,
                 true,
                 None,
+                WriteOrigin::ExplicitUserCommand,
             )
             .unwrap();
         let emb_ok = FakeEmbedder { fail: false };
@@ -924,5 +926,41 @@ mod tests {
         assert_eq!(active_summaries.len(), 1);
         assert!(active_summaries[0].text.starts_with("Monthly digest"));
         assert_ne!(active_summaries[0].id, summary_id);
+    }
+
+    #[test]
+    fn test_no_production_calls_to_legacy_memory_wrappers() {
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crates_dir = manifest_dir.parent().unwrap();
+        let mut violations = Vec::new();
+        for entry in std::fs::read_dir(crates_dir).unwrap() {
+            let crate_path = entry.unwrap().path().join("src");
+            if !crate_path.is_dir() {
+                continue;
+            }
+            for src_entry in std::fs::read_dir(&crate_path).unwrap() {
+                let file_path = src_entry.unwrap().path();
+                if file_path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                    continue;
+                }
+                let content = std::fs::read_to_string(&file_path).unwrap();
+                for (idx, line) in content.lines().enumerate() {
+                    if line.contains("#[cfg(test)]") || line.contains("mod tests") {
+                        break;
+                    }
+                    let trimmed = line.trim();
+                    if trimmed.starts_with("//") {
+                        continue;
+                    }
+                    if trimmed.contains(".add_memory(") || trimmed.contains(".add_memory_full(") {
+                        violations.push(format!("{}:{}", file_path.display(), idx + 1));
+                    }
+                }
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "Found non-test calls to legacy default-origin memory wrappers: {violations:?}"
+        );
     }
 }

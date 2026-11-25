@@ -485,7 +485,6 @@ impl ChatPipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ruby_memory::MemoryStore;
 
     #[test]
     fn test_parses_response_and_supported_emotion() {
@@ -719,9 +718,24 @@ mod tests {
     #[tokio::test]
     async fn test_chat_pipeline_with_sqlite_fts5_memory_search() {
         let mem = Arc::new(ruby_memory::SqliteMemoryStore::open_in_memory().unwrap());
-        mem.add_memory("fact", "User prefers Earl Grey tea with honey")
-            .unwrap();
-        mem.add_memory("fact", "User lives in Seattle").unwrap();
+        mem.add_memory_with_origin(
+            "User prefers Earl Grey tea with honey",
+            ruby_memory::MemoryKind::Fact,
+            ruby_memory::MemorySource::UserSaid,
+            false,
+            None,
+            ruby_memory::WriteOrigin::ExplicitUserCommand,
+        )
+        .unwrap();
+        mem.add_memory_with_origin(
+            "User lives in Seattle",
+            ruby_memory::MemoryKind::Fact,
+            ruby_memory::MemorySource::UserSaid,
+            false,
+            None,
+            ruby_memory::WriteOrigin::ExplicitUserCommand,
+        )
+        .unwrap();
 
         let mock_backend = Arc::new(MockChatBackendClient::new(
             r#"{"response": "I remember you enjoy Earl Grey tea!", "emotion": "happy"}"#,
@@ -745,8 +759,15 @@ mod tests {
     #[tokio::test]
     async fn test_chat_pipeline_streaming_with_sqlite_fts5_memory_search() {
         let mem = Arc::new(ruby_memory::SqliteMemoryStore::open_in_memory().unwrap());
-        mem.add_memory("fact", "Project name is Ruby Assistant")
-            .unwrap();
+        mem.add_memory_with_origin(
+            "Project name is Ruby Assistant",
+            ruby_memory::MemoryKind::Fact,
+            ruby_memory::MemorySource::UserSaid,
+            false,
+            None,
+            ruby_memory::WriteOrigin::ExplicitUserCommand,
+        )
+        .unwrap();
 
         let chunks = vec![
             "{\"response\": \"".to_string(),

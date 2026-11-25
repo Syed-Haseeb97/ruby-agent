@@ -4,11 +4,13 @@ title = "ruby-agent gitleaks config"
 useDefault = true
 
 [allowlist]
-description = "Allowlist fake placeholder test key and generated build/graph directories"
+description = "Allowlist fake placeholder test keys and generated/scanner-log directories"
 stopwords = [
   "AIzaSyD-123456789012345678901234567890",
+  "AIzaSyTestSecretKey-1234567890",
 ]
 paths = [
   '''^target/''',
   '''^graphify-out/''',
+  '''^docs/evidence/.*/gitleaks.*\.txt$''',
 ]

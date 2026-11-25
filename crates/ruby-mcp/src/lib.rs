@@ -1363,7 +1363,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_model_driven_memory_delete_and_wipe_require_confirmation() {
-        use ruby_memory::{MemoryStore, SqliteMemoryStore};
+        use ruby_memory::{MemoryKind, MemorySource, SqliteMemoryStore, WriteOrigin};
 
         let policy = Arc::new(DefaultToolSecurityPolicy::default());
         let sidecar = Arc::new(PlaywrightSidecarManager::new(
@@ -1372,8 +1372,26 @@ mod tests {
         let manager = PolicyGatedToolManager::new(policy, sidecar);
 
         let mem_store = Arc::new(SqliteMemoryStore::open_in_memory().unwrap());
-        let id1 = mem_store.add_memory("fact", "Memory 1 to delete").unwrap();
-        let _id2 = mem_store.add_memory("fact", "Memory 2 to wipe").unwrap();
+        let id1 = mem_store
+            .add_memory_with_origin(
+                "Memory 1 to delete",
+                MemoryKind::Fact,
+                MemorySource::UserSaid,
+                false,
+                None,
+                WriteOrigin::ExplicitUserCommand,
+            )
+            .unwrap();
+        let _id2 = mem_store
+            .add_memory_with_origin(
+                "Memory 2 to wipe",
+                MemoryKind::Fact,
+                MemorySource::UserSaid,
+                false,
+                None,
+                WriteOrigin::ExplicitUserCommand,
+            )
+            .unwrap();
         manager.set_memory_store(mem_store.clone()).await;
 
         // 1. Model requests delete_memory -> requires confirmation
@@ -1413,7 +1431,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_no_live_pending_confirmation_code_ever_leaks_to_model_visible_outputs() {
-        use ruby_memory::{MemoryStore, SqliteMemoryStore};
+        use ruby_memory::{MemoryKind, MemorySource, SqliteMemoryStore, WriteOrigin};
 
         let policy = Arc::new(DefaultToolSecurityPolicy::default());
         let sidecar = Arc::new(PlaywrightSidecarManager::new(
@@ -1421,7 +1439,16 @@ mod tests {
         ));
         let manager = PolicyGatedToolManager::new(policy, sidecar);
         let mem_store = Arc::new(SqliteMemoryStore::open_in_memory().unwrap());
-        let id = mem_store.add_memory("fact", "Sensitive memory").unwrap();
+        let id = mem_store
+            .add_memory_with_origin(
+                "Sensitive memory",
+                MemoryKind::Fact,
+                MemorySource::UserSaid,
+                false,
+                None,
+                WriteOrigin::ExplicitUserCommand,
+            )
+            .unwrap();
         manager.set_memory_store(mem_store).await;
 
         // Model requests memory deletion -> requires confirmation

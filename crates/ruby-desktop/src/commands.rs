@@ -228,7 +228,14 @@ pub async fn send_chat_message(
         .or_else(|| trimmed.strip_prefix("store "))
     {
         let fact = fact.trim();
-        let reply_text = match state.memory_store.add_memory("fact", fact) {
+        let reply_text = match state.sqlite_store.add_memory_with_origin(
+            fact,
+            ruby_memory::MemoryKind::Fact,
+            ruby_memory::MemorySource::UserSaid,
+            false,
+            None,
+            ruby_memory::WriteOrigin::ExplicitUserCommand,
+        ) {
             Ok(id) => format!("✅ Saved to memory [ID: {id}]: {fact}"),
             Err(e) => format!("❌ Memory storage refused: {e}"),
         };
@@ -664,8 +671,15 @@ pub fn add_memory(
     text: String,
 ) -> Result<i64, String> {
     state
-        .memory_store
-        .add_memory(&category, &text)
+        .sqlite_store
+        .add_memory_with_origin(
+            &text,
+            ruby_memory::MemoryKind::parse_str(&category),
+            ruby_memory::MemorySource::UserSaid,
+            false,
+            None,
+            ruby_memory::WriteOrigin::ExplicitUserCommand,
+        )
         .map_err(|e| e.to_string())
 }
 
@@ -4351,9 +4365,18 @@ mod voice_live_tests {
 
     #[test]
     fn test_console_ipc_delete_memory_requires_confirmation_then_deletes() {
-        use ruby_memory::{MemoryStore, SqliteMemoryStore};
+        use ruby_memory::{MemoryKind, MemorySource, MemoryStore, SqliteMemoryStore, WriteOrigin};
         let store = SqliteMemoryStore::open_in_memory().unwrap();
-        let id = store.add_memory("fact", "User prefers dark mode").unwrap();
+        let id = store
+            .add_memory_with_origin(
+                "User prefers dark mode",
+                MemoryKind::Fact,
+                MemorySource::UserSaid,
+                false,
+                None,
+                WriteOrigin::ExplicitUserCommand,
+            )
+            .unwrap();
         let conf_mgr = ruby_policy::UnifiedConfirmationManager::new();
 
         // 1. Unconfirmed request
@@ -4385,11 +4408,20 @@ mod voice_live_tests {
 
     #[test]
     fn test_console_ipc_wipe_all_memories_shows_count_requires_confirmation_then_wipes() {
-        use ruby_memory::{MemoryStore, SqliteMemoryStore};
+        use ruby_memory::{MemoryKind, MemorySource, MemoryStore, SqliteMemoryStore, WriteOrigin};
         let store = SqliteMemoryStore::open_in_memory().unwrap();
-        store.add_memory("fact", "Memory 1").unwrap();
-        store.add_memory("fact", "Memory 2").unwrap();
-        store.add_memory("fact", "Memory 3").unwrap();
+        for t in ["Memory 1", "Memory 2", "Memory 3"] {
+            store
+                .add_memory_with_origin(
+                    t,
+                    MemoryKind::Fact,
+                    MemorySource::UserSaid,
+                    false,
+                    None,
+                    WriteOrigin::ExplicitUserCommand,
+                )
+                .unwrap();
+        }
         let conf_mgr = ruby_policy::UnifiedConfirmationManager::new();
 
         // 1. Unconfirmed request shows total 3 records in prompt
