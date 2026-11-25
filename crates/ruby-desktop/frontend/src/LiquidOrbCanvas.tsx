@@ -12,7 +12,19 @@ interface Props {
   height?: number;
   deterministicTime?: number;
   deterministicSpinAngle?: number;
+  performanceMode?: "balanced" | "performance";
+  sessionLocked?: boolean;
   onHoverChange?: (hovered: boolean) => void;
+}
+
+export function computeOrbFrameIntervalMs(
+  operational: OrbVisualState["operational"],
+  performanceMode: "balanced" | "performance" = "balanced"
+): number {
+  if (operational === "Idle") {
+    return performanceMode === "performance" ? 1000 / 8 : 1000 / 12; // 12 fps idle cap (8 fps in performance mode)
+  }
+  return performanceMode === "performance" ? 1000 / 24 : 1000 / 30; // 30 fps active cap
 }
 
 // MOOD_COLORS matching ui/liquid_blob.py exactly
@@ -534,6 +546,8 @@ export const LiquidOrbCanvas: React.FC<Props> = ({
   height = 280,
   deterministicTime,
   deterministicSpinAngle,
+  performanceMode = "balanced",
+  sessionLocked = false,
   onHoverChange,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -548,11 +562,15 @@ export const LiquidOrbCanvas: React.FC<Props> = ({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    let animId: number;
+    let animId = 0;
     let lastRenderTime = performance.now();
-    const frameInterval = 1000 / 30; // 30 FPS cap (~33.3ms)
+    const frameInterval = computeOrbFrameIntervalMs(state.operational, performanceMode);
 
     const render = () => {
+      if (document.hidden || sessionLocked) {
+        animId = 0;
+        return; // Pause rendering fully when hidden or session locked (C2)
+      }
       animId = requestAnimationFrame(render);
       const now = performance.now();
       const elapsed = now - lastRenderTime;
@@ -579,7 +597,17 @@ export const LiquidOrbCanvas: React.FC<Props> = ({
       renderLiquidOrbFrame(ctx, state, width, height, t, spinAngle, hoveredRef.current);
     };
 
-    animId = requestAnimationFrame(render);
+    const handleVisibility = () => {
+      if (!document.hidden && !sessionLocked && animId === 0) {
+        lastRenderTime = performance.now();
+        animId = requestAnimationFrame(render);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    if (!document.hidden && !sessionLocked) {
+      animId = requestAnimationFrame(render);
+    }
 
     const handleMouseEnter = () => {
       hoveredRef.current = true;
@@ -595,11 +623,12 @@ export const LiquidOrbCanvas: React.FC<Props> = ({
     canvas.addEventListener("mouseleave", handleMouseLeave);
 
     return () => {
-      cancelAnimationFrame(animId);
+      if (animId) cancelAnimationFrame(animId);
+      document.removeEventListener("visibilitychange", handleVisibility);
       canvas.removeEventListener("mouseenter", handleMouseEnter);
       canvas.removeEventListener("mouseleave", handleMouseLeave);
     };
-  }, [state, width, height, deterministicTime, deterministicSpinAngle, onHoverChange]);
+  }, [state, width, height, deterministicTime, deterministicSpinAngle, performanceMode, sessionLocked, onHoverChange]);
 
   return (
     <canvas

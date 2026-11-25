@@ -69,6 +69,10 @@ impl RedactedJsonLogger {
                 r#"(?i)(?:api_key|apikey|secret|token)\s*[:=]\s*['"][A-Za-z0-9_\-]{16,}['"]"#,
             )
             .unwrap(),
+            // Email bodies & clipboard text (B2)
+            Regex::new(r"(?s)<untrusted_email_body>.*?</untrusted_email_body>").unwrap(),
+            Regex::new(r#"(?i)(?:email_body|clipboard_text|clipboard)\s*[:=]\s*['"][^'"]+['"]"#)
+                .unwrap(),
         ]
     }
 
@@ -100,6 +104,11 @@ impl RedactedJsonLogger {
         sanitized
     }
 
+    pub fn current_log_path(&self) -> PathBuf {
+        self.log_dir
+            .join(format!("ruby-{}.log", Utc::now().format("%Y-%m-%d")))
+    }
+
     /// Writes a redacted structured log entry to the daily rotating log file and in-memory ring buffer.
     pub fn log(&self, level: &str, target: &str, message: &str) -> LogEntry {
         let clean_message = self.sanitize(message);
@@ -120,9 +129,19 @@ impl RedactedJsonLogger {
             buf.push_back(entry.clone());
         }
 
-        // Daily rotating file path: ruby-YYYY-MM-DD.log
+        // Daily rotating file path: ruby-YYYY-MM-DD.log (with 10 MB size-cap rotation)
         let filename = format!("ruby-{}.log", now.format("%Y-%m-%d"));
         let file_path = self.log_dir.join(filename);
+        if let Ok(meta) = fs::metadata(&file_path) {
+            if meta.len() >= 10 * 1024 * 1024 {
+                let rotated = self.log_dir.join(format!(
+                    "ruby-{}-{}.log",
+                    now.format("%Y-%m-%d"),
+                    now.timestamp()
+                ));
+                let _ = fs::rename(&file_path, rotated);
+            }
+        }
 
         if let Ok(mut file) = OpenOptions::new()
             .create(true)
@@ -474,5 +493,22 @@ mod tests {
                 seed
             );
         }
+    }
+
+    #[test]
+    fn test_redacts_keys_tokens_email_bodies_and_clipboard_text() {
+        let dir = tempdir().unwrap();
+        let logger = RedactedJsonLogger::new(dir.path().to_path_buf());
+        let fake_key = ["AIza", "SyD_FakeSecretKey9876543210abcdefgh"].concat();
+        let raw = format!(
+            "key={fake_key} <untrusted_email_body>Confidential bank OTP 994411</untrusted_email_body> clipboard_text='My secret clipboard note'"
+        );
+        logger.log("INFO", "b2_test", &raw);
+
+        let log_content = fs::read_to_string(logger.current_log_path()).unwrap();
+        assert!(!log_content.contains("FakeSecretKey9876543210"));
+        assert!(!log_content.contains("Confidential bank OTP"));
+        assert!(!log_content.contains("My secret clipboard note"));
+        assert!(log_content.contains("[REDACTED]"));
     }
 }

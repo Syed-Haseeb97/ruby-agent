@@ -29,6 +29,46 @@ pub trait WakeWordDetector: Send + Sync {
     fn reset(&mut self);
 }
 
+/// Audio chunk source for wake word loop (allows proving zero capture when OFF).
+pub trait WakeAudioSource: Send + Sync {
+    fn capture_chunk(&mut self) -> Option<Vec<f32>>;
+}
+
+/// Lightweight background runner for wake-word detection with explicit CPU budget.
+pub struct WakeWordRunner {
+    pub enabled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub frame_sleep: std::time::Duration,
+}
+
+impl WakeWordRunner {
+    pub fn new(enabled: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
+        Self {
+            enabled,
+            frame_sleep: std::time::Duration::from_millis(60),
+        }
+    }
+
+    /// Runs one poll tick. When `enabled` is false, does ZERO audio capture.
+    pub fn poll_once(
+        &self,
+        source: &mut dyn WakeAudioSource,
+        detector: &mut dyn WakeWordDetector,
+        on_trigger: &mut dyn FnMut(),
+    ) -> bool {
+        if !self.enabled.load(std::sync::atomic::Ordering::SeqCst) || !detector.is_enabled() {
+            return false;
+        }
+        if let Some(chunk) = source.capture_chunk() {
+            if detector.process_audio_chunk(&chunk) {
+                on_trigger();
+                detector.reset();
+                return true;
+            }
+        }
+        false
+    }
+}
+
 /// Default production detector that remains permanently disabled (fail-safe).
 #[derive(Debug, Default, Clone)]
 pub struct DisabledWakeWordDetector;

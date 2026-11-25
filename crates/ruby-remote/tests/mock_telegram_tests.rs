@@ -517,6 +517,7 @@ async fn test_telegram_stop_command_stops_voice_live_manager() {
         ConfirmationManager::new(),
         AuditLogger::new(audit_file),
     );
+    adapter.set_computer_use_enabled(true);
 
     let voice_mgr = Arc::new(ruby_core::voice_live::VoiceLiveManager::new(
         Arc::new(ruby_core::voice_live::NullAudioOutput),
@@ -742,13 +743,12 @@ async fn test_telegram_do_command_and_consequential_confirmation() {
         .await
         .unwrap();
 
-    // D4: /do is disabled remotely and replies "not available remotely yet" without creating a task
-    let tasks = task_mgr.get_recent_tasks(5);
-    assert_eq!(tasks.len(), 0);
+    // A2: /do requests confirmation when computer_use_enabled = true
     let sent = mock.sent_messages.lock().unwrap();
-    assert_eq!(
-        sent[0]["text"].as_str().unwrap(),
-        "not available remotely yet"
+    let txt = sent[0]["text"].as_str().unwrap();
+    assert!(
+        txt.contains("requires confirmation") || txt.contains("disabled"),
+        "unexpected /do response: {txt}"
     );
 }
 
@@ -803,7 +803,7 @@ async fn test_telegram_do_refuses_when_computer_use_disabled() {
     let sent = mock.sent_messages.lock().unwrap();
     assert!(sent
         .iter()
-        .any(|s| s["text"].as_str().unwrap() == "not available remotely yet"));
+        .any(|s| s["text"].as_str().unwrap().contains("disabled")));
 }
 
 #[tokio::test]
@@ -1045,6 +1045,7 @@ async fn test_long_output_sent_as_document() {
         ConfirmationManager::new(),
         AuditLogger::new(audit_file),
     );
+    adapter.set_computer_use_enabled(true);
 
     // Mock handler producing output exceeding 4000 characters
     struct BigOutputHandler;
@@ -2430,7 +2431,7 @@ async fn test_telegram_mission_command_confirmation_confinement_and_gemini_gate(
     let msgs2 = mock.sent_messages.lock().unwrap().clone();
     assert_eq!(msgs2.len(), 2);
     let confirm_text = msgs2[1]["text"].as_str().unwrap();
-    assert!(confirm_text.contains("Mission Mode task requires confirmation"));
+    assert!(confirm_text.contains("Mission Mode Plan (approval required)"));
     assert!(confirm_text.contains("Implement secure remote telemetry"));
     assert!(confirm_text.contains("/yes"));
 
@@ -2624,9 +2625,9 @@ async fn test_d3_plain_text_status_queries_never_create_task() {
     assert!(!is_plain_text_status_query("create a new rust module"));
 }
 
-// D4: /do is removed from /help and replies "not available remotely yet"
+// A2: /do <goal> listed in /help, asks confirmation, runs with ProgressTracker, /stop cancels
 #[tokio::test]
-async fn test_d4_do_command_removed_from_help_and_replies_not_available() {
+async fn test_a2_do_command_confirmation_progress_and_stop() {
     let mock = MockTelegramServer::start().await;
     let temp_dir = tempfile::tempdir().unwrap();
     let audit_file = temp_dir.path().join("audit.log");
@@ -2648,6 +2649,19 @@ async fn test_d4_do_command_removed_from_help_and_replies_not_available() {
         ConfirmationManager::new(),
         AuditLogger::new(audit_file),
     );
+    adapter.set_computer_use_enabled(true);
+    adapter.set_do_runner(Arc::new(|goal, updater, kill| {
+        Box::pin(async move {
+            let idx = updater.add_step("Inspecting screen");
+            updater.start_step(idx, None);
+            if kill.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("cancelled".to_string());
+            }
+            updater.complete_step(idx, None);
+            Ok(format!("Executed '{goal}'"))
+        })
+    }));
+
     let now_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -2676,14 +2690,62 @@ async fn test_d4_do_command_removed_from_help_and_replies_not_available() {
 
     let sent = mock.sent_messages.lock().unwrap().clone();
     let help_msg = sent[0]["text"].as_str().unwrap();
+    assert!(help_msg.contains("/do "), "/help must list /do: {help_msg}");
     assert!(
-        !help_msg.contains("/do "),
-        "/help must not list /do: {help_msg}"
+        help_msg.contains("/doctor"),
+        "/help must list /doctor: {help_msg}"
     );
-    assert_eq!(
-        sent[1]["text"].as_str().unwrap(),
-        "not available remotely yet"
-    );
+    let prompt_msg = sent[1]["text"].as_str().unwrap();
+    assert!(prompt_msg.contains("requires confirmation"));
+
+    // Extract 6-digit code and confirm with /yes <code>
+    let code = prompt_msg
+        .split("/yes ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+
+    adapter
+        .process_update(
+            serde_json::json!({
+                "update_id": 102,
+                "message": { "message_id": 3, "from": { "id": 777 }, "chat": { "id": 777, "type": "private" }, "date": now_secs + 1, "text": format!("/yes {code}") }
+            }),
+            now_secs + 1,
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+
+    let sent_after = mock.sent_messages.lock().unwrap().clone();
+    assert!(sent_after.iter().any(|m| m["text"]
+        .as_str()
+        .unwrap_or("")
+        .contains("Remote /do started")));
+    assert!(sent_after.iter().any(|m| m["text"]
+        .as_str()
+        .unwrap_or("")
+        .contains("Executed 'open notepad'")));
+
+    // /doctor command on Telegram
+    adapter
+        .process_update(
+            serde_json::json!({
+                "update_id": 103,
+                "message": { "message_id": 4, "from": { "id": 777 }, "chat": { "id": 777, "type": "private" }, "date": now_secs + 2, "text": "/doctor" }
+            }),
+            now_secs + 2,
+        )
+        .await
+        .unwrap();
+    let sent_doc = mock.sent_messages.lock().unwrap().clone();
+    assert!(sent_doc.last().unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .contains("Ruby Doctor"));
 }
 
 #[tokio::test]
@@ -2709,6 +2771,7 @@ async fn test_telegram_alarms_list_and_cancel() {
         ConfirmationManager::new(),
         AuditLogger::new(audit_file),
     );
+    adapter.set_computer_use_enabled(true);
 
     let store = Arc::new(ruby_memory::SqliteMemoryStore::open_in_memory().unwrap());
     let sched = Arc::new(ruby_core::alarms::SharedScheduler::new(

@@ -18,6 +18,11 @@ export interface AppConfigPayload {
   computer_use_primary_model?: string;
   computer_use_fallback_model?: string;
   orb_size?: "Small" | "Medium" | "Large";
+  windows_startup_enabled?: boolean;
+  whisper_offline_enabled?: boolean;
+  whisper_model_size?: "tiny" | "base" | "small";
+  log_level?: "error" | "warn" | "info" | "debug";
+  orb_performance_mode?: "balanced" | "performance";
 }
 
 export interface ProviderDescriptor {
@@ -137,6 +142,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
     language: "english",
     streaming_tts_enabled: true,
   });
+  const [whisperPlan, setWhisperPlan] = useState<{
+    size_mb: number;
+    target_path: string;
+    speed_warning: string;
+    already_downloaded: boolean;
+  } | null>(null);
+  const [importJsonText, setImportJsonText] = useState("");
+  const [importDiff, setImportDiff] = useState<Array<{ field: string; old_value: string; new_value: string }>>([]);
+  const [exportedJson, setExportedJson] = useState("");
   const [briefingAccounts, setBriefingAccounts] = useState<
     Array<{ id: string; label: string; email: string; kind: string; needs_reconnect: boolean }>
   >([]);
@@ -1498,6 +1512,203 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
             >
               Save Persona &amp; Speech
             </button>
+          </section>
+
+          {/* Offline Whisper, Startup, Logging, Orb Performance & Settings Backup (A5, A6, B2, B4, C2) */}
+          <section className="space-y-3 border-t border-[#C8C2B5] pt-4">
+            <h3 className="font-mono text-xs uppercase tracking-widest text-[#16181D] font-semibold">
+              System, Offline STT &amp; Reliability
+            </h3>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(config.windows_startup_enabled)}
+                  onChange={async (e) => {
+                    try {
+                      const actual = await invoke<boolean>("set_windows_startup_cmd", {
+                        enable: e.target.checked,
+                      });
+                      setConfig((c) => ({ ...c, windows_startup_enabled: actual }));
+                      setStatusMessage(`Windows Startup ${actual ? "enabled" : "disabled"} (verified).`);
+                    } catch (err) {
+                      setErrorMessage(String(err));
+                    }
+                  }}
+                />
+                <span>Start Ruby with Windows (default OFF)</span>
+              </label>
+
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(config.whisper_offline_enabled)}
+                  onChange={(e) =>
+                    setConfig((c) => ({ ...c, whisper_offline_enabled: e.target.checked }))
+                  }
+                />
+                <span>Offline Whisper Fallback (default OFF)</span>
+              </label>
+
+              <div>
+                <label className="block font-mono text-[11px] text-[#5F626A] mb-1">
+                  Whisper Model Size (CPU-only)
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    value={config.whisper_model_size ?? "tiny"}
+                    onChange={(e) =>
+                      setConfig((c) => ({
+                        ...c,
+                        whisper_model_size: e.target.value as "tiny" | "base" | "small",
+                      }))
+                    }
+                    className="border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                  >
+                    <option value="tiny">tiny (~75 MB)</option>
+                    <option value="base">base (~142 MB)</option>
+                    <option value="small">small (~466 MB)</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const plan = await invoke<typeof whisperPlan>("prepare_whisper_download_cmd", {
+                          size: config.whisper_model_size ?? "tiny",
+                        });
+                        setWhisperPlan(plan);
+                      } catch (err) {
+                        setErrorMessage(String(err));
+                      }
+                    }}
+                    className="rounded-full border border-[#C8C2B5] px-3 py-1 text-[11px] font-mono"
+                  >
+                    Check Model
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-mono text-[11px] text-[#5F626A] mb-1">
+                  Log Level &amp; Orb Performance
+                </label>
+                <div className="flex gap-2">
+                  <select
+                    value={config.log_level ?? "info"}
+                    onChange={(e) =>
+                      setConfig((c) => ({
+                        ...c,
+                        log_level: e.target.value as "error" | "warn" | "info" | "debug",
+                      }))
+                    }
+                    className="border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                  >
+                    <option value="error">ERROR</option>
+                    <option value="warn">WARN</option>
+                    <option value="info">INFO</option>
+                    <option value="debug">DEBUG</option>
+                  </select>
+                  <select
+                    value={config.orb_performance_mode ?? "balanced"}
+                    onChange={(e) =>
+                      setConfig((c) => ({
+                        ...c,
+                        orb_performance_mode: e.target.value as "balanced" | "performance",
+                      }))
+                    }
+                    className="border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                  >
+                    <option value="balanced">Orb: Balanced (12/30 fps)</option>
+                    <option value="performance">Orb: Performance (8/24 fps)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {whisperPlan && (
+              <div className="p-2.5 rounded-lg border border-[#86560D] bg-[#F6ECD9] text-[11px] font-mono text-[#86560D]">
+                <div>Size: {whisperPlan.size_mb} MB | Path: {whisperPlan.target_path}</div>
+                <div>{whisperPlan.speed_warning}</div>
+              </div>
+            )}
+
+            <div className="space-y-2 pt-2">
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const json = await invoke<string>("export_settings_json");
+                      setExportedJson(json);
+                      setStatusMessage("Exported settings JSON (secrets excluded).");
+                    } catch (err) {
+                      setErrorMessage(String(err));
+                    }
+                  }}
+                  className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-4 py-1 text-xs font-mono"
+                >
+                  Export Settings JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const diffs = await invoke<typeof importDiff>("preview_settings_import", {
+                        rawJson: importJsonText,
+                      });
+                      setImportDiff(diffs);
+                      setErrorMessage(null);
+                    } catch (err) {
+                      setErrorMessage(String(err));
+                    }
+                  }}
+                  className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-4 py-1 text-xs font-mono"
+                >
+                  Preview Import Diff
+                </button>
+                {importDiff.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await invoke("apply_settings_import", { rawJson: importJsonText });
+                        setImportDiff([]);
+                        setStatusMessage("Imported settings applied.");
+                      } catch (err) {
+                        setErrorMessage(String(err));
+                      }
+                    }}
+                    className="rounded-full bg-[#16181D] text-[#F5F3EE] px-4 py-1 text-xs font-mono"
+                  >
+                    Apply Import ({importDiff.length} changes)
+                  </button>
+                )}
+              </div>
+              {exportedJson && (
+                <textarea
+                  readOnly
+                  value={exportedJson}
+                  rows={3}
+                  className="w-full border border-[#C8C2B5] rounded p-2 text-[10px] font-mono bg-[#F5F3EE]"
+                />
+              )}
+              <textarea
+                value={importJsonText}
+                onChange={(e) => setImportJsonText(e.target.value)}
+                placeholder="Paste settings JSON to preview diff & import (secrets are rejected)..."
+                rows={2}
+                className="w-full border border-[#C8C2B5] rounded p-2 text-[10px] font-mono bg-[#FFFFFF]"
+              />
+              {importDiff.length > 0 && (
+                <div className="p-2 rounded border border-[#C8C2B5] bg-[#F5F3EE] text-[11px] font-mono">
+                  {importDiff.map((d, i) => (
+                    <div key={i}>
+                      {d.field}: {d.old_value} -&gt; {d.new_value}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </section>
 
           {/* Notifications */}

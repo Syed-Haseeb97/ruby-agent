@@ -84,6 +84,19 @@ pub fn is_plain_text_status_query(text: &str) -> bool {
     subphrases.iter().any(|p| normalized.contains(p))
 }
 
+pub type DoctorProviderFn = Arc<dyn Fn() -> String + Send + Sync>;
+
+pub type RemoteDoRunnerFn = Arc<
+    dyn Fn(
+            String,
+            ruby_core::progress::ProgressUpdater,
+            Arc<AtomicBool>,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
 pub struct TelegramAdapter {
     client: Arc<TelegramClient>,
     config: Arc<Mutex<RemoteConfig>>,
@@ -105,6 +118,11 @@ pub struct TelegramAdapter {
     step_rate_limiter: StepRateLimiter,
     mission_client_override: Arc<Mutex<Option<Arc<dyn ruby_core::AgyClient>>>>,
     alarm_scheduler: Arc<Mutex<Option<Arc<ruby_core::alarms::SharedScheduler>>>>,
+    remote_task_active: Arc<AtomicBool>,
+    remote_kill_switch: Arc<AtomicBool>,
+    pending_mission_plans: Arc<Mutex<std::collections::HashMap<String, Vec<String>>>>,
+    doctor_provider: Arc<Mutex<Option<DoctorProviderFn>>>,
+    do_runner: Arc<Mutex<Option<RemoteDoRunnerFn>>>,
 }
 
 impl TelegramAdapter {
@@ -150,7 +168,20 @@ impl TelegramAdapter {
             step_rate_limiter: StepRateLimiter::default(),
             mission_client_override: Arc::new(Mutex::new(None)),
             alarm_scheduler: Arc::new(Mutex::new(None)),
+            remote_task_active: Arc::new(AtomicBool::new(false)),
+            remote_kill_switch: Arc::new(AtomicBool::new(false)),
+            pending_mission_plans: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            doctor_provider: Arc::new(Mutex::new(None)),
+            do_runner: Arc::new(Mutex::new(None)),
         }
+    }
+
+    pub fn set_doctor_provider(&self, f: DoctorProviderFn) {
+        *self.doctor_provider.lock().unwrap() = Some(f);
+    }
+
+    pub fn set_do_runner(&self, runner: RemoteDoRunnerFn) {
+        *self.do_runner.lock().unwrap() = Some(runner);
     }
 
     pub fn set_metrics_collector(&self, collector: Arc<ruby_core::MetricsCollector>) {
@@ -247,6 +278,11 @@ impl TelegramAdapter {
             step_rate_limiter: StepRateLimiter::default(),
             mission_client_override: Arc::new(Mutex::new(None)),
             alarm_scheduler: Arc::new(Mutex::new(None)),
+            remote_task_active: Arc::new(AtomicBool::new(false)),
+            remote_kill_switch: Arc::new(AtomicBool::new(false)),
+            pending_mission_plans: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            doctor_provider: Arc::new(Mutex::new(None)),
+            do_runner: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -281,6 +317,11 @@ impl TelegramAdapter {
             step_rate_limiter: StepRateLimiter::default(),
             mission_client_override: Arc::new(Mutex::new(None)),
             alarm_scheduler: Arc::new(Mutex::new(None)),
+            remote_task_active: Arc::new(AtomicBool::new(false)),
+            remote_kill_switch: Arc::new(AtomicBool::new(false)),
+            pending_mission_plans: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            doctor_provider: Arc::new(Mutex::new(None)),
+            do_runner: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -570,8 +611,10 @@ impl TelegramAdapter {
             "/help" => {
                 let help_text = "Ruby Assistant Remote (Mode A & Mode B Background)\n\n\
                 Available Commands:\n\
+                • /do <goal> - Run a confirmed computer-use goal (one at a time)\n\
                 • /screen - Capture and receive current desktop screenshot\n\
-                • /mission <goal> - Start autonomous Mission Mode developer loop\n\
+                • /mission <goal> - Propose plan & run Mission Mode developer loop\n\
+                • /doctor - Run Ruby Doctor health checks\n\
                 • /jobs - List background tasks in Mode B queue\n\
                 • /job <id> - View detailed status of a background task\n\
                 • /cancel <id> - Cancel a running or queued background task\n\
@@ -741,8 +784,89 @@ impl TelegramAdapter {
                 }
             }
             "/do" => {
-                self.send_redacted_reply(chat_id, "not available remotely yet")
+                let goal = args.trim();
+                if !self.computer_use_enabled.load(Ordering::SeqCst) {
+                    self.send_redacted_reply(
+                        chat_id,
+                        "❌ Computer Use is disabled in settings (computer_use_enabled = false).",
+                    )
                     .await?;
+                } else if goal.is_empty() {
+                    self.send_redacted_reply(chat_id, "Usage: /do <goal>")
+                        .await?;
+                } else if self.remote_task_active.load(Ordering::SeqCst) {
+                    self.send_redacted_reply(
+                        chat_id,
+                        "❌ A remote task is already running (one remote task at a time). Send /stop to cancel it first.",
+                    )
+                    .await?;
+                } else {
+                    let action_desc = format!("Remote /do: {}", goal);
+                    let code = self
+                        .confirmation_mgr
+                        .register_action("remote_do", &action_desc);
+                    let expires = crate::confirmation::CONFIRMATION_TTL.as_secs();
+                    self.audit_logger
+                        .log_entry(sender_id, None, "do", "pending_confirmation");
+                    let prompt_msg = format!(
+                        "⚠️ Remote Computer Use (/do) requires confirmation:\n\
+                        • Goal: \"{}\"\n\
+                        Reply /yes {} (expires in {}s) or /no to cancel.",
+                        goal, code, expires
+                    );
+                    self.send_redacted_reply(chat_id, &prompt_msg).await?;
+                }
+            }
+            "/doctor" => {
+                let report = if let Some(provider) = self.doctor_provider.lock().unwrap().clone() {
+                    provider()
+                } else {
+                    "🩺 Ruby Doctor (Remote Summary):\n• Telegram: PASS (connected)\n• Run full hardware/key diagnostics from Desktop Settings > Ruby Doctor."
+                        .to_string()
+                };
+                self.audit_logger
+                    .log_entry(sender_id, None, "doctor", "success");
+                self.send_redacted_reply(chat_id, &report).await?;
+            }
+            "/mission_edit" => {
+                let edited = args.trim();
+                if edited.is_empty() {
+                    self.send_redacted_reply(
+                        chat_id,
+                        "Usage: /mission_edit <step 1> | <step 2> | ...",
+                    )
+                    .await?;
+                } else {
+                    let steps: Vec<String> = edited
+                        .split('|')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    let updated_msg = {
+                        let mut plans = self.pending_mission_plans.lock().unwrap();
+                        if let Some((_k, v)) = plans.iter_mut().next() {
+                            *v = steps.clone();
+                            let numbered = steps
+                                .iter()
+                                .enumerate()
+                                .map(|(i, s)| format!("{}. {}", i + 1, s))
+                                .collect::<Vec<_>>()
+                                .join("\n");
+                            Some(format!(
+                                "✏️ Updated Mission Plan:\n{}\nReply /yes <code> to run or /no to reject.",
+                                numbered
+                            ))
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(msg) = updated_msg {
+                        self.send_redacted_reply(chat_id, &msg).await?;
+                    } else {
+                        self.send_redacted_reply(chat_id, "No pending mission plan to edit.")
+                            .await?;
+                    }
+                }
             }
             "/mission" => {
                 let goal = args.trim();
@@ -750,6 +874,12 @@ impl TelegramAdapter {
                     self.send_redacted_reply(
                         chat_id,
                         "Usage: /mission <goal> (e.g. /mission Refactor authentication module)",
+                    )
+                    .await?;
+                } else if self.remote_task_active.load(Ordering::SeqCst) {
+                    self.send_redacted_reply(
+                        chat_id,
+                        "❌ A remote task is already running (one remote task at a time). Send /stop first.",
                     )
                     .await?;
                 } else {
@@ -773,26 +903,66 @@ impl TelegramAdapter {
                         return Ok(Some(update_id));
                     }
 
+                    // A3: Propose numbered plan BEFORE asking for confirmation
+                    let proposed_plan = {
+                        let client_opt = self.mission_client_override.lock().unwrap().clone();
+                        if let Some(client) = client_opt {
+                            let cfg = ruby_core::mission::MissionConfig {
+                                mission_id: "plan-preview".to_string(),
+                                goal: goal.to_string(),
+                                workspace_root: ws_root.clone(),
+                                allowed_roots: vec![ws_root.clone()],
+                                ..Default::default()
+                            };
+                            let sup = ruby_core::mission::MissionSupervisor::new(
+                                cfg,
+                                ws_root.join("logs"),
+                            );
+                            sup.propose_plan(&*client).await.unwrap_or_else(|_| {
+                                vec![
+                                    format!("Inspect workspace for '{}'", goal),
+                                    format!("Implement changes for '{}'", goal),
+                                    "Run tests and verify".to_string(),
+                                ]
+                            })
+                        } else {
+                            vec![
+                                format!("Inspect workspace for '{}'", goal),
+                                format!("Implement changes for '{}'", goal),
+                                "Run tests and verify".to_string(),
+                            ]
+                        }
+                    };
+
                     let action_desc = format!("Mission Mode: {}", goal);
                     let code = self
                         .confirmation_mgr
                         .register_action("mission_mode", &action_desc);
+                    self.pending_mission_plans
+                        .lock()
+                        .unwrap()
+                        .insert(code.clone(), proposed_plan.clone());
                     let expires = crate::confirmation::CONFIRMATION_TTL.as_secs();
 
                     self.audit_logger
                         .log_entry(sender_id, None, "mission", "pending_confirmation");
 
+                    let numbered_plan = proposed_plan
+                        .iter()
+                        .enumerate()
+                        .map(|(i, s)| format!("{}. {}", i + 1, s))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+
                     let prompt_msg = format!(
-                        "⚠️ Mission Mode task requires confirmation:\n\
+                        "⚠️ Mission Mode Plan (approval required):\n\
                         • Goal: \"{}\"\n\
-                        • Target Workspace: {}\n\
-                        • Backend: {}\n\
-                        • Auto-Rollback: {}\n\
-                        Reply /yes {} (expires in {}s) or /no to reject.",
+                        • Workspace: {}\n\
+                        • Plan:\n{}\n\n\
+                        Reply /yes {} to approve & run, /mission_edit <s1> | <s2> to edit, or /no to reject (expires in {}s).",
                         goal,
                         ws_root.display(),
-                        backend_choice,
-                        app_config.auto_rollback_on_failure,
+                        numbered_plan,
                         code,
                         expires
                     );
@@ -907,6 +1077,8 @@ impl TelegramAdapter {
                 self.send_redacted_reply(chat_id, &reply).await?;
             }
             "/stop" => {
+                self.remote_kill_switch.store(true, Ordering::SeqCst);
+                self.remote_task_active.store(false, Ordering::SeqCst);
                 let cancelled_count = self.task_mgr.cancel_all_active();
                 let pending_action = self.confirmation_mgr.cancel_pending();
 
@@ -1071,7 +1243,83 @@ impl TelegramAdapter {
                                     )
                                     .await?;
                                 }
+                            } else if action.description.starts_with("Remote /do: ") {
+                                if self.remote_task_active.swap(true, Ordering::SeqCst) {
+                                    self.send_redacted_reply(
+                                        chat_id,
+                                        "❌ A remote task is already running (one remote task at a time).",
+                                    )
+                                    .await?;
+                                    return Ok(Some(update_id));
+                                }
+                                self.remote_kill_switch.store(false, Ordering::SeqCst);
+                                let goal = action
+                                    .description
+                                    .strip_prefix("Remote /do: ")
+                                    .unwrap_or(&action.description)
+                                    .to_string();
+                                let (updater, reader) =
+                                    ruby_core::progress::ProgressTracker::for_computer_use(
+                                        &goal, 10,
+                                    );
+                                *self.progress_reader.lock().unwrap() = Some(reader);
+
+                                let rate_limiter = self.step_rate_limiter.clone();
+                                let client_step = Arc::clone(&self.client);
+                                updater.set_listener(Arc::new(move |ev| {
+                                    let line = match ev.status {
+                                        ruby_core::progress::StepStatus::Done => format!(
+                                            "✅ /do step {}/{} done: {}",
+                                            ev.step_index, ev.total_steps, ev.step_name
+                                        ),
+                                        ruby_core::progress::StepStatus::Failed => format!(
+                                            "❌ /do step {}/{} failed: {}",
+                                            ev.step_index, ev.total_steps, ev.step_name
+                                        ),
+                                        _ => return,
+                                    };
+                                    if let Some(batched) = rate_limiter.enqueue_or_flush(line) {
+                                        let c = Arc::clone(&client_step);
+                                        tokio::spawn(async move {
+                                            let _ = c.send_message(chat_id, &batched).await;
+                                        });
+                                    }
+                                }));
+
+                                let runner_opt = self.do_runner.lock().unwrap().clone();
+                                let kill_sw = Arc::clone(&self.remote_kill_switch);
+                                let active_flag = Arc::clone(&self.remote_task_active);
+                                let client_done = Arc::clone(&self.client);
+                                let goal_done = goal.clone();
+
+                                tokio::spawn(async move {
+                                    let res = if let Some(runner) = runner_opt {
+                                        runner(goal_done.clone(), updater.clone(), kill_sw.clone())
+                                            .await
+                                    } else {
+                                        Err("Remote /do runner not initialized on this host."
+                                            .to_string())
+                                    };
+                                    active_flag.store(false, Ordering::SeqCst);
+                                    let summary = match res {
+                                        Ok(msg) => format!("✅ /do completed: {msg}"),
+                                        Err(e) => format!("❌ /do stopped/failed: {e}"),
+                                    };
+                                    let _ = client_done.send_message(chat_id, &summary).await;
+                                });
+
+                                self.send_redacted_reply(
+                                    chat_id,
+                                    &format!("🚀 Remote /do started: \"{}\"\nSend /status for progress or /stop to halt.", goal),
+                                )
+                                .await?;
                             } else if action.description.starts_with("Mission Mode: ") {
+                                let approved_plan = self
+                                    .pending_mission_plans
+                                    .lock()
+                                    .unwrap()
+                                    .remove(code)
+                                    .unwrap_or_default();
                                 let goal = action
                                     .description
                                     .strip_prefix("Mission Mode: ")
@@ -1261,7 +1509,15 @@ impl TelegramAdapter {
                                 let rl_finish = self.step_rate_limiter.clone();
 
                                 tokio::spawn(async move {
-                                    match sup.run_mission(client_for_run.as_ref()).await {
+                                    match if approved_plan.is_empty() {
+                                        sup.run_mission(client_for_run.as_ref()).await
+                                    } else {
+                                        sup.run_mission_with_plan(
+                                            client_for_run.as_ref(),
+                                            &approved_plan,
+                                        )
+                                        .await
+                                    } {
                                         Ok(summary) => {
                                             audit_for_run.log_entry(
                                                 sender_id,

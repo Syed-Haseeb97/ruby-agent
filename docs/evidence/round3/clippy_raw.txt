@@ -1,0 +1,10 @@
+﻿cargo :     Checking ruby-remote v0.1.0 (D:\projects\ruby-agent\crates\ruby-remote)
+At line:1 char:314
++ ... mt_raw.txt; cargo clippy --workspace --all-targets -- -D warnings 2>& ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (    Checking ru...es\ruby-remote):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    Checking ruby-desktop v0.1.0 (D:\projects\ruby-agent\crates\ruby-desktop)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 39.98s
+clippy_exit=0

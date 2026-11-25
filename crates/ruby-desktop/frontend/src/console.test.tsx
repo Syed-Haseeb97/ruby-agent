@@ -224,4 +224,11 @@ describe("Editorial ConsoleView (Part C)", () => {
     const toggle = screen.getByTestId("awareness-toggle");
     expect(toggle.textContent).toContain("Awareness ON");
   });
+
+  it("caps orb frame rate to 12 fps idle and 30 fps active", async () => {
+    const { computeOrbFrameIntervalMs } = await import("./LiquidOrbCanvas");
+    expect(Math.round(computeOrbFrameIntervalMs("Idle", "balanced"))).toBe(Math.round(1000 / 12));
+    expect(Math.round(computeOrbFrameIntervalMs("Thinking", "balanced"))).toBe(Math.round(1000 / 30));
+    expect(Math.round(computeOrbFrameIntervalMs("Idle", "performance"))).toBe(Math.round(1000 / 8));
+  });
 });

@@ -69,6 +69,7 @@ pub struct OsActionHandles {
     pub window: std::sync::Arc<dyn ruby_platform::os_traits::WindowController>,
     pub media: std::sync::Arc<dyn ruby_platform::os_traits::MediaKeyController>,
     pub volume: std::sync::Arc<dyn ruby_platform::os_traits::VolumeController>,
+    pub startup: std::sync::Arc<dyn ruby_platform::os_traits::StartupController>,
 }
 
 impl OsActionHandles {
@@ -79,7 +80,8 @@ impl OsActionHandles {
             process: os.clone(),
             window: os.clone(),
             media: os.clone(),
-            volume: os,
+            volume: os.clone(),
+            startup: os,
         }
     }
 
@@ -88,7 +90,8 @@ impl OsActionHandles {
             process: os.clone(),
             window: os.clone(),
             media: os.clone(),
-            volume: os,
+            volume: os.clone(),
+            startup: os,
         }
     }
 }
@@ -346,10 +349,16 @@ impl AllowlistedActionExecutor {
                 }
             }
 
-            LocalAction::SetWindowsStartup { enable: _ } => Err(ActionError::Failed(
-                "not implemented: SetWindowsStartup is not wired to AutostartManager yet"
-                    .to_string(),
-            )),
+            LocalAction::SetWindowsStartup { enable } => {
+                let exe = std::env::current_exe()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|_| "ruby-desktop.exe".to_string());
+                let actual = os
+                    .startup
+                    .set_windows_startup(enable, &exe)
+                    .map_err(ActionError::Failed)?;
+                Ok(format!("Windows startup verified: {actual}"))
+            }
 
             LocalAction::ListFolder(dir) => {
                 let p = Path::new(&dir);
@@ -696,7 +705,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_screen_click_and_startup_return_not_implemented() {
+    async fn test_screen_click_returns_not_implemented_and_startup_readback() {
+        use ruby_platform::os_traits::StartupController;
         let executor = AllowlistedActionExecutor;
         let click_res = executor
             .execute(LocalAction::ScreenClick { x: 1920, y: 1080 })
@@ -705,12 +715,21 @@ mod tests {
             matches!(click_res, Err(ActionError::Failed(ref msg)) if msg.contains("not implemented"))
         );
 
-        let startup_res = executor
-            .execute(LocalAction::SetWindowsStartup { enable: true })
-            .await;
-        assert!(
-            matches!(startup_res, Err(ActionError::Failed(ref msg)) if msg.contains("not implemented"))
-        );
+        let rec = std::sync::Arc::new(ruby_platform::os_traits::fake::RecordingOs::new());
+        let os = OsActionHandles::from_recording(rec.clone());
+        let on_res = executor
+            .execute_with_os(LocalAction::SetWindowsStartup { enable: true }, &os)
+            .await
+            .unwrap();
+        assert!(on_res.contains("true"));
+        assert!(rec.is_windows_startup_enabled().unwrap());
+
+        let off_res = executor
+            .execute_with_os(LocalAction::SetWindowsStartup { enable: false }, &os)
+            .await
+            .unwrap();
+        assert!(off_res.contains("false"));
+        assert!(!rec.is_windows_startup_enabled().unwrap());
     }
 
     #[tokio::test]

@@ -23,7 +23,7 @@ use ruby_core::chat::ChatSession;
 use ruby_core::tts::{
     EdgeTtsEngine, GeminiTtsEngine, TtsFallbackChain, TtsPlaybackController, WindowsSpeechEngine,
 };
-use ruby_core::{OperationalState, OrbVisualState};
+use ruby_core::OrbVisualState;
 use ruby_dictation::SystemDictationEngine;
 use ruby_gemini::ChatClient;
 use ruby_platform::{HotKeyAction, KeyboardHookHandle, WindowsDesktopController};
@@ -33,7 +33,7 @@ use ruby_voice::CpalAudioCapture;
 pub mod commands;
 
 pub struct AppState {
-    pub orb_state: Arc<Mutex<OrbVisualState>>,
+    pub orb_sm: Arc<Mutex<ruby_core::OrbStateMachine>>,
     pub seq_counter: Arc<AtomicU64>,
     pub click_through: AtomicBool,
     pub remote_adapter: Arc<TelegramAdapter>,
@@ -71,6 +71,11 @@ pub struct AppState {
 pub struct SequencedOrbEvent {
     pub seq: u64,
     pub state: OrbVisualState,
+}
+
+pub fn emit_orb_state(app: &tauri::AppHandle, seq_counter: &AtomicU64, state: OrbVisualState) {
+    let seq = seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state });
 }
 
 /// Corner preference constant: DWMWCP_DONOTROUND = 1
@@ -277,7 +282,47 @@ async fn handle_dictation_finish(
     }
 }
 
+pub fn focus_existing_console_window() -> bool {
+    #[cfg(windows)]
+    {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
+        };
+        let title: Vec<u16> = OsStr::new("Ruby Console")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        unsafe {
+            if let Ok(hwnd) = FindWindowW(None, PCWSTR(title.as_ptr())) {
+                if !hwnd.0.is_null() {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                    let _ = SetForegroundWindow(hwnd);
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 pub fn run() {
+    // B5: Single instance guard — focus existing console instead of starting a second orb/hook
+    use ruby_platform::SingleInstanceGuard;
+    let _single_instance = match ruby_platform::NamedSingleInstance::try_acquire(
+        "Global\\RubyAssistantSingleInstance",
+    ) {
+        Ok(guard) if guard.is_first_instance() => Some(guard),
+        Ok(_) => {
+            let _ = focus_existing_console_window();
+            tracing::info!("ruby_second_instance_focused_existing_console_and_exited");
+            return;
+        }
+        Err(_) => None,
+    };
+
     let is_diagnostic = std::env::args().any(|a| a == "--diagnostic");
     if is_diagnostic {
         println!("============================================================");
@@ -320,7 +365,7 @@ pub fn run() {
     ]));
     let tts_playback = Arc::new(TtsPlaybackController::new());
 
-    let orb_state_ref = Arc::new(Mutex::new(OrbVisualState::default()));
+    let orb_sm_ref = Arc::new(Mutex::new(ruby_core::OrbStateMachine::new()));
     let seq_counter_ref = Arc::new(AtomicU64::new(1));
 
     let tool_policy = Arc::new(
@@ -355,6 +400,32 @@ pub fn run() {
         tz_offset,
     ));
     remote_adapter.set_alarm_scheduler(Arc::clone(&alarm_scheduler));
+    remote_adapter.set_doctor_provider(Arc::new(|| {
+        let cfg = commands::get_app_config().unwrap_or_default();
+        let gemini_key = if ruby_memory::get_secret("GEMINI_API_KEY").is_some() {
+            ruby_core::doctor::KeyHealthState::Valid
+        } else {
+            ruby_core::doctor::KeyHealthState::Missing
+        };
+        let inputs = ruby_core::doctor::JarvisDoctorInputs {
+            microphone_present: true,
+            speaker_present: true,
+            tts_engine_name: "EdgeTTS / GeminiTTS / WindowsSpeech".into(),
+            provider_keys: vec![ruby_core::doctor::ProviderKeyDiagnostic {
+                provider_name: "Gemini".into(),
+                state: gemini_key,
+            }],
+            gemini_cli_enabled: cfg.gemini_cli_enabled,
+            agy_path: None,
+            ffmpeg_found: false,
+            disk_free_gb: ruby_platform::os_traits::disk_free_gb("C:\\"),
+            scheduler_running: true,
+            active_alarms_count: 0,
+            gmail_token_state: "check_desktop".into(),
+            telegram_connected: ruby_remote::get_telegram_bot_token().is_some(),
+        };
+        ruby_core::RubyDoctor::run_jarvis_diagnostics(&inputs).to_telegram_summary()
+    }));
 
     {
         let sched_hook = Arc::clone(&alarm_scheduler);
@@ -465,7 +536,7 @@ pub fn run() {
     };
 
     let builder = tauri::Builder::default().manage(AppState {
-        orb_state: Arc::clone(&orb_state_ref),
+        orb_sm: Arc::clone(&orb_sm_ref),
         seq_counter: Arc::clone(&seq_counter_ref),
         click_through: AtomicBool::new(false),
         remote_adapter: Arc::clone(&remote_adapter),
@@ -588,7 +659,14 @@ pub fn run() {
         commands::replace_selected_text_cmd,
         commands::execute_system_control_cmd,
         commands::get_persona_config,
-        commands::save_persona_config
+        commands::save_persona_config,
+        commands::set_windows_startup_cmd,
+        commands::get_windows_startup_cmd,
+        commands::export_settings_json,
+        commands::preview_settings_import,
+        commands::apply_settings_import,
+        commands::prepare_whisper_download_cmd,
+        commands::run_jarvis_doctor_cmd
     ]);
 
     #[cfg(not(feature = "test-capture"))]
@@ -679,7 +757,14 @@ pub fn run() {
         commands::replace_selected_text_cmd,
         commands::execute_system_control_cmd,
         commands::get_persona_config,
-        commands::save_persona_config
+        commands::save_persona_config,
+        commands::set_windows_startup_cmd,
+        commands::get_windows_startup_cmd,
+        commands::export_settings_json,
+        commands::preview_settings_import,
+        commands::apply_settings_import,
+        commands::prepare_whisper_download_cmd,
+        commands::run_jarvis_doctor_cmd
     ]);
 
     let remote_adapter_bg = Arc::clone(&remote_adapter);
@@ -717,7 +802,7 @@ pub fn run() {
     let vl_manager_setup = Arc::clone(&voice_live_manager);
     let bg_supervisor_setup = Arc::clone(&bg_supervisor);
     let seq_counter_setup = Arc::clone(&seq_counter_ref);
-    let orb_state_setup = Arc::clone(&orb_state_ref);
+    let orb_sm_setup = Arc::clone(&orb_sm_ref);
     let provider_chain_setup = Arc::clone(&provider_chain);
     let alarm_sched_setup = Arc::clone(&alarm_scheduler);
 
@@ -824,7 +909,7 @@ pub fn run() {
             // Shared Backend Scheduler (Alarms/Reminders + Morning Briefing)
             let sched_loop = Arc::clone(&alarm_sched_setup);
             let sched_app = app_handle.clone();
-            let sched_orb = Arc::clone(&orb_state_setup);
+            let sched_orb = Arc::clone(&orb_sm_setup);
             let sched_seq = Arc::clone(&seq_counter_setup);
             let sched_watcher = Arc::clone(&watcher_engine);
             let sched_remote = Arc::clone(&remote_adapter);
@@ -844,16 +929,10 @@ pub fn run() {
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     if let Ok(fired) = sched_loop.tick_due_alarms() {
                         for ev in fired {
-                            // Set Orb to attention state (no blinking/pulsing)
+                            // Set Orb to attention state via OrbStateMachine (no blinking/pulsing)
                             {
-                                let mut orb = sched_orb.lock().unwrap();
-                                orb.operational = OperationalState::Acting;
-                                orb.thinking_spin_active = false;
-                                let seq = sched_seq.fetch_add(1, Ordering::SeqCst) + 1;
-                                let _ = sched_app.emit(
-                                    "orb_state_changed",
-                                    &SequencedOrbEvent { seq, state: *orb },
-                                );
+                                let next = sched_orb.lock().unwrap().set_acting();
+                                emit_orb_state(&sched_app, &sched_seq, next);
                             }
                             let _ = sched_app.emit("alarm_fired", &ev);
                             commands::show_windows_toast(
@@ -894,10 +973,8 @@ pub fn run() {
                             if let Ok(report) = commands::execute_morning_briefing_internal(&state, false).await {
                                 let _ = app_b.emit("morning_briefing_ready", &report);
                                 commands::show_windows_toast("Ruby Morning Briefing", "Your morning report is ready");
-                                let mut orb = state.orb_state.lock().unwrap();
-                                orb.operational = OperationalState::Acting;
-                                let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-                                let _ = app_b.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+                                let next = state.orb_sm.lock().unwrap().set_acting();
+                                emit_orb_state(&app_b, &state.seq_counter, next);
                             }
                         });
                     }
@@ -937,9 +1014,9 @@ pub fn run() {
                 }
             });
             let seq_counter_cb = Arc::clone(&seq_counter_setup);
-            let orb_state_cb = Arc::clone(&orb_state_setup);
+            let orb_sm_cb = Arc::clone(&orb_sm_setup);
             let seq_counter_thread = Arc::clone(&seq_counter_setup);
-            let orb_state_thread = Arc::clone(&orb_state_setup);
+            let orb_sm_thread = Arc::clone(&orb_sm_setup);
             let provider_chain_thread = Arc::clone(&provider_chain_setup);
             let console_hwnd_thread = Arc::clone(&console_hwnd_val);
 
@@ -956,20 +1033,25 @@ pub fn run() {
                     desktop_controller,
                     Some(Arc::new(move |dict_state| {
                         let op_str = dict_state.to_orb_operational_label();
-                        let op = match op_str {
-                            "Listening" => OperationalState::Listening,
-                            "Transcribing" => OperationalState::Transcribing,
-                            "Thinking" => OperationalState::Thinking,
-                            "Speaking" => OperationalState::Speaking,
-                            "Error" => OperationalState::Error,
-                            _ => OperationalState::Idle,
+                        let next = {
+                            let mut sm = orb_sm_cb.lock().unwrap();
+                            match op_str {
+                                "Listening" => sm.set_listening(),
+                                "Transcribing" => sm.set_transcribing(),
+                                "Thinking" => {
+                                    let _ = sm.begin_request();
+                                    sm.current()
+                                }
+                                "Speaking" => {
+                                    let req = sm.begin_request();
+                                    sm.complete_request(req, ruby_core::Emotion::Neutral, true)
+                                        .unwrap_or_else(|| sm.current())
+                                }
+                                "Error" => sm.set_error(),
+                                _ => sm.set_idle(),
+                            }
                         };
-                        let seq = seq_counter_cb.fetch_add(1, Ordering::SeqCst) + 1;
-                        let mut orb = orb_state_cb.lock().unwrap();
-                        orb.operational = op;
-                        orb.thinking_spin_active = op == OperationalState::Thinking;
-                        let payload = SequencedOrbEvent { seq, state: *orb };
-                        let _ = app_handle_cb.emit("orb_state_changed", payload);
+                        emit_orb_state(&app_handle_cb, &seq_counter_cb, next);
                     })),
                 ));
 
@@ -1056,10 +1138,8 @@ pub fn run() {
                                     );
                                     // Notice to console UI and orb: stays RUNNING per Z1!
                                     {
-                                        let mut orb = orb_state_thread.lock().unwrap();
-                                        orb.operational = OperationalState::Idle;
-                                        let seq = seq_counter_thread.fetch_add(1, Ordering::SeqCst) + 1;
-                                        let _ = app_handle.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+                                        let next = orb_sm_thread.lock().unwrap().set_idle();
+                                        emit_orb_state(&app_handle, &seq_counter_thread, next);
                                     }
                                 }
                             }

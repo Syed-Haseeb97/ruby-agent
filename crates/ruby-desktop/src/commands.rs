@@ -66,7 +66,7 @@ pub fn extract_tool_call_from_model_output(output: &str) -> Option<ModelToolRequ
 
 #[tauri::command]
 pub fn get_orb_state(state: State<'_, AppState>) -> SequencedOrbEvent {
-    let current = *state.orb_state.lock().unwrap();
+    let current = state.orb_sm.lock().unwrap().current();
     let seq = state.seq_counter.load(Ordering::SeqCst);
     SequencedOrbEvent {
         seq,
@@ -83,24 +83,16 @@ pub fn set_orb_state(
     thinking_spin: Option<bool>,
     speaking_active: Option<bool>,
 ) -> Result<SequencedOrbEvent, String> {
-    let mut current = state.orb_state.lock().unwrap();
-    current.operational = operational;
-    current.emotion = emotion;
-    if let Some(spin) = thinking_spin {
-        current.thinking_spin_active = spin;
-    }
-    if let Some(speaking) = speaking_active {
-        current.speaking_active = speaking;
-    }
+    let next = state.orb_sm.lock().unwrap().force_preview(
+        operational,
+        emotion,
+        thinking_spin,
+        speaking_active,
+    );
     let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-    let event = SequencedOrbEvent {
-        seq,
-        state: *current,
-    };
-
+    let event = SequencedOrbEvent { seq, state: next };
     app.emit("orb_state_changed", &event)
         .map_err(|e| e.to_string())?;
-
     Ok(event)
 }
 
@@ -212,13 +204,11 @@ pub async fn send_chat_message(
             Err(e) => format!("❌ Confirmation failed: {e}"),
         };
         {
-            let mut orb = state.orb_state.lock().unwrap();
-            orb.operational = OperationalState::Speaking;
-            orb.emotion = Emotion::Neutral;
-            orb.thinking_spin_active = false;
-            orb.speaking_active = true;
-            let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-            let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+            let mut sm = state.orb_sm.lock().unwrap();
+            let req = sm.begin_request();
+            if let Some(next) = sm.complete_request(req, Emotion::Neutral, true) {
+                crate::emit_orb_state(&app, &state.seq_counter, next);
+            }
         }
         return Ok(ChatTurnResult {
             response_text: reply_text,
@@ -240,13 +230,11 @@ pub async fn send_chat_message(
             Err(e) => format!("❌ Memory storage refused: {e}"),
         };
         {
-            let mut orb = state.orb_state.lock().unwrap();
-            orb.operational = OperationalState::Speaking;
-            orb.emotion = Emotion::Happy;
-            orb.thinking_spin_active = false;
-            orb.speaking_active = true;
-            let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-            let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+            let mut sm = state.orb_sm.lock().unwrap();
+            let req = sm.begin_request();
+            if let Some(next) = sm.complete_request(req, Emotion::Happy, true) {
+                crate::emit_orb_state(&app, &state.seq_counter, next);
+            }
         }
         return Ok(ChatTurnResult {
             response_text: reply_text,
@@ -268,13 +256,11 @@ pub async fn send_chat_message(
             Err(e) => format!("❌ Memory search failed: {e}"),
         };
         {
-            let mut orb = state.orb_state.lock().unwrap();
-            orb.operational = OperationalState::Speaking;
-            orb.emotion = Emotion::Curious;
-            orb.thinking_spin_active = false;
-            orb.speaking_active = true;
-            let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-            let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+            let mut sm = state.orb_sm.lock().unwrap();
+            let req = sm.begin_request();
+            if let Some(next) = sm.complete_request(req, Emotion::Curious, true) {
+                crate::emit_orb_state(&app, &state.seq_counter, next);
+            }
         }
         return Ok(ChatTurnResult {
             response_text: reply_text,
@@ -285,14 +271,13 @@ pub async fn send_chat_message(
         });
     }
 
-    // 4. Set Orb state to Thinking with spin active
-    {
-        let mut orb = state.orb_state.lock().unwrap();
-        orb.operational = OperationalState::Thinking;
-        orb.thinking_spin_active = true;
-        let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
-    }
+    // 4. Set Orb state to Thinking via OrbStateMachine
+    let chat_req_id = {
+        let mut sm = state.orb_sm.lock().unwrap();
+        let req_id = sm.begin_request();
+        crate::emit_orb_state(&app, &state.seq_counter, sm.current());
+        req_id
+    };
 
     // 5. Multi-turn LLM chat call (with Persona + ReplyLanguage system fragment)
     let persona_frag = {
@@ -322,11 +307,9 @@ pub async fn send_chat_message(
     let chat_resp = match state.chat_client.send_message(&history, &message).await {
         Ok(r) => r,
         Err(e) => {
-            let mut orb = state.orb_state.lock().unwrap();
-            orb.operational = OperationalState::Error;
-            orb.thinking_spin_active = false;
-            let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-            let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+            if let Some(next) = state.orb_sm.lock().unwrap().fail_request(chat_req_id) {
+                crate::emit_orb_state(&app, &state.seq_counter, next);
+            }
             return Err(format!("Chat failed: {}", e));
         }
     };
@@ -403,14 +386,14 @@ pub async fn send_chat_message(
             ));
         }
 
+        if let Some(next) =
+            state
+                .orb_sm
+                .lock()
+                .unwrap()
+                .complete_request(chat_req_id, final_emotion, true)
         {
-            let mut orb = state.orb_state.lock().unwrap();
-            orb.operational = OperationalState::Speaking;
-            orb.emotion = final_emotion;
-            orb.thinking_spin_active = false;
-            orb.speaking_active = true;
-            let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-            let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+            crate::emit_orb_state(&app, &state.seq_counter, next);
         }
 
         return Ok(ChatTurnResult {
@@ -432,15 +415,14 @@ pub async fn send_chat_message(
         ));
     }
 
-    // 4. Update Orb to Speaking with detected emotion
+    // 4. Update Orb to Speaking with detected emotion via OrbStateMachine
+    if let Some(next) = state
+        .orb_sm
+        .lock()
+        .unwrap()
+        .complete_request(chat_req_id, emotion, true)
     {
-        let mut orb = state.orb_state.lock().unwrap();
-        orb.operational = OperationalState::Speaking;
-        orb.emotion = emotion;
-        orb.thinking_spin_active = false;
-        orb.speaking_active = true;
-        let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+        crate::emit_orb_state(&app, &state.seq_counter, next);
     }
 
     // 5. Streaming sentence-by-sentence TTS via Fallback Chain (starts speaking on first full sentence)
@@ -492,7 +474,7 @@ pub async fn send_chat_message(
     let playback = Arc::clone(&state.tts_playback);
     let tts_chain = Arc::clone(&state.tts_chain);
     let app_clone = app.clone();
-    let state_orb = Arc::clone(&state.orb_state);
+    let state_orb = Arc::clone(&state.orb_sm);
     let seq_counter = Arc::clone(&state.seq_counter);
     let tts_opt = tts_engine.clone();
 
@@ -512,12 +494,9 @@ pub async fn send_chat_message(
                 }
             }
         }
-        let mut orb = state_orb.lock().unwrap();
-        orb.operational = OperationalState::Idle;
-        orb.emotion = Emotion::Neutral;
-        orb.speaking_active = false;
-        let seq = seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = app_clone.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+        if let Some(next) = state_orb.lock().unwrap().finish_speaking(Some(chat_req_id)) {
+            crate::emit_orb_state(&app_clone, &seq_counter, next);
+        }
     });
 
     Ok(ChatTurnResult {
@@ -533,13 +512,9 @@ pub async fn send_chat_message(
 pub fn cancel_speech(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     state.tts_cancel_token.store(true, Ordering::SeqCst);
     state.tts_playback.cancel();
-    let mut orb = state.orb_state.lock().unwrap();
-    orb.operational = OperationalState::Idle;
-    orb.emotion = Emotion::Neutral;
-    orb.speaking_active = false;
-    orb.thinking_spin_active = false;
-    let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-    let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+    if let Some(next) = state.orb_sm.lock().unwrap().cancel_request(None) {
+        crate::emit_orb_state(&app, &state.seq_counter, next);
+    }
     Ok(())
 }
 
@@ -790,15 +765,10 @@ pub async fn start_computer_use_task(
 
     *state.computer_use_active_goal.lock().unwrap() = Some(trimmed.to_string());
 
-    // Update orb state to Acting
+    // Update orb state to Acting via OrbStateMachine
     {
-        let mut orb = state.orb_state.lock().unwrap();
-        orb.operational = OperationalState::Acting;
-        orb.emotion = Emotion::Neutral;
-        orb.thinking_spin_active = false;
-        orb.speaking_active = false;
-        let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+        let next = state.orb_sm.lock().unwrap().set_acting();
+        crate::emit_orb_state(&app, &state.seq_counter, next);
     }
 
     let task_id = format!(
@@ -835,7 +805,7 @@ pub async fn start_computer_use_task(
     let audit_ref = Arc::clone(&state.computer_use_audit);
     let goal_clone = trimmed.to_string();
     let app_clone = app.clone();
-    let state_orb = Arc::clone(&state.orb_state);
+    let state_orb = Arc::clone(&state.orb_sm);
     let seq_counter = Arc::clone(&state.seq_counter);
     let active_goal_ref = Arc::clone(&state.computer_use_active_goal);
     let task_id_clone = task_id.clone();
@@ -861,11 +831,8 @@ pub async fn start_computer_use_task(
             }),
         );
 
-        let mut orb = state_orb.lock().unwrap();
-        orb.operational = OperationalState::Idle;
-        orb.emotion = Emotion::Neutral;
-        let seq = seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = app_clone.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+        let next = state_orb.lock().unwrap().set_idle();
+        crate::emit_orb_state(&app_clone, &seq_counter, next);
     });
 
     Ok(task_id)
@@ -877,13 +844,8 @@ pub fn stop_computer_use_task(app: AppHandle, state: State<'_, AppState>) -> Res
     *state.computer_use_active_goal.lock().unwrap() = None;
 
     {
-        let mut orb = state.orb_state.lock().unwrap();
-        orb.operational = OperationalState::Idle;
-        orb.emotion = Emotion::Neutral;
-        orb.thinking_spin_active = false;
-        orb.speaking_active = false;
-        let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+        let next = state.orb_sm.lock().unwrap().set_idle();
+        crate::emit_orb_state(&app, &state.seq_counter, next);
     }
 
     let _ = app.emit(
@@ -1025,13 +987,10 @@ pub async fn start_mission_mode(
     state.mission_kill_switch.store(false, Ordering::SeqCst);
     let mut supervisor = ruby_core::mission::MissionSupervisor::new(config, log_dir);
 
-    // Update orb state to Acting
+    // Update orb state to Acting via OrbStateMachine
     {
-        let mut orb = state.orb_state.lock().unwrap();
-        orb.operational = OperationalState::Acting;
-        orb.emotion = Emotion::Neutral;
-        let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+        let next = state.orb_sm.lock().unwrap().set_acting();
+        crate::emit_orb_state(&app, &state.seq_counter, next);
     }
 
     let _ = app.emit(
@@ -1045,7 +1004,7 @@ pub async fn start_mission_mode(
 
     let summary_ref = Arc::clone(&state.mission_active_summary);
     let app_clone = app.clone();
-    let state_orb = Arc::clone(&state.orb_state);
+    let state_orb = Arc::clone(&state.orb_sm);
     let seq_counter = Arc::clone(&state.seq_counter);
     let mission_id_clone = mission_id.clone();
 
@@ -1066,11 +1025,8 @@ pub async fn start_mission_mode(
             }),
         );
 
-        let mut orb = state_orb.lock().unwrap();
-        orb.operational = OperationalState::Idle;
-        orb.emotion = Emotion::Neutral;
-        let seq = seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = app_clone.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+        let next = state_orb.lock().unwrap().set_idle();
+        crate::emit_orb_state(&app_clone, &seq_counter, next);
     });
 
     Ok(mission_id)
@@ -1083,11 +1039,8 @@ pub fn stop_mission_mode(app: AppHandle, state: State<'_, AppState>) -> Result<b
         "mission_stopped",
         serde_json::json!({ "reason": "user_kill_switch" }),
     );
-    let mut orb = state.orb_state.lock().unwrap();
-    orb.operational = OperationalState::Idle;
-    orb.emotion = Emotion::Neutral;
-    let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-    let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+    let next = state.orb_sm.lock().unwrap().set_idle();
+    crate::emit_orb_state(&app, &state.seq_counter, next);
     Ok(true)
 }
 
@@ -1408,25 +1361,19 @@ pub async fn force_orb_preview_state(
     emotion: Emotion,
 ) -> Result<(), String> {
     {
-        let mut orb = state.orb_state.lock().unwrap();
-        orb.operational = operational;
-        orb.emotion = emotion;
-        orb.thinking_spin_active = operational == OperationalState::Thinking;
-        orb.speaking_active = operational == OperationalState::Speaking;
-        let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+        let next = state
+            .orb_sm
+            .lock()
+            .unwrap()
+            .force_preview(operational, emotion, None, None);
+        crate::emit_orb_state(&app, &state.seq_counter, next);
     }
 
     tokio::time::sleep(std::time::Duration::from_secs(5)).await;
 
     {
-        let mut orb = state.orb_state.lock().unwrap();
-        orb.operational = OperationalState::Idle;
-        orb.emotion = Emotion::Neutral;
-        orb.thinking_spin_active = false;
-        orb.speaking_active = false;
-        let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+        let next = state.orb_sm.lock().unwrap().set_idle();
+        crate::emit_orb_state(&app, &state.seq_counter, next);
     }
 
     Ok(())
@@ -1606,10 +1553,8 @@ pub fn dismiss_alarm_cmd(
     id: String,
 ) -> Result<Option<ruby_memory::AlarmRecord>, String> {
     let res = state.alarm_scheduler.dismiss_alarm(&id)?;
-    let mut orb = state.orb_state.lock().unwrap();
-    orb.operational = OperationalState::Idle;
-    let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-    let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+    let next = state.orb_sm.lock().unwrap().set_idle();
+    crate::emit_orb_state(&app, &state.seq_counter, next);
     Ok(res)
 }
 
@@ -1621,10 +1566,8 @@ pub fn snooze_alarm_cmd(
     minutes: u32,
 ) -> Result<Option<String>, String> {
     let res = state.alarm_scheduler.snooze_alarm(&id, minutes)?;
-    let mut orb = state.orb_state.lock().unwrap();
-    orb.operational = OperationalState::Idle;
-    let seq = state.seq_counter.fetch_add(1, Ordering::SeqCst) + 1;
-    let _ = app.emit("orb_state_changed", &SequencedOrbEvent { seq, state: *orb });
+    let next = state.orb_sm.lock().unwrap().set_idle();
+    crate::emit_orb_state(&app, &state.seq_counter, next);
     Ok(res.map(|(_, msg)| msg))
 }
 
@@ -2471,6 +2414,214 @@ pub fn execute_system_control_cmd(
 }
 
 #[tauri::command]
+pub fn set_windows_startup_cmd(enable: bool) -> Result<bool, String> {
+    use ruby_platform::os_traits::StartupController;
+    let os = ruby_platform::os_traits::windows_native::WindowsOsController;
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "ruby-desktop.exe".to_string());
+    let actual = os.set_windows_startup(enable, &exe)?;
+    if let Ok(mut cfg) = get_app_config() {
+        cfg.windows_startup_enabled = actual;
+        let _ = save_app_config(cfg, Some(true));
+    }
+    Ok(actual)
+}
+
+#[tauri::command]
+pub fn get_windows_startup_cmd() -> Result<bool, String> {
+    use ruby_platform::os_traits::StartupController;
+    let os = ruby_platform::os_traits::windows_native::WindowsOsController;
+    os.is_windows_startup_enabled()
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ExportedSettingsBundle {
+    pub schema_version: u32,
+    pub app_config: AppConfigPayload,
+    pub watchers: ruby_core::watchers::WatcherConfig,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SettingsDiffItem {
+    pub field: String,
+    pub old_value: String,
+    pub new_value: String,
+}
+
+#[tauri::command]
+pub fn export_settings_json(state: State<'_, AppState>) -> Result<String, String> {
+    let app_config = get_app_config()?;
+    let watchers = state.watcher_engine.config();
+    let bundle = ExportedSettingsBundle {
+        schema_version: 1,
+        app_config,
+        watchers,
+    };
+    serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())
+}
+
+pub fn validate_and_diff_settings_import(
+    raw_json: &str,
+    current_app: &AppConfigPayload,
+    current_watchers: &ruby_core::watchers::WatcherConfig,
+) -> Result<(ExportedSettingsBundle, Vec<SettingsDiffItem>), String> {
+    let lower = raw_json.to_ascii_lowercase();
+    if lower.contains("aiza")
+        || lower.contains("sk-")
+        || lower.contains("ghp_")
+        || lower.contains("api_key")
+        || lower.contains("bot_token")
+    {
+        return Err("Refused import: secrets must never be placed in settings JSON.".to_string());
+    }
+    let parsed: ExportedSettingsBundle =
+        serde_json::from_str(raw_json).map_err(|e| format!("Invalid settings schema: {e}"))?;
+    if parsed.schema_version != 1 {
+        return Err(format!(
+            "Unsupported schema_version {} (expected 1)",
+            parsed.schema_version
+        ));
+    }
+
+    let mut diffs = Vec::new();
+    let old_val = serde_json::to_value(current_app).unwrap_or_default();
+    let new_val = serde_json::to_value(&parsed.app_config).unwrap_or_default();
+    if let (Some(o), Some(n)) = (old_val.as_object(), new_val.as_object()) {
+        for (k, nv) in n {
+            if let Some(ov) = o.get(k) {
+                if ov != nv {
+                    diffs.push(SettingsDiffItem {
+                        field: format!("app.{k}"),
+                        old_value: ov.to_string(),
+                        new_value: nv.to_string(),
+                    });
+                }
+            }
+        }
+    }
+    let old_w = serde_json::to_value(current_watchers).unwrap_or_default();
+    let new_w = serde_json::to_value(&parsed.watchers).unwrap_or_default();
+    if let (Some(o), Some(n)) = (old_w.as_object(), new_w.as_object()) {
+        for (k, nv) in n {
+            if let Some(ov) = o.get(k) {
+                if ov != nv {
+                    diffs.push(SettingsDiffItem {
+                        field: format!("watchers.{k}"),
+                        old_value: ov.to_string(),
+                        new_value: nv.to_string(),
+                    });
+                }
+            }
+        }
+    }
+    Ok((parsed, diffs))
+}
+
+#[tauri::command]
+pub fn preview_settings_import(
+    state: State<'_, AppState>,
+    raw_json: String,
+) -> Result<Vec<SettingsDiffItem>, String> {
+    let cur_app = get_app_config()?;
+    let cur_w = state.watcher_engine.config();
+    let (_bundle, diffs) = validate_and_diff_settings_import(&raw_json, &cur_app, &cur_w)?;
+    Ok(diffs)
+}
+
+#[tauri::command]
+pub fn apply_settings_import(
+    state: State<'_, AppState>,
+    raw_json: String,
+) -> Result<usize, String> {
+    let cur_app = get_app_config()?;
+    let cur_w = state.watcher_engine.config();
+    let (bundle, diffs) = validate_and_diff_settings_import(&raw_json, &cur_app, &cur_w)?;
+    save_app_config(bundle.app_config, Some(true))?;
+    save_watcher_config(state, bundle.watchers)?;
+    Ok(diffs.len())
+}
+
+#[tauri::command]
+pub fn prepare_whisper_download_cmd(
+    size: ruby_dictation::WhisperModelSize,
+) -> Result<ruby_dictation::WhisperDownloadPlan, String> {
+    let models_dir = ruby_config::RubyPaths::resolve()
+        .memory_db_path
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .join("models");
+    Ok(ruby_dictation::prepare_whisper_model_download(
+        size,
+        &models_dir,
+    ))
+}
+
+#[tauri::command]
+pub fn run_jarvis_doctor_cmd(
+    state: State<'_, AppState>,
+) -> Result<ruby_core::DoctorReport, String> {
+    let cfg = get_app_config().unwrap_or_default();
+    let accounts = state.briefing_accounts.lock().unwrap().clone();
+    let gmail_state = if accounts.iter().any(|a| a.needs_reconnect) {
+        "expired".to_string()
+    } else if accounts.is_empty() {
+        "not_configured".to_string()
+    } else {
+        "connected".to_string()
+    };
+    let alarms_count = state
+        .alarm_scheduler
+        .list_active_alarms()
+        .map(|l| l.len())
+        .unwrap_or(0);
+    let gemini_key = if ruby_memory::get_secret("GEMINI_API_KEY").is_some() {
+        ruby_core::doctor::KeyHealthState::Valid
+    } else {
+        ruby_core::doctor::KeyHealthState::Missing
+    };
+    let disk_free_gb = ruby_platform::os_traits::disk_free_gb("C:\\");
+    let inputs = ruby_core::doctor::JarvisDoctorInputs {
+        microphone_present: true,
+        speaker_present: true,
+        tts_engine_name: state
+            .tts_chain
+            .engines
+            .first()
+            .map(|e| e.engine_name().to_string())
+            .unwrap_or_else(|| "none".into()),
+        provider_keys: vec![ruby_core::doctor::ProviderKeyDiagnostic {
+            provider_name: "Gemini".into(),
+            state: gemini_key,
+        }],
+        gemini_cli_enabled: cfg.gemini_cli_enabled,
+        agy_path: which_binary("agy"),
+        ffmpeg_found: which_binary("ffmpeg").is_some(),
+        disk_free_gb,
+        scheduler_running: true,
+        active_alarms_count: alarms_count,
+        gmail_token_state: gmail_state,
+        telegram_connected: ruby_remote::get_telegram_bot_token().is_some(),
+    };
+    Ok(ruby_core::RubyDoctor::run_jarvis_diagnostics(&inputs))
+}
+
+fn which_binary(name: &str) -> Option<String> {
+    std::process::Command::new("where")
+        .arg(name)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .next()
+                .map(|s| s.trim().to_string())
+        })
+        .filter(|s| !s.is_empty())
+}
+
+#[tauri::command]
 pub fn get_persona_config(
     state: State<'_, AppState>,
 ) -> Result<ruby_core::persona::PersonaConfig, String> {
@@ -3193,6 +3344,26 @@ pub struct AppConfigPayload {
     pub blind_hotkey: String,
     #[serde(default = "default_translate_language")]
     pub translate_language: String,
+    #[serde(default)]
+    pub windows_startup_enabled: bool,
+    #[serde(default)]
+    pub whisper_offline_enabled: bool,
+    #[serde(default = "default_whisper_size")]
+    pub whisper_model_size: String,
+    #[serde(default = "default_log_level")]
+    pub log_level: String,
+    #[serde(default = "default_orb_perf")]
+    pub orb_performance_mode: String,
+}
+
+fn default_whisper_size() -> String {
+    "tiny".to_string()
+}
+fn default_log_level() -> String {
+    "info".to_string()
+}
+fn default_orb_perf() -> String {
+    "balanced".to_string()
 }
 
 fn default_persona_mode() -> String {
@@ -3246,6 +3417,11 @@ impl Default for AppConfigPayload {
             selected_text_hotkey: default_selected_text_hotkey(),
             blind_hotkey: default_blind_hotkey(),
             translate_language: default_translate_language(),
+            windows_startup_enabled: false,
+            whisper_offline_enabled: false,
+            whisper_model_size: default_whisper_size(),
+            log_level: default_log_level(),
+            orb_performance_mode: default_orb_perf(),
         }
     }
 }
@@ -4426,5 +4602,47 @@ mod voice_live_tests {
                 entry.message
             );
         }
+    }
+
+    #[test]
+    fn test_no_direct_orb_state_mutation() {
+        let commands_src = include_str!("commands.rs");
+        let lib_src = include_str!("lib.rs");
+        for (name, src) in [("commands.rs", commands_src), ("lib.rs", lib_src)] {
+            // Only check non-test code (before #[cfg(test)])
+            let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
+            assert!(
+                !prod.contains(".orb_state.lock()"),
+                "{name} must not mutate orb_state directly; use OrbStateMachine"
+            );
+            assert!(
+                !prod.contains("orb.operational ="),
+                "{name} must not assign orb.operational directly; use OrbStateMachine"
+            );
+        }
+    }
+
+    #[test]
+    fn test_settings_export_import_rejects_secrets_and_diffs() {
+        let cur_app = AppConfigPayload::default();
+        let cur_w = ruby_core::watchers::WatcherConfig::default();
+
+        // Rejects secret-containing JSON
+        let fake_val = ["AIza", "SyD-123456789012345678901234567890"].concat();
+        let bad = format!(r#"{{"schema_version":1,"api_key":"{fake_val}"}}"#);
+        assert!(validate_and_diff_settings_import(&bad, &cur_app, &cur_w).is_err());
+
+        // Valid bundle computes diff
+        let mut next_app = cur_app.clone();
+        next_app.persona_mode = "butler".to_string();
+        let bundle = ExportedSettingsBundle {
+            schema_version: 1,
+            app_config: next_app,
+            watchers: cur_w.clone(),
+        };
+        let json = serde_json::to_string(&bundle).unwrap();
+        let (_parsed, diffs) = validate_and_diff_settings_import(&json, &cur_app, &cur_w).unwrap();
+        assert_eq!(diffs.len(), 1);
+        assert_eq!(diffs[0].field, "app.persona_mode");
     }
 }

@@ -459,6 +459,260 @@ impl RubyDoctor {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KeyHealthState {
+    Valid,
+    RateLimited,
+    Missing,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderKeyDiagnostic {
+    pub provider_name: String,
+    pub state: KeyHealthState,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JarvisDoctorInputs {
+    pub microphone_present: bool,
+    pub speaker_present: bool,
+    pub tts_engine_name: String,
+    pub provider_keys: Vec<ProviderKeyDiagnostic>,
+    pub gemini_cli_enabled: bool,
+    pub agy_path: Option<String>,
+    pub ffmpeg_found: bool,
+    pub disk_free_gb: Option<u64>,
+    pub scheduler_running: bool,
+    pub active_alarms_count: usize,
+    pub gmail_token_state: String, // "connected" | "expired" | "not_configured"
+    pub telegram_connected: bool,
+}
+
+impl DoctorReport {
+    pub fn to_telegram_summary(&self) -> String {
+        let mut lines = vec![format!("🩺 Ruby Doctor ({:?}):", self.overall_status)];
+        for item in &self.items {
+            let badge = match item.status {
+                DiagnosticStatus::Pass => "PASS",
+                DiagnosticStatus::Warn => "WARN",
+                DiagnosticStatus::Fail => "FAIL",
+            };
+            if let Some(ref rem) = item.remedy {
+                lines.push(format!(
+                    "• [{}] {}: {} (Fix: {})",
+                    badge, item.name, item.message, rem
+                ));
+            } else {
+                lines.push(format!("• [{}] {}: {}", badge, item.name, item.message));
+            }
+        }
+        lines.join("\n")
+    }
+}
+
+impl RubyDoctor {
+    /// Runs the full B3 Ruby Doctor checks across audio, providers, tools,
+    /// disk, scheduler, alarms, Gmail OAuth, and Telegram without ever displaying secrets.
+    pub fn run_jarvis_diagnostics(inputs: &JarvisDoctorInputs) -> DoctorReport {
+        let mut report = DoctorReport::new();
+
+        report.add(DiagnosticItem {
+            category: "Audio".into(),
+            name: "Microphone".into(),
+            status: if inputs.microphone_present {
+                DiagnosticStatus::Pass
+            } else {
+                DiagnosticStatus::Fail
+            },
+            message: if inputs.microphone_present {
+                "Input device detected".into()
+            } else {
+                "No microphone detected".into()
+            },
+            remedy: (!inputs.microphone_present)
+                .then(|| "Connect or enable a Windows audio input device".into()),
+        });
+
+        report.add(DiagnosticItem {
+            category: "Audio".into(),
+            name: "Speaker Output".into(),
+            status: if inputs.speaker_present {
+                DiagnosticStatus::Pass
+            } else {
+                DiagnosticStatus::Fail
+            },
+            message: if inputs.speaker_present {
+                "Audio output endpoint ready".into()
+            } else {
+                "No speaker output device detected".into()
+            },
+            remedy: (!inputs.speaker_present)
+                .then(|| "Check Windows default playback device".into()),
+        });
+
+        let tts_ok = !inputs.tts_engine_name.trim().is_empty() && inputs.tts_engine_name != "none";
+        report.add(DiagnosticItem {
+            category: "Audio".into(),
+            name: "TTS Engine".into(),
+            status: if tts_ok {
+                DiagnosticStatus::Pass
+            } else {
+                DiagnosticStatus::Warn
+            },
+            message: format!("Configured engine: {}", inputs.tts_engine_name),
+            remedy: (!tts_ok)
+                .then(|| "Select EdgeTTS, GeminiTTS, or WindowsSpeech in Settings".into()),
+        });
+
+        for pk in &inputs.provider_keys {
+            let (status, msg, rem) = match pk.state {
+                KeyHealthState::Valid => (
+                    DiagnosticStatus::Pass,
+                    "Key present (redacted)".into(),
+                    None,
+                ),
+                KeyHealthState::RateLimited => (
+                    DiagnosticStatus::Warn,
+                    "Provider rate-limited (429)".into(),
+                    Some("Wait for quota reset or reorder fallback providers".into()),
+                ),
+                KeyHealthState::Missing => (
+                    DiagnosticStatus::Fail,
+                    "API key missing".into(),
+                    Some(format!(
+                        "Add {} key in Settings > Providers",
+                        pk.provider_name
+                    )),
+                ),
+            };
+            report.add(DiagnosticItem {
+                category: "Providers".into(),
+                name: format!("{} Key", pk.provider_name),
+                status,
+                message: msg,
+                remedy: rem,
+            });
+        }
+
+        report.add(DiagnosticItem {
+            category: "Mission".into(),
+            name: "Gemini CLI Gate".into(),
+            status: DiagnosticStatus::Pass,
+            message: if inputs.gemini_cli_enabled {
+                "Enabled".into()
+            } else {
+                "Disabled (safe default)".into()
+            },
+            remedy: None,
+        });
+
+        let agy_ok = inputs
+            .agy_path
+            .as_deref()
+            .map(|s| !s.is_empty())
+            .unwrap_or(false);
+        report.add(DiagnosticItem {
+            category: "Mission".into(),
+            name: "agy Path".into(),
+            status: if agy_ok {
+                DiagnosticStatus::Pass
+            } else {
+                DiagnosticStatus::Warn
+            },
+            message: inputs
+                .agy_path
+                .clone()
+                .unwrap_or_else(|| "Not found on PATH".into()),
+            remedy: (!agy_ok).then(|| "Install agy CLI or set AGY_PATH".into()),
+        });
+
+        report.add(DiagnosticItem {
+            category: "Media".into(),
+            name: "ffmpeg".into(),
+            status: if inputs.ffmpeg_found {
+                DiagnosticStatus::Pass
+            } else {
+                DiagnosticStatus::Warn
+            },
+            message: if inputs.ffmpeg_found {
+                "Available".into()
+            } else {
+                "Not found".into()
+            },
+            remedy: (!inputs.ffmpeg_found)
+                .then(|| "Install ffmpeg for screen/audio recording".into()),
+        });
+
+        let disk_status = match inputs.disk_free_gb {
+            Some(gb) if gb >= 10 => DiagnosticStatus::Pass,
+            Some(_) => DiagnosticStatus::Warn,
+            None => DiagnosticStatus::Warn,
+        };
+        report.add(DiagnosticItem {
+            category: "System".into(),
+            name: "Disk Space".into(),
+            status: disk_status,
+            message: inputs
+                .disk_free_gb
+                .map(|g| format!("{g} GB free"))
+                .unwrap_or_else(|| "Unknown".into()),
+            remedy: (disk_status != DiagnosticStatus::Pass)
+                .then(|| "Free up disk space (< 10 GB available)".into()),
+        });
+
+        report.add(DiagnosticItem {
+            category: "Scheduler".into(),
+            name: "Shared Scheduler".into(),
+            status: if inputs.scheduler_running {
+                DiagnosticStatus::Pass
+            } else {
+                DiagnosticStatus::Fail
+            },
+            message: if inputs.scheduler_running {
+                format!("Running ({} active alarms)", inputs.active_alarms_count)
+            } else {
+                "Not running".into()
+            },
+            remedy: (!inputs.scheduler_running)
+                .then(|| "Restart Ruby Desktop to reinitialize scheduler".into()),
+        });
+
+        let gmail_status = match inputs.gmail_token_state.as_str() {
+            "connected" => DiagnosticStatus::Pass,
+            "expired" => DiagnosticStatus::Fail,
+            _ => DiagnosticStatus::Warn,
+        };
+        report.add(DiagnosticItem {
+            category: "Briefing".into(),
+            name: "Gmail Token".into(),
+            status: gmail_status,
+            message: format!("State: {}", inputs.gmail_token_state),
+            remedy: (gmail_status != DiagnosticStatus::Pass).then(|| {
+                "Connect or reconnect Google account in Settings > Morning Briefing".into()
+            }),
+        });
+
+        report.add(DiagnosticItem {
+            category: "Remote".into(),
+            name: "Telegram Connection".into(),
+            status: if inputs.telegram_connected {
+                DiagnosticStatus::Pass
+            } else {
+                DiagnosticStatus::Warn
+            },
+            message: if inputs.telegram_connected {
+                "Connected & paired".into()
+            } else {
+                "Not paired or disabled".into()
+            },
+            remedy: (!inputs.telegram_connected)
+                .then(|| "Enable Telegram remote & pair user ID in Settings".into()),
+        });
+
+        report
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,5 +729,42 @@ mod tests {
         // Never leaks secret strings
         assert!(!md.contains("ghp_"));
         assert!(!md.contains("AIza"));
+    }
+
+    #[test]
+    fn test_jarvis_doctor_all_failure_modes() {
+        let report = RubyDoctor::run_jarvis_diagnostics(&JarvisDoctorInputs {
+            microphone_present: false,
+            speaker_present: false,
+            tts_engine_name: "none".into(),
+            provider_keys: vec![
+                ProviderKeyDiagnostic {
+                    provider_name: "Gemini".into(),
+                    state: KeyHealthState::Missing,
+                },
+                ProviderKeyDiagnostic {
+                    provider_name: "OpenAI".into(),
+                    state: KeyHealthState::RateLimited,
+                },
+            ],
+            gemini_cli_enabled: false,
+            agy_path: None,
+            ffmpeg_found: false,
+            disk_free_gb: Some(4),
+            scheduler_running: false,
+            active_alarms_count: 0,
+            gmail_token_state: "expired".into(),
+            telegram_connected: false,
+        });
+
+        assert_eq!(report.overall_status, DiagnosticStatus::Fail);
+        let tg = report.to_telegram_summary();
+        assert!(tg.contains("[FAIL] Microphone"));
+        assert!(tg.contains("[FAIL] Speaker Output"));
+        assert!(tg.contains("[FAIL] Gemini Key"));
+        assert!(tg.contains("[WARN] OpenAI Key"));
+        assert!(tg.contains("[FAIL] Shared Scheduler"));
+        assert!(tg.contains("[FAIL] Gmail Token"));
+        assert!(tg.contains("Fix:"));
     }
 }

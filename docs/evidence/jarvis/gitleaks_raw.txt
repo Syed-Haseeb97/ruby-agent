@@ -1,0 +1,16 @@
+﻿D:\tools\gitleaks.exe : 
+At line:1 char:334
++ ...  git rev-parse HEAD; D:\tools\gitleaks.exe git --verbose 2>&1 | Out-F ...
++                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    ○
+    │╲
+    │ ○
+    ○ ░
+    ░    gitleaks
+
+[90m2:45PM[0m [32mINF[0m [1m275 commits scanned.[0m
+[90m2:45PM[0m [32mINF[0m [1mscanned ~32977540 bytes (32.98 MB) in 11.9s[0m
+[90m2:45PM[0m [32mINF[0m [1mno leaks found[0m

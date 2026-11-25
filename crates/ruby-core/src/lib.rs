@@ -10,6 +10,7 @@ pub mod alarms;
 pub mod briefing;
 pub mod chat;
 pub mod checkpoint;
+pub mod crash_safety;
 pub mod doctor;
 pub mod logging;
 pub mod metrics;

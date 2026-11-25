@@ -264,6 +264,40 @@ impl MissionSupervisor {
         }
     }
 
+    /// Proposes a numbered plan before executing any mission steps (A3).
+    pub async fn propose_plan(&self, agy: &dyn AgyClient) -> Result<Vec<String>, CoreError> {
+        self.validate_workspace_confinement()?;
+        let prompt = format!(
+            "Goal: {}\nReturn ONLY a numbered plan (1., 2., 3., ...) of concrete steps to accomplish this goal. Do NOT edit any files yet.",
+            self.config.goal
+        );
+        let reply = agy.run_step(&prompt, &self.config.workspace_root).await?;
+        let parsed = parse_numbered_plan(&reply);
+        if parsed.is_empty() {
+            Ok(vec![
+                format!("Inspect workspace for '{}'", self.config.goal),
+                format!("Implement changes for '{}'", self.config.goal),
+                "Run tests and verify".to_string(),
+            ])
+        } else {
+            Ok(parsed)
+        }
+    }
+
+    /// Runs the mission loop using an explicitly approved numbered plan (A3).
+    pub async fn run_mission_with_plan(
+        &mut self,
+        agy: &dyn AgyClient,
+        approved_plan: &[String],
+    ) -> Result<MissionSummary, CoreError> {
+        if let Some(ref updater) = self.progress_updater {
+            if !approved_plan.is_empty() {
+                updater.set_plan(approved_plan.to_vec());
+            }
+        }
+        self.run_mission(agy).await
+    }
+
     /// Runs the autonomous mission loop to completion or safety halt.
     pub async fn run_mission(&mut self, agy: &dyn AgyClient) -> Result<MissionSummary, CoreError> {
         // 1. Confinement pre-check
@@ -1316,7 +1350,8 @@ mod tests {
             "Simulated step failure".to_string(),
         ))]));
 
-        // Case 1: auto_rollback_on_failure = false
+        // Case 1: auto_rollback_on_failure = false (A7: failed step leaves modified files untouched)
+        std::fs::write(ws.join("init.txt"), "modified-before-fail\n").unwrap();
         let cfg = MissionConfig {
             workspace_root: ws.clone(),
             allowed_roots: vec![PathBuf::from("D:\\projects")],
@@ -1329,8 +1364,12 @@ mod tests {
 
         let res = supervisor.run_mission(&*client).await;
         assert!(res.is_err());
-        // Checkpoint was taken and retained without rollback
+        // Checkpoint was taken and retained without rollback, and modified file is untouched
         assert_eq!(check_mgr.checkpoint_count(), 1);
+        assert_eq!(
+            std::fs::read_to_string(ws.join("init.txt")).unwrap(),
+            "modified-before-fail\n"
+        );
 
         // Case 2: auto_rollback_on_failure = true
         let client_true = Arc::new(MockAgyClient::new(vec![Err(CoreError::Execution(

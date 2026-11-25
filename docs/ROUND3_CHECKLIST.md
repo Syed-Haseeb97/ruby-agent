@@ -1,0 +1,15 @@
+# Ruby Round 3 (Leftovers + Reliability + Perf + Merge Readiness) — 15-Minute On-Device Checklist
+
+> **Status**: All real screen, speaker, mic, keyboard, mouse, battery, network, reboot, and phone items are **UNVERIFIED-ON-DEVICE** until Haseeb executes this checklist and marks PASS/FAIL.
+
+| # | Test Item | Steps on Device | Expected Result | Status |
+|---|---|---|---|---|
+| 1 | **Orb state machine across chat / dictation / TTS / alarm** | Send a chat message, hold `Ctrl+Win` to dictate, wait for TTS reply, trigger a 10s test alarm. | Orb transitions cleanly `Idle -> Thinking -> Speaking -> Idle` / `Listening -> Transcribing -> Idle` / `Acting -> Idle`, never stuck or pulsing. | UNVERIFIED-ON-DEVICE |
+| 2 | **Wake word triggers & CPU stays low** | Enable Wake Word in Settings (`wake_word_enabled`), observe static `"Listening for wake word"` indicator, say `"Hey Ruby"`. | Triggers the same flow as `Ctrl+Win`; Task Manager CPU stays <2% when idle, 0% audio capture when OFF. | UNVERIFIED-ON-DEVICE |
+| 3 | **Whisper offline fallback with Wi-Fi off** | Enable Offline Whisper fallback, check model size/path in Settings, turn Wi-Fi OFF, hold `Ctrl+Win` and speak. | Falls back to offline Whisper instead of failing silently; CPU speed warning matches observed latency. | UNVERIFIED-ON-DEVICE |
+| 4 | **Windows startup toggle survives reboot** | Toggle **Start Ruby with Windows** ON in Settings, reboot Windows, verify Ruby launches. Then toggle OFF and verify registry key removed. | Registry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\RubyAssistant` added/read back and removed cleanly. | UNVERIFIED-ON-DEVICE |
+| 5 | **Single instance focuses existing window** | While Ruby is already running, launch `ruby-desktop.exe` a second time. | Existing Console window focuses/restores; NO second orb or duplicate hotkey hook starts. | UNVERIFIED-ON-DEVICE |
+| 6 | **Ruby Doctor (`/doctor` on Telegram & Settings)** | Send `/doctor` from paired Telegram phone and open Doctor in Settings. | Lists mic, speaker, TTS, provider keys (redacted), Gemini CLI gate, `agy`, `ffmpeg`, disk, scheduler, alarms, Gmail token, Telegram with PASS/WARN/FAIL + exact fix. | UNVERIFIED-ON-DEVICE |
+| 7 | **Remote `/do` with progress & `/stop`** | Send `/do open notepad` from Telegram, reply `/yes <code>`, check `/status`, then send `/stop` mid-run. | Asks confirmation before start, sends rate-limited progress updates, `/stop` cancels within 2s. | UNVERIFIED-ON-DEVICE |
+| 8 | **Mission Mode plan-first approval** | Send `/mission refactor helper` (or start in Console). | Ruby shows numbered plan first, waits for `/yes <code>` (or `/mission_edit` / `/no`), then runs tracker on the approved plan. | UNVERIFIED-ON-DEVICE |
+| 9 | **Performance script vs live app** | Launch `ruby-desktop`, let idle 5 min, run `powershell -ExecutionPolicy Bypass -File scripts/measure_perf.ps1`. | Idle CPU <2%, idle RAM <250 MB, orb <4% of 1 core (12 fps idle / 30 fps active, paused when hidden/locked). | UNVERIFIED-ON-DEVICE |

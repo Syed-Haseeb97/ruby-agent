@@ -12,7 +12,8 @@ use ts_rs::TS;
 
 pub use engine::SystemDictationEngine;
 pub use stt_engine::{
-    FallbackSttChain, GeminiSttEngine, OfflineModelInfo, OfflineWhisperSttEngine, SttEngine,
+    prepare_whisper_model_download, FallbackSttChain, GeminiSttEngine, OfflineModelInfo,
+    OfflineWhisperSttEngine, SttEngine, WhisperDownloadPlan, WhisperModelSize,
     WHISPER_BASE_EN_INFO, WHISPER_TINY_EN_INFO,
 };
 

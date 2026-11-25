@@ -104,6 +104,11 @@ pub trait ProcessController: Send + Sync {
     fn kill_process(&self, pid: u32) -> Result<(), String>;
 }
 
+pub trait StartupController: Send + Sync {
+    fn set_windows_startup(&self, enable: bool, exe_path: &str) -> Result<bool, String>;
+    fn is_windows_startup_enabled(&self) -> Result<bool, String>;
+}
+
 /// Recording fakes for Part 0 & Part 3 effect tests.
 pub mod fake {
     use super::*;
@@ -121,6 +126,8 @@ pub mod fake {
         pub foreground: ForegroundWindowInfo,
         pub processes: Vec<ProcessUsage>,
         pub next_pid: u32,
+        pub startup_enabled: bool,
+        pub startup_exe: Option<String>,
         pub fail_next: Option<String>,
     }
 
@@ -163,6 +170,8 @@ pub mod fake {
                     },
                 ],
                 next_pid: 4242,
+                startup_enabled: false,
+                startup_exe: None,
                 fail_next: None,
             }
         }
@@ -431,6 +440,29 @@ pub mod fake {
                 .calls
                 .push(format!("kill_process:{pid}"));
             Ok(())
+        }
+    }
+
+    impl StartupController for RecordingOs {
+        fn set_windows_startup(&self, enable: bool, exe_path: &str) -> Result<bool, String> {
+            self.check_fail()?;
+            let mut g = self.state.lock().unwrap();
+            g.startup_enabled = enable;
+            g.startup_exe = if enable {
+                Some(exe_path.to_string())
+            } else {
+                None
+            };
+            g.calls
+                .push(format!("set_windows_startup:{enable}:{exe_path}"));
+            Ok(g.startup_enabled)
+        }
+
+        fn is_windows_startup_enabled(&self) -> Result<bool, String> {
+            self.check_fail()?;
+            let mut g = self.state.lock().unwrap();
+            g.calls.push("is_windows_startup_enabled".to_string());
+            Ok(g.startup_enabled)
         }
     }
 }
@@ -988,6 +1020,50 @@ pub mod windows_native {
                 let _ = windows::Win32::Foundation::CloseHandle(handle);
                 res
             }
+        }
+    }
+
+    impl StartupController for WindowsOsController {
+        fn set_windows_startup(&self, enable: bool, exe_path: &str) -> Result<bool, String> {
+            const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+            const VAL_NAME: &str = "RubyAssistant";
+            if enable {
+                let quoted = format!("\"{exe_path}\"");
+                let out = Command::new("reg")
+                    .args([
+                        "add", RUN_KEY, "/v", VAL_NAME, "/t", "REG_SZ", "/d", &quoted, "/f",
+                    ])
+                    .output()
+                    .map_err(|e| format!("reg add failed: {e}"))?;
+                if !out.status.success() {
+                    return Err(format!(
+                        "Failed to add Windows startup registry entry: {}",
+                        String::from_utf8_lossy(&out.stderr)
+                    ));
+                }
+            } else {
+                let _ = Command::new("reg")
+                    .args(["delete", RUN_KEY, "/v", VAL_NAME, "/f"])
+                    .output();
+            }
+            // Read back to confirm actual OS state
+            let actual = self.is_windows_startup_enabled()?;
+            if actual != enable {
+                return Err(format!(
+                    "Startup read-back mismatch: expected {enable}, got {actual}"
+                ));
+            }
+            Ok(actual)
+        }
+
+        fn is_windows_startup_enabled(&self) -> Result<bool, String> {
+            const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+            const VAL_NAME: &str = "RubyAssistant";
+            let out = Command::new("reg")
+                .args(["query", RUN_KEY, "/v", VAL_NAME])
+                .output()
+                .map_err(|e| format!("reg query failed: {e}"))?;
+            Ok(out.status.success())
         }
     }
 }
