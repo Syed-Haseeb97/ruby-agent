@@ -84,7 +84,7 @@ impl Default for GeminiTtsEngine {
         Self {
             api_key: None,
             endpoint: None,
-            model: "gemini-2.5-flash".to_string(),
+            model: "gemini-3.8-flash".to_string(),
         }
     }
 }
@@ -94,7 +94,7 @@ impl GeminiTtsEngine {
         Self {
             api_key,
             endpoint: None,
-            model: "gemini-2.5-flash".to_string(),
+            model: "gemini-3.8-flash".to_string(),
         }
     }
 

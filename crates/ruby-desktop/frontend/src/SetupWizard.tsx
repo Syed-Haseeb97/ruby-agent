@@ -84,7 +84,7 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ isOpen, onComplete }) 
         allow_screenshots: false,
         recording_enabled: false,
         voice_enabled: false,
-        voice_model: "gemini-2.5-flash",
+        voice_model: "gemini-3.8-live",
         voice_session_limit_minutes: 10,
         gemini_cli_enabled: false,
         auto_rollback_on_failure: true,

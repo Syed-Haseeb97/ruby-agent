@@ -11,6 +11,8 @@ export interface AppConfigPayload {
   voice_enabled: boolean;
   voice_model: string;
   voice_session_limit_minutes: number;
+  primary_model?: string;
+  fallback_model?: string;
   wake_word_enabled?: boolean;
   offline_stt_enabled?: boolean;
   gemini_cli_enabled?: boolean;
@@ -65,8 +67,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
     allow_screenshots: false,
     recording_enabled: false,
     voice_enabled: false,
-    voice_model: "gemini-2.5-flash",
+    voice_model: "gemini-3.8-live",
     voice_session_limit_minutes: 10,
+    primary_model: "gemini-3.8-flash",
+    fallback_model: "gemini-3.5-flash-lite",
     wake_word_enabled: false,
     offline_stt_enabled: false,
     gemini_cli_enabled: false,
@@ -632,8 +636,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   onChange={(e) => setConfig((p) => ({ ...p, voice_model: e.target.value }))}
                   className="w-full bg-[#FFFFFF] border border-[#C8C2B5] rounded-lg px-2 py-1.5 text-xs font-mono"
                 >
-                  <option value="gemini-2.5-flash">gemini-2.5-flash (Standard)</option>
-                  <option value="gemini-2.0-flash-exp">gemini-2.0-flash-exp (Experimental)</option>
+                  <option value="gemini-3.8-live">gemini-3.8-live (Standard)</option>
+                  <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+                  <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
                 </select>
               </div>
               <div>
@@ -678,6 +683,42 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
               >
                 Current Backend: {lastServed || "gemini-primary/gemini-3.8-flash"}
               </span>
+            </div>
+
+            {/* Primary & Fallback Model Names */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pb-2 border-b border-[#E5E0D5]">
+              <div>
+                <label
+                  htmlFor="primary-model-input"
+                  className="block font-mono text-[10px] uppercase text-[#5F626A] mb-1"
+                >
+                  Primary Model
+                </label>
+                <input
+                  id="primary-model-input"
+                  type="text"
+                  value={config.primary_model ?? "gemini-3.8-flash"}
+                  onChange={(e) => setConfig((p) => ({ ...p, primary_model: e.target.value }))}
+                  placeholder="gemini-3.8-flash"
+                  className="w-full bg-[#FFFFFF] border border-[#C8C2B5] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="fallback-model-input"
+                  className="block font-mono text-[10px] uppercase text-[#5F626A] mb-1"
+                >
+                  Fallback Model
+                </label>
+                <input
+                  id="fallback-model-input"
+                  type="text"
+                  value={config.fallback_model ?? "gemini-3.5-flash-lite"}
+                  onChange={(e) => setConfig((p) => ({ ...p, fallback_model: e.target.value }))}
+                  placeholder="gemini-3.5-flash-lite"
+                  className="w-full bg-[#FFFFFF] border border-[#C8C2B5] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                />
+              </div>
             </div>
 
             {/* Providers List */}

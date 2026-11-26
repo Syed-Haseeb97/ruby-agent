@@ -24,7 +24,27 @@ pub use key_storage::{
 pub use openai_client::OpenAiCompatDictationClient;
 
 pub const MODEL_CHAT_FLASH: &str = "gemini-3.8-flash";
+pub const MODEL_CHAT_FALLBACK: &str = "gemini-3.5-flash-lite";
 pub const MODEL_LIVE_AUDIO: &str = "gemini-3.8-live";
+
+/// Returns the appropriate `thinkingLevel` for a Gemini model.
+/// `gemini-3.8-flash` does NOT support `"minimal"` and uses `"low"`;
+/// `gemini-3.5-flash-lite` uses `"minimal"`. Never returns `"none"`.
+pub fn thinking_level_for_model(model: &str) -> &'static str {
+    let lower = model.trim().to_ascii_lowercase();
+    if lower.contains("flash-lite") || lower.contains("3.5") {
+        "minimal"
+    } else {
+        "low"
+    }
+}
+
+/// Returns true when Gemini returns HTTP 400 `INVALID_ARGUMENT` mentioning `thinking`.
+pub fn is_thinking_invalid_argument(status: u16, body: &str) -> bool {
+    status == 400
+        && body.contains("INVALID_ARGUMENT")
+        && body.to_ascii_lowercase().contains("thinking")
+}
 
 #[derive(Debug, Error)]
 pub enum GeminiError {

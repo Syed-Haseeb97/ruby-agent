@@ -164,11 +164,12 @@ pub trait DictationClient: Send + Sync {
 
 /// Production Gemini Multimodal Dictation Client with 3-tier fallback chain:
 /// Tier 1: Gemini Primary (`gemini-3.8-flash`)
-/// Tier 2: Gemini Fallback (`gemini-3-flash-preview`)
+/// Tier 2: Gemini Fallback (`gemini-3.5-flash-lite`)
 /// Tier 3: FreeLLMAPI (`OpenAiCompatDictationClient`) when `allow_third_party_fallback` is true.
 pub struct GeminiDictationClient {
     client: Client,
     model: String,
+    fallback_model: String,
     explicit_api_key: Option<String>,
     base_url: String,
     last_served_model: std::sync::Arc<std::sync::Mutex<Option<String>>>,
@@ -246,6 +247,7 @@ impl GeminiDictationClient {
         Self {
             client,
             model: configured_model,
+            fallback_model: crate::MODEL_CHAT_FALLBACK.to_string(),
             explicit_api_key: api_key,
             base_url: base_url.unwrap_or_else(|| API_BASE_URL.to_string()),
             last_served_model: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -256,6 +258,11 @@ impl GeminiDictationClient {
             allow_third_party_fallback,
             timeout_config,
         }
+    }
+
+    pub fn with_fallback_model(mut self, fallback_model: impl Into<String>) -> Self {
+        self.fallback_model = fallback_model.into();
+        self
     }
 
     /// Returns the model name that successfully served the most recent request.
@@ -439,56 +446,17 @@ impl DictationClient for GeminiDictationClient {
             None => "Active application: generic text editor".to_string(),
         };
 
-        let request_body = json!({
-            "contents": [
-                {
-                    "role": "user",
-                    "parts": [
-                        {
-                            "inlineData": {
-                                "mimeType": "audio/wav",
-                                "data": audio_base64
-                            }
-                        },
-                        {
-                            "text": format!("{}\nTranscribe the speech in this audio clip. Output only the spoken words.", app_context)
-                        }
-                    ]
-                }
-            ],
-            "systemInstruction": {
-                "parts": [
-                    {
-                        "text": DICTATION_SYSTEM_PROMPT
-                    }
-                ]
-            },
-            "generationConfig": {
-                "temperature": 0.0,
-                "responseMimeType": "application/json",
-                "responseSchema": {
-                    "type": "OBJECT",
-                    "properties": {
-                        "transcript": { "type": "STRING" }
-                    },
-                    "required": ["transcript"]
-                },
-                "thinkingConfig": {
-                    "thinkingLevel": "none"
-                }
-            }
-        });
-
         let audio_duration_secs = calculate_audio_duration_secs(wav_audio_bytes);
         let is_short_audio = self.timeout_config.is_short_audio(audio_duration_secs);
 
         let is_primary_unhealthy = self.is_primary_unhealthy();
-        let fallback_model = "gemini-3-flash-preview".to_string();
+        let fallback_model = self.fallback_model.clone();
 
-        let models_to_try: Vec<String> = if self.model == "gemini-3.8-flash" {
+        let models_to_try: Vec<String> = if self.model == crate::MODEL_CHAT_FLASH {
             if is_primary_unhealthy {
                 tracing::info!(
-                    "Primary model 'gemini-3.8-flash' is cached as unhealthy (<60s cooldown); skipping directly to fallback '{}'",
+                    "Primary model '{}' is cached as unhealthy (<60s cooldown); skipping directly to fallback '{}'",
+                    self.model,
                     fallback_model
                 );
                 vec![fallback_model]
@@ -527,11 +495,57 @@ impl DictationClient for GeminiDictationClient {
             // Primary model gets at most 1 attempt before fallback!
             // Fallback model gets up to 2 attempts for transient retry.
             let max_attempts = if is_primary { 1 } else { 2 };
+            let mut thinking_level_opt: Option<&'static str> =
+                Some(crate::thinking_level_for_model(current_model));
+            let mut thinking_retried = false;
 
-            for attempt in 0..max_attempts {
-                if attempt > 0 {
+            let mut attempt = 0;
+            while attempt < max_attempts {
+                if attempt > 0 && !thinking_retried {
                     tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
                 }
+
+                let mut gen_cfg = json!({
+                    "temperature": 0.0,
+                    "responseMimeType": "application/json",
+                    "responseSchema": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "transcript": { "type": "STRING" }
+                        },
+                        "required": ["transcript"]
+                    }
+                });
+                if let Some(level) = thinking_level_opt {
+                    gen_cfg["thinkingConfig"] = json!({ "thinkingLevel": level });
+                }
+
+                let request_body = json!({
+                    "contents": [
+                        {
+                            "role": "user",
+                            "parts": [
+                                {
+                                    "inlineData": {
+                                        "mimeType": "audio/wav",
+                                        "data": audio_base64
+                                    }
+                                },
+                                {
+                                    "text": format!("{}\nTranscribe the speech in this audio clip. Output only the spoken words.", app_context)
+                                }
+                            ]
+                        }
+                    ],
+                    "systemInstruction": {
+                        "parts": [
+                            {
+                                "text": DICTATION_SYSTEM_PROMPT
+                            }
+                        ]
+                    },
+                    "generationConfig": gen_cfg
+                });
 
                 let send_future = self
                     .client
@@ -558,6 +572,7 @@ impl DictationClient for GeminiDictationClient {
                             );
                             break;
                         }
+                        attempt += 1;
                         continue;
                     }
                     Err(_) => {
@@ -584,6 +599,7 @@ impl DictationClient for GeminiDictationClient {
                             }
                             break;
                         }
+                        attempt += 1;
                         continue;
                     }
                 };
@@ -649,6 +665,20 @@ impl DictationClient for GeminiDictationClient {
                 }
 
                 let err_body = response.text().await.unwrap_or_default();
+                if !thinking_retried
+                    && crate::is_thinking_invalid_argument(status.as_u16(), &err_body)
+                {
+                    tracing::warn!(
+                        status = status.as_u16(),
+                        "dictation_thinking_config_rejected_retrying"
+                    );
+                    thinking_level_opt = match thinking_level_opt {
+                        Some("minimal") => Some("low"),
+                        _ => None,
+                    };
+                    thinking_retried = true;
+                    continue;
+                }
                 let sanitized = redact_sensitive_content(&err_body, Some(&key));
                 error!(
                     "Gemini API error for model {} (status {}): [REDACTED_BODY]",
@@ -691,6 +721,7 @@ impl DictationClient for GeminiDictationClient {
                     );
                     break;
                 }
+                attempt += 1;
             }
 
             // If daily quota was exhausted, skip all remaining Google models
@@ -1089,7 +1120,7 @@ mod tests {
                             body
                         );
                         let _ = socket.write_all(resp.as_bytes()).await;
-                    } else if req_str.contains("gemini-3-flash-preview") {
+                    } else if req_str.contains("gemini-3.5-flash-lite") {
                         f_hits.fetch_add(1, Ordering::SeqCst);
                         let body = r#"{"candidates":[{"content":{"parts":[{"text":"{\"transcript\":\"Clean mock transcription\"}"}]}}]}"#;
                         let resp = format!(
@@ -1119,7 +1150,7 @@ mod tests {
         assert_eq!(res1.unwrap(), "Clean mock transcription");
         assert_eq!(
             client.last_served_model(),
-            Some("gemini-3-flash-preview".to_string())
+            Some("gemini-3.5-flash-lite".to_string())
         );
         assert_eq!(
             primary_hit_count.load(Ordering::SeqCst),
@@ -1206,7 +1237,7 @@ mod tests {
                             body
                         );
                         let _ = socket.write_all(resp.as_bytes()).await;
-                    } else if req_str.contains("gemini-3-flash-preview") {
+                    } else if req_str.contains("gemini-3.5-flash-lite") {
                         f_hits.fetch_add(1, Ordering::SeqCst);
                         let body = r#"{"candidates":[{"content":{"parts":[{"text":"{\"transcript\":\"Clean fallback transcription\"}"}]}}]}"#;
                         let resp = format!(
@@ -1249,7 +1280,7 @@ mod tests {
         assert_eq!(res.unwrap(), "Clean fallback transcription");
         assert_eq!(
             client.last_served_model(),
-            Some("gemini-3-flash-preview".to_string())
+            Some("gemini-3.5-flash-lite".to_string())
         );
         assert_eq!(primary_hit_count.load(Ordering::SeqCst), 1);
         assert_eq!(fallback_hit_count.load(Ordering::SeqCst), 1);
@@ -1292,7 +1323,7 @@ mod tests {
 
                     if req_str.contains("gemini-3.8-flash") {
                         tokio::time::sleep(Duration::from_millis(1000)).await;
-                    } else if req_str.contains("gemini-3-flash-preview") {
+                    } else if req_str.contains("gemini-3.5-flash-lite") {
                         let body = r#"{"candidates":[{"content":{"parts":[{"text":"{\"transcript\":\"Long audio fallback transcription\"}"}]}}]}"#;
                         let resp = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -2061,7 +2092,7 @@ mod tests {
                             body
                         );
                         let _ = socket.write_all(resp.as_bytes()).await;
-                    } else if req_str.contains("gemini-3-flash-preview") {
+                    } else if req_str.contains("gemini-3.5-flash-lite") {
                         f_hits.fetch_add(1, Ordering::SeqCst);
                         let body = r#"{"candidates":[{"content":{"parts":[{"text":"{\"transcript\":\"Served by fallback model\"}"}]}}]}"#;
                         let resp = format!(
@@ -2309,7 +2340,7 @@ mod tests {
                         // Return 429 without structured QuotaFailure details
                         let resp = "HTTP/1.1 429 Too Many Requests\r\nContent-Type: text/plain\r\nContent-Length: 19\r\nConnection: close\r\n\r\nRate limit exceeded";
                         let _ = socket.write_all(resp.as_bytes()).await;
-                    } else if req_str.contains("gemini-3-flash-preview") {
+                    } else if req_str.contains("gemini-3.5-flash-lite") {
                         f_hits.fetch_add(1, Ordering::SeqCst);
                         let body = r#"{"candidates":[{"content":{"parts":[{"text":"{\"transcript\":\"Fallback response\"}"}]}}]}"#;
                         let resp = format!(
@@ -2490,7 +2521,7 @@ mod tests {
         });
 
         let client = GeminiDictationClient::with_full_options(
-            Some("gemini-3-flash-preview".to_string()),
+            Some("gemini-3.5-flash-lite".to_string()),
             Some("fake_api_key".to_string()),
             Some(base_url),
             TimeoutConfig::default(),
@@ -2500,5 +2531,80 @@ mod tests {
         let wav = vec![0u8; 44 + 32000];
         let res = client.transcribe_and_cleanup(&wav, None).await;
         assert!(res.is_err(), "Malformed JSON response must fail dictation");
+    }
+
+    #[test]
+    fn test_thinking_level_per_model_never_none() {
+        assert_eq!(crate::thinking_level_for_model("gemini-3.8-flash"), "low");
+        assert_eq!(
+            crate::thinking_level_for_model("gemini-3.5-flash-lite"),
+            "minimal"
+        );
+        assert_ne!(crate::thinking_level_for_model("gemini-3.8-flash"), "none");
+        assert_ne!(
+            crate::thinking_level_for_model("gemini-3.5-flash-lite"),
+            "none"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_dictation_400_thinking_invalid_argument_retries_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let base_url = format!("http://127.0.0.1:{}", port);
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = Arc::clone(&hits);
+
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = match listener.accept().await {
+                    Ok(s) => s,
+                    Err(_) => break,
+                };
+                let hits_inner = Arc::clone(&hits_clone);
+                tokio::spawn(async move {
+                    use tokio::io::AsyncWriteExt;
+                    let req_str = read_http_request(&mut socket).await;
+                    let n = hits_inner.fetch_add(1, Ordering::SeqCst);
+                    if n == 0 {
+                        assert!(req_str.contains(r#""thinkingLevel":"minimal""#));
+                        let body = r#"{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"thinkingLevel minimal is not supported"}}"#;
+                        let resp = format!(
+                            "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    } else {
+                        assert!(req_str.contains(r#""thinkingLevel":"low""#));
+                        let body = r#"{"candidates":[{"content":{"parts":[{"text":"{\"transcript\":\"Retried cleanly\"}"}]}}]}"#;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    }
+                });
+            }
+        });
+
+        let client = GeminiDictationClient::with_full_options(
+            Some("gemini-3.5-flash-lite".to_string()),
+            Some("fake_api_key".to_string()),
+            Some(base_url),
+            TimeoutConfig::default(),
+            None,
+            false,
+        );
+        let wav = vec![0u8; 44 + 32000];
+        let res = client.transcribe_and_cleanup(&wav, None).await.unwrap();
+        assert_eq!(res, "Retried cleanly");
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
     }
 }

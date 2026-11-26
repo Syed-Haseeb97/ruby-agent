@@ -9,6 +9,7 @@
   ; 1. Unregister Windows autostart Run key from CurrentUser registry
   DetailPrint "Removing Ruby autostart entry from CurrentUser Run key..."
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Ruby"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "RubyAssistant"
 
   ; 2. Prompt before deleting %LOCALAPPDATA%\Ruby data directory (memory, logs, config)
   MessageBox MB_YESNO|MB_ICONQUESTION "Do you want to permanently delete your Ruby database, logs, and settings stored in $LOCALAPPDATA\Ruby?" IDNO skip_user_data_cleanup

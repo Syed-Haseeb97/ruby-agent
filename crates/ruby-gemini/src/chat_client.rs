@@ -226,8 +226,8 @@ impl Default for GeminiChatClient {
             .unwrap_or(false);
         let prompt = ruby_config::load_system_prompt();
         Self::new(
-            "gemini-3.8-flash",
-            "gemini-3-flash-preview",
+            crate::MODEL_CHAT_FLASH,
+            crate::MODEL_CHAT_FALLBACK,
             key,
             allow_third_party,
             prompt,
@@ -385,56 +385,75 @@ impl GeminiChatClient {
             "parts": [{"text": new_message}]
         }));
 
-        let payload = serde_json::json!({
-            "system_instruction": {
-                "parts": [{"text": self.system_prompt}]
-            },
-            "contents": contents,
-            "generationConfig": {
+        let initial_level = crate::thinking_level_for_model(model);
+        let mut thinking_level_opt: Option<&'static str> = Some(initial_level);
+
+        for attempt in 0..2 {
+            let mut gen_cfg = serde_json::json!({
                 "temperature": 0.2,
                 "maxOutputTokens": 900,
                 "responseMimeType": "application/json"
+            });
+            if let Some(level) = thinking_level_opt {
+                gen_cfg["thinkingConfig"] = serde_json::json!({ "thinkingLevel": level });
             }
-        });
 
-        let resp = self
-            .client
-            .post(&endpoint)
-            .header("x-goog-api-key", api_key)
-            .header("Content-Type", "application/json")
-            .timeout(timeout)
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|e| {
-                if e.is_timeout() {
-                    CallError::Timeout
-                } else {
-                    CallError::Network(e.to_string())
+            let payload = serde_json::json!({
+                "system_instruction": {
+                    "parts": [{"text": self.system_prompt}]
+                },
+                "contents": contents,
+                "generationConfig": gen_cfg
+            });
+
+            let resp = self
+                .client
+                .post(&endpoint)
+                .header("x-goog-api-key", api_key)
+                .header("Content-Type", "application/json")
+                .timeout(timeout)
+                .json(&payload)
+                .send()
+                .await
+                .map_err(|e| {
+                    if e.is_timeout() {
+                        CallError::Timeout
+                    } else {
+                        CallError::Network(e.to_string())
+                    }
+                })?;
+
+            let status = resp.status().as_u16();
+            if status == 429 {
+                let body = resp.text().await.unwrap_or_default();
+                return Err(CallError::RateLimit { status, body });
+            }
+            if status >= 400 {
+                let body = resp.text().await.unwrap_or_default();
+                if attempt == 0 && crate::is_thinking_invalid_argument(status, &body) {
+                    warn!(status, "chat_thinking_config_rejected_retrying");
+                    thinking_level_opt = None;
+                    continue;
                 }
-            })?;
+                return Err(CallError::Api(format!("Status {}: {}", status, body)));
+            }
 
-        let status = resp.status().as_u16();
-        if status == 429 {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(CallError::RateLimit { status, body });
+            let json_val: serde_json::Value = resp
+                .json()
+                .await
+                .map_err(|e| CallError::Api(e.to_string()))?;
+
+            let candidate_text = json_val["candidates"][0]["content"]["parts"][0]["text"]
+                .as_str()
+                .unwrap_or("");
+
+            let (answer, emotion_str) = parse_json_emotion(candidate_text);
+            return Ok((answer, emotion_str));
         }
-        if status >= 400 {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(CallError::Api(format!("Status {}: {}", status, body)));
-        }
 
-        let json_val: serde_json::Value = resp
-            .json()
-            .await
-            .map_err(|e| CallError::Api(e.to_string()))?;
-
-        let candidate_text = json_val["candidates"][0]["content"]["parts"][0]["text"]
-            .as_str()
-            .unwrap_or("");
-
-        let (answer, emotion_str) = parse_json_emotion(candidate_text);
-        Ok((answer, emotion_str))
+        Err(CallError::Api(
+            "Chat request failed after thinkingConfig retry".into(),
+        ))
     }
 
     async fn call_freellmapi(

@@ -774,7 +774,19 @@ pub fn default_computer_use_primary_model() -> String {
 }
 
 pub fn default_computer_use_fallback_model() -> String {
-    "gemini-3-flash-preview".to_string()
+    "gemini-3.5-flash-lite".to_string()
+}
+
+pub fn default_primary_model() -> String {
+    "gemini-3.8-flash".to_string()
+}
+
+pub fn default_fallback_model() -> String {
+    "gemini-3.5-flash-lite".to_string()
+}
+
+pub fn default_voice_model() -> String {
+    "gemini-3.8-live".to_string()
 }
 
 pub fn build_computer_use_model_client(
@@ -3833,8 +3845,13 @@ pub struct AppConfigPayload {
     pub allow_screenshots: bool,
     pub recording_enabled: bool,
     pub voice_enabled: bool,
+    #[serde(default = "default_voice_model")]
     pub voice_model: String,
     pub voice_session_limit_minutes: u64,
+    #[serde(default = "default_primary_model")]
+    pub primary_model: String,
+    #[serde(default = "default_fallback_model")]
+    pub fallback_model: String,
     #[serde(default)]
     pub wake_word_enabled: bool,
     #[serde(default)]
@@ -3922,8 +3939,10 @@ impl Default for AppConfigPayload {
             allow_screenshots: false,
             recording_enabled: false,
             voice_enabled: false,
-            voice_model: "gemini-2.5-flash".to_string(),
+            voice_model: default_voice_model(),
             voice_session_limit_minutes: 10,
+            primary_model: default_primary_model(),
+            fallback_model: default_fallback_model(),
             wake_word_enabled: false,
             offline_stt_enabled: false,
             gemini_cli_enabled: false,

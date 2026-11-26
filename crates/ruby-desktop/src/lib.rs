@@ -351,7 +351,19 @@ pub fn run() {
         remote_confirmation_mgr,
     ));
 
-    let provider_chain = ruby_core::provider_chain::build_provider_chain_from_env();
+    let startup_cfg = commands::get_app_config().unwrap_or_default();
+    let gemini_key_for_chain = ruby_gemini::get_api_key_for_slot(ruby_gemini::KeySlot::Dictation)
+        .or_else(ruby_gemini::get_dictation_api_key)
+        .or_else(|| std::env::var("GEMINI_API_KEY").ok());
+    let provider_chain = ruby_core::provider_chain::build_provider_chain(
+        gemini_key_for_chain,
+        std::env::var("GEMINI_SECONDARY_API_KEY").ok(),
+        Some(startup_cfg.primary_model.clone()),
+        Some(startup_cfg.fallback_model.clone()),
+        None,
+        std::env::var("FREELLMAPI_API_KEY").ok(),
+        None,
+    );
     let chat_client: Arc<dyn ChatClient> = Arc::new(
         ruby_core::provider_chain::ProviderChainChatClient::new(Arc::clone(&provider_chain)),
     );

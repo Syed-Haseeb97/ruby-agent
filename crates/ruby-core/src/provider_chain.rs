@@ -611,7 +611,12 @@ impl ModelProvider for GeminiProvider {
         parts.push(json!({ "text": &request.prompt }));
 
         let mut body = json!({
-            "contents": [{ "parts": parts }]
+            "contents": [{ "parts": parts }],
+            "generationConfig": {
+                "thinkingConfig": {
+                    "thinkingLevel": ruby_gemini::thinking_level_for_model(&self.model)
+                }
+            }
         });
 
         if let Some(sys) = &request.system_instruction {
@@ -620,27 +625,48 @@ impl ModelProvider for GeminiProvider {
             });
         }
 
-        let resp = self
-            .client
-            .post(&url)
-            .header("x-goog-api-key", &self.api_key)
-            .header("content-type", "application/json")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| {
-                if e.is_timeout() {
-                    ProviderError::Timeout(e.to_string())
-                } else {
-                    ProviderError::Network(e.to_string())
-                }
-            })?;
+        let mut retried_without_thinking = false;
+        let (status, resp_text) = loop {
+            let resp = self
+                .client
+                .post(&url)
+                .header("x-goog-api-key", &self.api_key)
+                .header("content-type", "application/json")
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| {
+                    if e.is_timeout() {
+                        ProviderError::Timeout(e.to_string())
+                    } else {
+                        ProviderError::Network(e.to_string())
+                    }
+                })?;
 
-        let status = resp.status();
-        let resp_text = resp
-            .text()
-            .await
-            .map_err(|e| ProviderError::Network(e.to_string()))?;
+            let status = resp.status();
+            let resp_text = resp
+                .text()
+                .await
+                .map_err(|e| ProviderError::Network(e.to_string()))?;
+
+            if !retried_without_thinking
+                && ruby_gemini::is_thinking_invalid_argument(status.as_u16(), &resp_text)
+            {
+                tracing::warn!(
+                    status = status.as_u16(),
+                    "provider_thinking_config_rejected_retrying"
+                );
+                if let Some(gc) = body
+                    .get_mut("generationConfig")
+                    .and_then(|v| v.as_object_mut())
+                {
+                    gc.remove("thinkingConfig");
+                }
+                retried_without_thinking = true;
+                continue;
+            }
+            break (status, resp_text);
+        };
 
         if status.as_u16() == 429 {
             return Err(ProviderError::RateLimited(resp_text));
@@ -970,8 +996,8 @@ pub fn build_provider_chain(
 ) -> Arc<ProviderChain> {
     let mut providers: Vec<Arc<dyn ModelProvider>> = Vec::new();
 
-    let p_model = primary_model.unwrap_or_else(|| "gemini-3.8-flash".to_string());
-    let f_model = fallback_model.unwrap_or_else(|| "gemini-3-flash-preview".to_string());
+    let p_model = primary_model.unwrap_or_else(|| ruby_gemini::MODEL_CHAT_FLASH.to_string());
+    let f_model = fallback_model.unwrap_or_else(|| ruby_gemini::MODEL_CHAT_FALLBACK.to_string());
 
     if let Some(key) = gemini_key {
         if !key.trim().is_empty() {
@@ -1034,11 +1060,18 @@ pub fn build_provider_chain_from_env() -> Arc<ProviderChain> {
     let secondary_gemini_key = std::env::var("GEMINI_SECONDARY_API_KEY").ok();
     let freellmapi_key = std::env::var("FREELLMAPI_API_KEY").ok();
 
+    let primary_model = std::env::var("RUBY_PRIMARY_MODEL")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let fallback_model = std::env::var("RUBY_FALLBACK_MODEL")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+
     build_provider_chain(
         gemini_key,
         secondary_gemini_key,
-        None,
-        None,
+        primary_model,
+        fallback_model,
         None,
         freellmapi_key,
         None,

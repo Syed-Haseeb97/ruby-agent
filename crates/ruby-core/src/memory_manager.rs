@@ -928,39 +928,112 @@ mod tests {
         assert_ne!(active_summaries[0].id, summary_id);
     }
 
+    fn collect_rs_files_recursive(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_rs_files_recursive(&path, out);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                out.push(path);
+            }
+        }
+    }
+
     #[test]
     fn test_no_production_calls_to_legacy_memory_wrappers() {
         let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let crates_dir = manifest_dir.parent().unwrap();
-        let mut violations = Vec::new();
+        let mut files = Vec::new();
         for entry in std::fs::read_dir(crates_dir).unwrap() {
-            let crate_path = entry.unwrap().path().join("src");
-            if !crate_path.is_dir() {
-                continue;
+            let crate_src = entry.unwrap().path().join("src");
+            if crate_src.is_dir() {
+                collect_rs_files_recursive(&crate_src, &mut files);
             }
-            for src_entry in std::fs::read_dir(&crate_path).unwrap() {
-                let file_path = src_entry.unwrap().path();
-                if file_path.extension().and_then(|e| e.to_str()) != Some("rs") {
+        }
+        assert!(
+            files.len() >= 40,
+            "Expected to scan at least 40 .rs files recursively, scanned {}",
+            files.len()
+        );
+        let mut violations = Vec::new();
+        for file_path in &files {
+            let content = std::fs::read_to_string(file_path).unwrap();
+            for (idx, line) in content.lines().enumerate() {
+                if line.contains("#[cfg(test)]") || line.contains("mod tests") {
+                    break;
+                }
+                let trimmed = line.trim();
+                if trimmed.starts_with("//") {
                     continue;
                 }
-                let content = std::fs::read_to_string(&file_path).unwrap();
-                for (idx, line) in content.lines().enumerate() {
-                    if line.contains("#[cfg(test)]") || line.contains("mod tests") {
-                        break;
-                    }
-                    let trimmed = line.trim();
-                    if trimmed.starts_with("//") {
-                        continue;
-                    }
-                    if trimmed.contains(".add_memory(") || trimmed.contains(".add_memory_full(") {
-                        violations.push(format!("{}:{}", file_path.display(), idx + 1));
-                    }
+                if trimmed.contains(".add_memory(") || trimmed.contains(".add_memory_full(") {
+                    violations.push(format!("{}:{}", file_path.display(), idx + 1));
                 }
             }
         }
         assert!(
             violations.is_empty(),
             "Found non-test calls to legacy default-origin memory wrappers: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn test_no_deprecated_gemini_models_in_non_test_code() {
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crates_dir = manifest_dir.parent().unwrap();
+        let deprecated = [
+            "gemini-3-flash-preview",
+            "gemini-2.5-flash",
+            "gemini-2.0-flash-exp",
+        ];
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(crates_dir).unwrap() {
+            let crate_src = entry.unwrap().path().join("src");
+            if crate_src.is_dir() {
+                collect_rs_files_recursive(&crate_src, &mut files);
+            }
+        }
+        let mut violations = Vec::new();
+        for file_path in &files {
+            let content = std::fs::read_to_string(file_path).unwrap();
+            for (idx, line) in content.lines().enumerate() {
+                if line.contains("#[cfg(test)]") || line.contains("mod tests") {
+                    break;
+                }
+                let trimmed = line.trim();
+                if trimmed.starts_with("//") {
+                    continue;
+                }
+                for model in deprecated {
+                    if trimmed.contains(model) {
+                        violations.push(format!("{}:{} ({model})", file_path.display(), idx + 1));
+                    }
+                }
+            }
+        }
+        let frontend_src = crates_dir.join("ruby-desktop").join("frontend").join("src");
+        if frontend_src.is_dir() {
+            for entry in std::fs::read_dir(&frontend_src).unwrap().flatten() {
+                let p = entry.path();
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if (name.ends_with(".ts") || name.ends_with(".tsx")) && !name.contains(".test.") {
+                    let content = std::fs::read_to_string(&p).unwrap();
+                    for (idx, line) in content.lines().enumerate() {
+                        for model in deprecated {
+                            if line.contains(model) {
+                                violations.push(format!("{}:{} ({model})", p.display(), idx + 1));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "Found deprecated Gemini model literals in non-test code: {violations:?}"
         );
     }
 }
