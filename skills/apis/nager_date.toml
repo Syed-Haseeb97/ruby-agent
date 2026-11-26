@@ -4,6 +4,7 @@ description = "Look up public holidays for a country and year."
 trigger_phrases = [
     "holidays in",
     "public holidays",
+    "holidays",
     "holiday",
     "chutti",
     "chhutti",
