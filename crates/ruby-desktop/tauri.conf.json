@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "identifier": "com.ruby.assistant",
   "build": {
-    "beforeBuildCommand": "npm --prefix frontend run build",
-    "beforeDevCommand": "npm --prefix frontend run dev",
+    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "npm run dev",
     "frontendDist": "./frontend/dist"
   },
   "app": {
