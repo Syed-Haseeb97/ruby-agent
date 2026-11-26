@@ -1,0 +1,9 @@
+﻿HEAD ce6df24c66de97fdeb45f2db2f7dfefc79cd71e4
+cargo :    Compiling ruby-desktop v0.1.0 (D:\projects\ruby-agent\crates\ruby-desktop)
+At line:8 char:1
++ cargo clippy --workspace --all-targets -- -D warnings 2>&1 | Out-File ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (   Compiling ru...s\ruby-desktop):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 36s

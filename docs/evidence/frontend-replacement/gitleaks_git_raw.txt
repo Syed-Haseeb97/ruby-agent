@@ -1,0 +1,17 @@
+﻿HEAD ce6df24c66de97fdeb45f2db2f7dfefc79cd71e4
+D:\tools\gitleaks.exe : 
+At line:4 char:1
++ D:\tools\gitleaks.exe git --verbose --config .gitleaks.toml 2>&1 | Ou ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    ○
+    │╲
+    │ ○
+    ○ ░
+    ░    gitleaks
+
+[90m7:24PM[0m [32mINF[0m [1m454 commits scanned.[0m
+[90m7:24PM[0m [32mINF[0m [1mscanned ~47736336 bytes (47.74 MB) in 7.94s[0m
+[90m7:24PM[0m [32mINF[0m [1mno leaks found[0m

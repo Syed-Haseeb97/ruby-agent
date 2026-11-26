@@ -1,0 +1,16 @@
+﻿HEAD ce6df24c66de97fdeb45f2db2f7dfefc79cd71e4
+D:\tools\gitleaks.exe : 
+At line:8 char:1
++ D:\tools\gitleaks.exe dir . --config .gitleaks.toml -v 2>&1 | Out-Fil ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    ○
+    │╲
+    │ ○
+    ○ ░
+    ░    gitleaks
+
+[90m7:24PM[0m [32mINF[0m [1mscanned ~7880216 bytes (7.88 MB) in 1.36s[0m
+[90m7:24PM[0m [32mINF[0m [1mno leaks found[0m
