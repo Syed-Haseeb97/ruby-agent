@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
-use crate::hook_types::{HotKeyAction, RawKeyEvent};
+use crate::hook_types::{AskRubyHotkeyConfig, HotKeyAction, RawKeyEvent};
 use crate::hotkey_machine::HotKeyStateMachine;
 
 // Global hook channels and hook handle
@@ -108,8 +108,16 @@ pub struct KeyboardHookHandle {
 }
 
 impl KeyboardHookHandle {
-    /// Start the keyboard hook thread, message loop, and hotkey processing worker.
+    /// Start the keyboard hook thread, message loop, and hotkey processing worker
+    /// with default hotkey configuration (`Ctrl+Win` dictation, `Ctrl+Shift+Space` Ask Ruby).
     pub fn start() -> Result<Self, windows::core::Error> {
+        Self::start_with_config(AskRubyHotkeyConfig::default())
+    }
+
+    /// Start the keyboard hook with a configurable Ask Ruby hold-to-talk hotkey.
+    pub fn start_with_config(
+        ask_ruby_config: AskRubyHotkeyConfig,
+    ) -> Result<Self, windows::core::Error> {
         let (raw_tx, raw_rx) = crossbeam_channel::unbounded::<RawKeyEvent>();
         let (action_tx, action_rx) = crossbeam_channel::unbounded::<HotKeyAction>();
         let is_running = Arc::new(AtomicBool::new(true));
@@ -178,7 +186,12 @@ impl KeyboardHookHandle {
         let worker_thread = std::thread::Builder::new()
             .name("ruby-kb-worker-thread".to_string())
             .spawn(move || {
-                let mut machine = HotKeyStateMachine::default();
+                let mut machine = HotKeyStateMachine::with_ask_ruby_config(
+                    crate::hotkey_machine::MIN_HOLD_DURATION_MS,
+                    crate::hotkey_machine::DOUBLE_TAP_MAX_INTERVAL_MS,
+                    ask_ruby_config,
+                )
+                .unwrap_or_default();
                 let clock = Instant::now();
 
                 while is_running_worker.load(Ordering::SeqCst) {

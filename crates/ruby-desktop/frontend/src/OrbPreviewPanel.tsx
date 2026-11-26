@@ -43,26 +43,26 @@ export const OrbPreviewPanel: React.FC = () => {
         flexDirection: "column",
         gap: "1.25rem",
         padding: "1.5rem",
-        backgroundColor: "#FFFFFF",
-        border: "1px solid #C8C2B5",
+        backgroundColor: "var(--bg-surface)",
+        border: "1px solid var(--border-hairline)",
         borderRadius: "1rem",
-        fontFamily: "'Geist', sans-serif",
+        fontFamily: "var(--font-sans)",
       }}
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <div>
           <h3
             style={{
-              fontFamily: "'Instrument Serif', serif",
+              fontFamily: "var(--font-display)",
               fontSize: "1.5rem",
               fontWeight: 400,
               margin: 0,
-              color: "#16181D",
+              color: "var(--text-primary)",
             }}
           >
             Orb Mood &amp; State Verification Matrix
           </h3>
-          <p style={{ margin: "0.25rem 0 0", color: "#5F626A", fontSize: "0.875rem" }}>
+          <p style={{ margin: "0.25rem 0 0", color: "var(--text-muted)", fontSize: "0.875rem" }}>
             Acceptance verification against Python PyQt6 LiquidBlob at commit 7bc2c3a.
           </p>
         </div>
@@ -74,14 +74,14 @@ export const OrbPreviewPanel: React.FC = () => {
             alignItems: "center",
             gap: "0.5rem",
             borderRadius: "9999px",
-            border: "1px solid #C8C2B5",
-            backgroundColor: "#FFFFFF",
+            border: "1px solid var(--border-hairline)",
+            backgroundColor: "var(--bg-surface)",
             padding: "0.25rem 0.875rem",
-            fontFamily: "'Geist Mono', monospace",
+            fontFamily: "var(--font-mono)",
             fontSize: "11px",
             textTransform: "uppercase",
             letterSpacing: "0.05em",
-            color: hasBlackCore ? "#1D6B52" : "#86560D",
+            color: hasBlackCore ? "var(--accent-safe)" : "var(--accent-warn)",
           }}
         >
           <span>Black Core: {hasBlackCore ? "ENABLED" : "NONE (TRANSLUCENT)"}</span>
@@ -94,9 +94,9 @@ export const OrbPreviewPanel: React.FC = () => {
           style={{
             width: 300,
             height: 280,
-            border: "1px dashed #C8C2B5",
+            border: "1px dashed var(--border-hairline)",
             borderRadius: "1rem",
-            backgroundColor: "#F5F3EE",
+            backgroundColor: "var(--bg-canvas)",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
@@ -110,11 +110,11 @@ export const OrbPreviewPanel: React.FC = () => {
           <div>
             <div
               style={{
-                fontFamily: "'Geist Mono', monospace",
+                fontFamily: "var(--font-mono)",
                 fontSize: "10px",
                 textTransform: "uppercase",
                 letterSpacing: "0.08em",
-                color: "#5F626A",
+                color: "var(--text-muted)",
                 marginBottom: "0.5rem",
               }}
             >
@@ -128,12 +128,12 @@ export const OrbPreviewPanel: React.FC = () => {
                   style={{
                     padding: "0.375rem 0.75rem",
                     borderRadius: "9999px",
-                    border: "1px solid #C8C2B5",
-                    backgroundColor: operational === op ? "#16181D" : "#FFFFFF",
-                    color: operational === op ? "#F5F3EE" : "#16181D",
+                    border: "1px solid var(--border-hairline)",
+                    backgroundColor: operational === op ? "var(--bg-ink)" : "var(--bg-surface)",
+                    color: operational === op ? "var(--text-on-ink)" : "var(--text-primary)",
                     fontSize: "0.8125rem",
                     cursor: "pointer",
-                    fontFamily: "'Geist', sans-serif",
+                    fontFamily: "var(--font-sans)",
                   }}
                 >
                   {op}
@@ -145,11 +145,11 @@ export const OrbPreviewPanel: React.FC = () => {
           <div>
             <div
               style={{
-                fontFamily: "'Geist Mono', monospace",
+                fontFamily: "var(--font-mono)",
                 fontSize: "10px",
                 textTransform: "uppercase",
                 letterSpacing: "0.08em",
-                color: "#5F626A",
+                color: "var(--text-muted)",
                 marginBottom: "0.5rem",
               }}
             >
@@ -163,12 +163,12 @@ export const OrbPreviewPanel: React.FC = () => {
                   style={{
                     padding: "0.375rem 0.75rem",
                     borderRadius: "9999px",
-                    border: "1px solid #C8C2B5",
-                    backgroundColor: emotion === em ? "#16181D" : "#FFFFFF",
-                    color: emotion === em ? "#F5F3EE" : "#16181D",
+                    border: "1px solid var(--border-hairline)",
+                    backgroundColor: emotion === em ? "var(--bg-ink)" : "var(--bg-surface)",
+                    color: emotion === em ? "var(--text-on-ink)" : "var(--text-primary)",
                     fontSize: "0.8125rem",
                     cursor: "pointer",
-                    fontFamily: "'Geist', sans-serif",
+                    fontFamily: "var(--font-sans)",
                   }}
                 >
                   {em}
@@ -178,7 +178,7 @@ export const OrbPreviewPanel: React.FC = () => {
           </div>
 
           <div style={{ display: "flex", gap: "1.5rem", marginTop: "0.5rem" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.875rem", color: "#16181D" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.875rem", color: "var(--text-primary)" }}>
               <input
                 type="checkbox"
                 checked={thinkingSpin}
@@ -186,7 +186,7 @@ export const OrbPreviewPanel: React.FC = () => {
               />
               Thinking 3D Yaw Rotation
             </label>
-            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.875rem", color: "#16181D" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.875rem", color: "var(--text-primary)" }}>
               <input
                 type="checkbox"
                 checked={speakingActive}

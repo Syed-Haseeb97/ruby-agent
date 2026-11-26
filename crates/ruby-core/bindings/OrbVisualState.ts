@@ -5,4 +5,9 @@ import type { OperationalState } from "./OperationalState";
 /**
  * The Orb's complete visual state packet crossing the IPC boundary.
  */
-export type OrbVisualState = { operational: OperationalState, emotion: Emotion, thinking_spin_active: boolean, speaking_active: boolean, };
+export type OrbVisualState = { operational: OperationalState, emotion: Emotion, thinking_spin_active: boolean, speaking_active: boolean, 
+/**
+ * Emotion ease-out progress after `Speaking` ends:
+ * `0.0` during active expression, `0.0..1.0` while easing to `Neutral` over 700ms.
+ */
+ease_progress: number, };

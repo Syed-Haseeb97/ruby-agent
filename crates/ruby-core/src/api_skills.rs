@@ -534,6 +534,134 @@ impl HomeCityStore {
     }
 }
 
+/// Persistent Home Country configuration for generic public holiday queries.
+#[derive(Debug, Clone)]
+pub struct HomeCountryStore {
+    path: PathBuf,
+}
+
+impl HomeCountryStore {
+    pub fn default_store() -> Self {
+        let path = if let Ok(custom_path) = std::env::var("RUBY_HOME_COUNTRY_PATH") {
+            let trimmed = custom_path.trim();
+            if !trimmed.is_empty() {
+                PathBuf::from(trimmed)
+            } else {
+                Self::default_dir().join("home_country.txt")
+            }
+        } else {
+            Self::default_dir().join("home_country.txt")
+        };
+        Self { path }
+    }
+
+    fn default_dir() -> PathBuf {
+        if let Ok(custom) = std::env::var("RUBY_DATA_DIR") {
+            PathBuf::from(custom)
+        } else if let Ok(appdata) = std::env::var("APPDATA") {
+            PathBuf::from(appdata).join("Ruby")
+        } else if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            PathBuf::from(local).join("Ruby")
+        } else {
+            PathBuf::from(".ruby_data")
+        }
+    }
+
+    pub fn with_path(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    pub fn get(&self) -> Option<String> {
+        if let Ok(env_country) = std::env::var("RUBY_HOME_COUNTRY") {
+            let trimmed = env_country.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        std::fs::read_to_string(&self.path)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn set(&self, country: &str) -> Result<(), std::io::Error> {
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&self.path, country.trim())
+    }
+}
+
+/// All 12 bundled API skill manifests embedded at compile time so `load_default()`
+/// works regardless of working directory or binary location.
+pub const EMBEDDED_BUNDLED_SKILLS: &[(&str, &str)] = &[
+    (
+        "coingecko.toml",
+        include_str!("../../../skills/apis/coingecko.toml"),
+    ),
+    (
+        "frankfurter.toml",
+        include_str!("../../../skills/apis/frankfurter.toml"),
+    ),
+    (
+        "free_dictionary.toml",
+        include_str!("../../../skills/apis/free_dictionary.toml"),
+    ),
+    (
+        "joke_api.toml",
+        include_str!("../../../skills/apis/joke_api.toml"),
+    ),
+    (
+        "nager_date.toml",
+        include_str!("../../../skills/apis/nager_date.toml"),
+    ),
+    (
+        "nasa_apod.toml",
+        include_str!("../../../skills/apis/nasa_apod.toml"),
+    ),
+    (
+        "open_library.toml",
+        include_str!("../../../skills/apis/open_library.toml"),
+    ),
+    (
+        "open_meteo.toml",
+        include_str!("../../../skills/apis/open_meteo.toml"),
+    ),
+    (
+        "open_trivia.toml",
+        include_str!("../../../skills/apis/open_trivia.toml"),
+    ),
+    (
+        "rest_countries.toml",
+        include_str!("../../../skills/apis/rest_countries.toml"),
+    ),
+    (
+        "sunrise_sunset.toml",
+        include_str!("../../../skills/apis/sunrise_sunset.toml"),
+    ),
+    (
+        "wikipedia.toml",
+        include_str!("../../../skills/apis/wikipedia.toml"),
+    ),
+];
+
+/// Resolves user (`%APPDATA%\Ruby\skills` or `RUBY_USER_SKILLS_DIR`) manifest directories.
+pub fn user_skill_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(custom) = std::env::var("RUBY_USER_SKILLS_DIR") {
+        let p = PathBuf::from(custom);
+        if p.is_dir() {
+            dirs.push(p);
+        }
+    } else if let Ok(appdata) = std::env::var("APPDATA") {
+        let p = PathBuf::from(appdata).join("Ruby").join("skills");
+        if p.is_dir() {
+            dirs.push(p);
+        }
+    }
+    dirs
+}
+
 /// Resolves bundled (`skills/apis`) and user (`%APPDATA%\Ruby\skills`) manifest directories.
 pub fn default_skill_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
@@ -556,17 +684,7 @@ pub fn default_skill_dirs() -> Vec<PathBuf> {
     }
 
     // 2. User manifests from %APPDATA%\Ruby\skills (or RUBY_USER_SKILLS_DIR override)
-    if let Ok(custom) = std::env::var("RUBY_USER_SKILLS_DIR") {
-        let p = PathBuf::from(custom);
-        if p.is_dir() {
-            dirs.push(p);
-        }
-    } else if let Ok(appdata) = std::env::var("APPDATA") {
-        let p = PathBuf::from(appdata).join("Ruby").join("skills");
-        if p.is_dir() {
-            dirs.push(p);
-        }
-    }
+    dirs.extend(user_skill_dirs());
 
     dirs
 }
@@ -580,9 +698,35 @@ pub struct ApiSkillRegistry {
 }
 
 impl ApiSkillRegistry {
+    /// Always loads the 12 embedded bundled manifests from memory (zero dependency on CWD,
+    /// relative paths, or `CARGO_MANIFEST_DIR`), then overlays user manifests from
+    /// `%APPDATA%\Ruby\skills` (or `RUBY_USER_SKILLS_DIR`).
     pub fn load_default() -> Self {
-        let dirs = default_skill_dirs();
-        Self::load_from_dirs(&dirs)
+        let mut reg = Self::default();
+        reg.load_embedded();
+        for dir in user_skill_dirs() {
+            reg.load_dir(&dir);
+        }
+        reg
+    }
+
+    pub fn load_embedded(&mut self) {
+        for (name, raw) in EMBEDDED_BUNDLED_SKILLS {
+            match Self::parse_and_validate_str(raw) {
+                Ok(manifest) => {
+                    let id = manifest.id.clone();
+                    if !self.manifests.contains_key(&id) {
+                        self.order.push(id.clone());
+                    }
+                    self.manifests.insert(id, manifest);
+                }
+                Err(err) => {
+                    warn!(manifest = %name, error = %err, "embedded_api_skill_manifest_invalid");
+                    self.load_errors
+                        .push((PathBuf::from(name), err.to_string()));
+                }
+            }
+        }
     }
 
     pub fn load_from_dirs(dirs: &[PathBuf]) -> Self {
@@ -621,11 +765,15 @@ impl ApiSkillRegistry {
         }
     }
 
-    pub fn parse_and_validate_file(path: &Path) -> Result<ApiSkillManifest, ApiSkillError> {
-        let raw = std::fs::read_to_string(path)?;
-        let manifest: ApiSkillManifest = toml::from_str(&raw)?;
+    pub fn parse_and_validate_str(raw: &str) -> Result<ApiSkillManifest, ApiSkillError> {
+        let manifest: ApiSkillManifest = toml::from_str(raw)?;
         manifest.validate()?;
         Ok(manifest)
+    }
+
+    pub fn parse_and_validate_file(path: &Path) -> Result<ApiSkillManifest, ApiSkillError> {
+        let raw = std::fs::read_to_string(path)?;
+        Self::parse_and_validate_str(&raw)
     }
 
     pub fn get(&self, id: &str) -> Option<&ApiSkillManifest> {
@@ -704,6 +852,16 @@ impl ApiSkillRegistry {
     /// Deterministic rule-based router (no LLM needed).
     /// Matches trigger phrases (longest phrase wins) and extracts query parameters.
     pub fn route_query(&self, query: &str, home_city: Option<&str>) -> Option<RoutedSkillCall> {
+        self.route_query_with_home(query, home_city, None)
+    }
+
+    /// Deterministic rule-based router with optional home city and home country fallbacks.
+    pub fn route_query_with_home(
+        &self,
+        query: &str,
+        home_city: Option<&str>,
+        home_country: Option<&str>,
+    ) -> Option<RoutedSkillCall> {
         let trimmed = query.trim();
         if trimmed.is_empty() {
             return None;
@@ -818,7 +976,9 @@ impl ApiSkillRegistry {
             }
             "nager_date" => {
                 let year = extract_year(&lower).unwrap_or_else(|| Utc::now().year());
-                let cc = extract_country_code(&lower).unwrap_or_else(|| "IN".to_string());
+                let cc = extract_country_code(&lower)
+                    .or_else(|| home_country.map(normalize_country_code))
+                    .unwrap_or_else(|| "IN".to_string());
                 params.insert("year".to_string(), year.to_string());
                 params.insert("countryCode".to_string(), cc);
             }
@@ -960,6 +1120,30 @@ fn extract_country_code(lower: &str) -> Option<String> {
     None
 }
 
+fn normalize_country_code(input: &str) -> String {
+    let trimmed = input.trim();
+    if trimmed.len() == 2 && trimmed.chars().all(|c| c.is_ascii_alphabetic()) {
+        return trimmed.to_ascii_uppercase();
+    }
+    extract_country_code(&trimmed.to_ascii_lowercase())
+        .unwrap_or_else(|| trimmed.to_ascii_uppercase())
+}
+
+fn country_display_label(cc: &str) -> String {
+    let upper = cc.trim().to_ascii_uppercase();
+    match upper.as_str() {
+        "IN" => "India (IN)".to_string(),
+        "US" => "United States (US)".to_string(),
+        "GB" => "United Kingdom (GB)".to_string(),
+        "CA" => "Canada (CA)".to_string(),
+        "AU" => "Australia (AU)".to_string(),
+        "DE" => "Germany (DE)".to_string(),
+        "FR" => "France (FR)".to_string(),
+        "JP" => "Japan (JP)".to_string(),
+        other => other.to_string(),
+    }
+}
+
 static HTML_TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>").unwrap());
 static WHITESPACE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
 
@@ -1008,6 +1192,7 @@ pub struct ApiSkillExecutor {
     registry: ApiSkillRegistry,
     transport: Arc<dyn ApiHttpTransport>,
     home_city_store: HomeCityStore,
+    home_country_store: HomeCountryStore,
     cache: Mutex<HashMap<String, (Instant, serde_json::Value)>>,
     rate_windows: Mutex<HashMap<String, VecDeque<Instant>>>,
 }
@@ -1018,6 +1203,7 @@ impl ApiSkillExecutor {
             registry,
             transport,
             home_city_store: HomeCityStore::default_store(),
+            home_country_store: HomeCountryStore::default_store(),
             cache: Mutex::new(HashMap::new()),
             rate_windows: Mutex::new(HashMap::new()),
         }
@@ -1025,6 +1211,11 @@ impl ApiSkillExecutor {
 
     pub fn with_home_city_store(mut self, store: HomeCityStore) -> Self {
         self.home_city_store = store;
+        self
+    }
+
+    pub fn with_home_country_store(mut self, store: HomeCountryStore) -> Self {
+        self.home_country_store = store;
         self
     }
 
@@ -1041,13 +1232,27 @@ impl ApiSkillExecutor {
         Ok(())
     }
 
+    pub fn home_country(&self) -> Option<String> {
+        self.home_country_store.get()
+    }
+
+    pub fn set_home_country(&self, country: &str) -> Result<(), ApiSkillError> {
+        self.home_country_store.set(country)?;
+        Ok(())
+    }
+
     /// Routes a natural-language query via deterministic rules and executes the matched skill.
     pub async fn handle_query(
         &self,
         query: &str,
     ) -> Result<Option<ApiSkillResponse>, ApiSkillError> {
-        let home = self.home_city_store.get();
-        let Some(routed) = self.registry.route_query(query, home.as_deref()) else {
+        let home_city = self.home_city_store.get();
+        let home_country = self.home_country_store.get();
+        let Some(routed) = self.registry.route_query_with_home(
+            query,
+            home_city.as_deref(),
+            home_country.as_deref(),
+        ) else {
             return Ok(None);
         };
         let resp = self.execute_routed(&routed).await?;
@@ -1117,7 +1322,15 @@ impl ApiSkillExecutor {
                 .ok_or_else(|| ApiSkillError::NotFound(manifest.id.clone()))?
         };
 
-        let (sanitized, from_cache) = self.fetch_endpoint(&manifest, ep, &call.params).await?;
+        let (sanitized, from_cache) = match self.fetch_endpoint(&manifest, ep, &call.params).await {
+            Ok(res) => res,
+            Err(ApiSkillError::Http(ref msg))
+                if manifest.id == "nager_date" && msg.starts_with("HTTP 404 ") =>
+            {
+                (serde_json::json!([]), false)
+            }
+            Err(e) => return Err(e),
+        };
         Ok(self.build_response(&manifest, &call.params, &sanitized, from_cache))
     }
 
@@ -1406,6 +1619,9 @@ impl ApiSkillExecutor {
                 resp.status, validated.redacted_url
             )));
         }
+        if resp.status == 204 || (resp.body.is_empty() && resp.content_type.is_none()) {
+            return Ok((serde_json::Value::Null, false));
+        }
         if let Some(ref ct) = resp.content_type {
             let ct_lower = ct.to_ascii_lowercase();
             if !ct_lower.contains("json") {
@@ -1596,6 +1812,12 @@ pub fn format_spoken_summary(
                 .unwrap_or("this year");
             let arr = data.as_array();
             if let Some(list) = arr {
+                if list.is_empty() {
+                    let label = country_display_label(cc);
+                    return format!(
+                        "No public holiday data for {label} from this source (Nager.Date)."
+                    );
+                }
                 let count = list.len();
                 let preview: Vec<String> = list
                     .iter()
@@ -1615,7 +1837,8 @@ pub fn format_spoken_summary(
                     )
                 }
             } else {
-                format!("No public holiday data available for {cc} in {year}.")
+                let label = country_display_label(cc);
+                format!("No public holiday data for {label} from this source (Nager.Date).")
             }
         }
         "sunrise_sunset" => {
@@ -2101,5 +2324,119 @@ path = "/v1"
 
         let err = exec.handle_query("tell me a joke").await.unwrap_err();
         assert!(matches!(err, ApiSkillError::NonJsonContentType(_)));
+    }
+
+    #[test]
+    fn test_load_default_from_empty_temp_cwd() {
+        struct CwdGuard(PathBuf);
+        impl Drop for CwdGuard {
+            fn drop(&mut self) {
+                let _ = std::env::set_current_dir(&self.0);
+            }
+        }
+
+        let original_cwd = std::env::current_dir().unwrap();
+        let _guard = CwdGuard(original_cwd);
+        let empty_dir = tempfile::tempdir().unwrap();
+        std::env::set_current_dir(empty_dir.path()).unwrap();
+
+        let reg = ApiSkillRegistry::load_default();
+        assert!(
+            reg.load_errors().is_empty(),
+            "load errors: {:?}",
+            reg.load_errors()
+        );
+        assert_eq!(reg.len(), 12);
+        assert!(reg.get("open_meteo").is_some());
+        assert!(reg.get("nager_date").is_some());
+        assert!(reg.get("coingecko").is_some());
+    }
+
+    #[tokio::test]
+    async fn test_nager_date_404_empty_and_home_country_store() {
+        let reg = load_bundled_registry();
+        let transport = Arc::new(MockApiTransport::new());
+
+        // Nager.Date returns 404 for IN
+        transport.insert_raw(
+            "/IN",
+            RawHttpResponse {
+                status: 404,
+                content_type: Some("application/json".to_string()),
+                body: b"{\"status\":404}".to_vec(),
+            },
+        );
+        // Nager.Date returns holidays for US
+        transport.insert_json(
+            "/US",
+            serde_json::json!([
+                { "date": "2026-01-01", "name": "New Year's Day" },
+                { "date": "2026-07-04", "name": "Independence Day" }
+            ]),
+        );
+
+        let home_dir = tempfile::tempdir().unwrap();
+        let city_store = HomeCityStore::with_path(home_dir.path().join("home_city.txt"));
+        let country_store = HomeCountryStore::with_path(home_dir.path().join("home_country.txt"));
+        let exec = ApiSkillExecutor::new(reg.clone(), transport.clone())
+            .with_home_city_store(city_store)
+            .with_home_country_store(country_store);
+
+        // 1. 404 for IN -> honest no-data message
+        let resp_in = exec
+            .handle_query("holidays in India 2026")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(resp_in.skill_id, "nager_date");
+        assert_eq!(
+            resp_in.spoken_summary,
+            "No public holiday data for India (IN) from this source (Nager.Date)."
+        );
+
+        // 2. Empty array [] for IN -> honest no-data message
+        let transport_empty = Arc::new(MockApiTransport::new());
+        transport_empty.insert_json("/IN", serde_json::json!([]));
+        let exec_empty = ApiSkillExecutor::new(reg.clone(), transport_empty);
+        let resp_empty = exec_empty
+            .handle_query("holidays in India 2026")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            resp_empty.spoken_summary,
+            "No public holiday data for India (IN) from this source (Nager.Date)."
+        );
+
+        // 2b. HTTP 204 No Content (live Nager.Date behavior for IN) -> honest no-data message
+        let transport_204 = Arc::new(MockApiTransport::new());
+        transport_204.insert_raw(
+            "/IN",
+            RawHttpResponse {
+                status: 204,
+                content_type: None,
+                body: Vec::new(),
+            },
+        );
+        let exec_204 = ApiSkillExecutor::new(reg.clone(), transport_204);
+        let resp_204 = exec_204
+            .handle_query("holidays in India 2026")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            resp_204.spoken_summary,
+            "No public holiday data for India (IN) from this source (Nager.Date)."
+        );
+
+        // 3. HomeCountryStore used for generic "holidays this year"
+        exec.set_home_country("US").unwrap();
+        let resp_us = exec
+            .handle_query("holidays this year")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(resp_us.skill_id, "nager_date");
+        assert!(resp_us.spoken_summary.contains("New Year's Day"));
     }
 }

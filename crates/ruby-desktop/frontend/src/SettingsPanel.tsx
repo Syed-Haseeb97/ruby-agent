@@ -25,6 +25,12 @@ export interface AppConfigPayload {
   whisper_model_size?: "tiny" | "base" | "small";
   log_level?: "error" | "warn" | "info" | "debug";
   orb_performance_mode?: "balanced" | "performance";
+  ask_ruby_hotkey?: string;
+  speech_engine_mode?: "Auto" | "Cloud" | "Local";
+  local_whisper_model?: "tiny.en" | "base.en" | "ggml-base";
+  end_of_speech_silence_ms?: number;
+  direct_audio_ask_ruby?: boolean;
+  home_country?: string;
 }
 
 export interface ProviderDescriptor {
@@ -685,6 +691,120 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   className="w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg px-2 py-1.5 text-xs font-[family-name:var(--font-mono)]"
                 />
               </div>
+            </div>
+
+            {/* Speech Engine, Ask Ruby Hotkey & Benchmark */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[var(--border-hairline)]">
+              <div>
+                <label
+                  htmlFor="speech-engine-mode"
+                  className="block font-[family-name:var(--font-mono)] text-[10px] uppercase text-[var(--text-muted)] mb-1"
+                >
+                  Speech Engine
+                </label>
+                <select
+                  id="speech-engine-mode"
+                  value={config.speech_engine_mode ?? "Auto"}
+                  onChange={(e) =>
+                    setConfig((p) => ({
+                      ...p,
+                      speech_engine_mode: e.target.value as "Auto" | "Cloud" | "Local",
+                    }))
+                  }
+                  className="w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg px-2 py-1.5 text-xs font-[family-name:var(--font-mono)]"
+                >
+                  <option value="Auto">Auto (Cloud + Local fallback)</option>
+                  <option value="Cloud">Cloud only</option>
+                  <option value="Local">Local Whisper only</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="local-whisper-model"
+                  className="block font-[family-name:var(--font-mono)] text-[10px] uppercase text-[var(--text-muted)] mb-1"
+                >
+                  Local Whisper Model
+                </label>
+                <select
+                  id="local-whisper-model"
+                  value={config.local_whisper_model ?? "tiny.en"}
+                  onChange={(e) =>
+                    setConfig((p) => ({
+                      ...p,
+                      local_whisper_model: e.target.value as "tiny.en" | "base.en" | "ggml-base",
+                    }))
+                  }
+                  className="w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg px-2 py-1.5 text-xs font-[family-name:var(--font-mono)]"
+                >
+                  <option value="tiny.en">tiny.en (Fastest English)</option>
+                  <option value="base.en">base.en (Balanced English)</option>
+                  <option value="ggml-base">ggml-base q5_1 (Multilingual Hinglish/Tamil)</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="ask-ruby-hotkey"
+                  className="block font-[family-name:var(--font-mono)] text-[10px] uppercase text-[var(--text-muted)] mb-1"
+                >
+                  Ask Ruby Hotkey (Hold-to-Talk)
+                </label>
+                <input
+                  id="ask-ruby-hotkey"
+                  type="text"
+                  value={config.ask_ruby_hotkey ?? "Ctrl+Shift+Space"}
+                  onChange={(e) => setConfig((p) => ({ ...p, ask_ruby_hotkey: e.target.value }))}
+                  className="w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg px-2 py-1.5 text-xs font-[family-name:var(--font-mono)]"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="end-of-speech-silence"
+                  className="block font-[family-name:var(--font-mono)] text-[10px] uppercase text-[var(--text-muted)] mb-1"
+                >
+                  End-of-Speech Silence (ms)
+                </label>
+                <input
+                  id="end-of-speech-silence"
+                  type="number"
+                  min={250}
+                  max={3000}
+                  value={config.end_of_speech_silence_ms ?? 500}
+                  onChange={(e) =>
+                    setConfig((p) => ({
+                      ...p,
+                      end_of_speech_silence_ms: parseInt(e.target.value) || 500,
+                    }))
+                  }
+                  className="w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg px-2 py-1.5 text-xs font-[family-name:var(--font-mono)]"
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <label className="inline-flex items-center gap-2 text-xs text-[var(--text-primary)]">
+                <input
+                  type="checkbox"
+                  checked={config.direct_audio_ask_ruby ?? true}
+                  onChange={(e) =>
+                    setConfig((p) => ({ ...p, direct_audio_ask_ruby: e.target.checked }))
+                  }
+                />
+                Send audio directly to the model (faster) for Ask Ruby
+              </label>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    setStatusMessage("Running speech benchmark (5s & 10s sample WAVs)...");
+                    await invoke("benchmark_speech_engines_cmd");
+                    setStatusMessage("Speech benchmark complete -> docs/evidence/stt_bench.json");
+                  } catch (err) {
+                    setErrorMessage(String(err));
+                  }
+                }}
+                className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1 font-[family-name:var(--font-mono)] text-[10px]"
+              >
+                Benchmark speech engines
+              </button>
             </div>
           </div>
 
@@ -1907,6 +2027,41 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-1.5 text-xs font-[family-name:var(--font-mono)]"
               >
                 Save Home City
+              </button>
+              <div className="w-28">
+                <label
+                  htmlFor="connectors-home-country"
+                  className="block font-[family-name:var(--font-mono)] text-[10px] uppercase text-[var(--text-muted)] mb-1"
+                >
+                  Home Country
+                </label>
+                <input
+                  id="connectors-home-country"
+                  type="text"
+                  maxLength={2}
+                  value={config.home_country ?? "IN"}
+                  onChange={(e) =>
+                    setConfig((p) => ({ ...p, home_country: e.target.value.toUpperCase() }))
+                  }
+                  className="w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg px-2 py-1.5 text-xs font-[family-name:var(--font-mono)]"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const saved = await invoke<string>("set_home_country_cmd", {
+                      country: config.home_country ?? "IN",
+                    });
+                    setConfig((p) => ({ ...p, home_country: saved }));
+                    setStatusMessage(`Home country saved: ${saved}`);
+                  } catch (err) {
+                    setErrorMessage(String(err));
+                  }
+                }}
+                className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-[family-name:var(--font-mono)]"
+              >
+                Save Country
               </button>
             </div>
             <div className="space-y-2">

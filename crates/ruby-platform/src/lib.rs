@@ -30,7 +30,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINDOW_DISPLAY_AFFINITY,
 };
 
-pub use hook_types::{HotKeyAction, RawKeyEvent, VK_NONAME_VALUE};
+pub use hook_types::{
+    AskRubyHotkeyConfig, HotKeyAction, RawKeyEvent, VK_NONAME_VALUE, VK_SPACE_VALUE,
+};
 pub use hotkey_machine::HotKeyStateMachine;
 pub use keyboard_hook::KeyboardHookHandle;
 

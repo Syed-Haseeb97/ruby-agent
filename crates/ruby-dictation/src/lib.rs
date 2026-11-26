@@ -12,10 +12,119 @@ use ts_rs::TS;
 
 pub use engine::SystemDictationEngine;
 pub use stt_engine::{
-    prepare_whisper_model_download, FallbackSttChain, GeminiSttEngine, OfflineModelInfo,
-    OfflineWhisperSttEngine, SttEngine, WhisperDownloadPlan, WhisperModelSize,
-    WHISPER_BASE_EN_INFO, WHISPER_TINY_EN_INFO,
+    capped_whisper_threads, generate_synthetic_wav_16k_mono, physical_cpu_cores,
+    prepare_whisper_model_download, run_speech_benchmark, FallbackSttChain, GeminiSttEngine,
+    LocalWhisperModel, OfflineModelInfo, OfflineWhisperSttEngine, SpeechBenchEntry,
+    SpeechBenchReport, SpeechEngineMode, SttEngine, WhisperDownloadPlan, WhisperModelSize,
+    LOCAL_WHISPER_IDLE_UNLOAD_SECS, WHISPER_BASE_EN_INFO, WHISPER_TINY_EN_INFO,
 };
+
+pub const DEFAULT_END_OF_SPEECH_SILENCE_MS: u64 = 500;
+pub const TIMING_RING_BUFFER_CAPACITY: usize = 20;
+
+/// Per-stage dictation latency timings (strictly no transcript text).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct StageTimings {
+    pub record_ms: u64,
+    pub vad_ms: u64,
+    pub upload_ms: u64,
+    pub model_ms: u64,
+    pub insert_ms: u64,
+}
+
+/// Thread-safe ring buffer retaining the last N (default 20) dictation `StageTimings`.
+#[derive(Debug)]
+pub struct TimingRingBuffer {
+    capacity: usize,
+    entries: std::sync::Mutex<std::collections::VecDeque<StageTimings>>,
+}
+
+impl Default for TimingRingBuffer {
+    fn default() -> Self {
+        Self::new(TIMING_RING_BUFFER_CAPACITY)
+    }
+}
+
+impl TimingRingBuffer {
+    pub fn new(capacity: usize) -> Self {
+        let cap = capacity.max(1);
+        Self {
+            capacity: cap,
+            entries: std::sync::Mutex::new(std::collections::VecDeque::with_capacity(cap)),
+        }
+    }
+
+    pub fn push(&self, timing: StageTimings) {
+        let mut guard = self.entries.lock().unwrap();
+        if guard.len() >= self.capacity {
+            guard.pop_front();
+        }
+        guard.push_back(timing);
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.lock().unwrap().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.lock().unwrap().is_empty()
+    }
+
+    pub fn snapshot(&self) -> Vec<StageTimings> {
+        self.entries.lock().unwrap().iter().copied().collect()
+    }
+
+    fn percentile(sorted: &[u64], pct: usize) -> u64 {
+        if sorted.is_empty() {
+            return 0;
+        }
+        let idx = ((sorted.len() - 1) * pct) / 100;
+        sorted[idx]
+    }
+
+    fn compute_percentile(&self, pct: usize) -> StageTimings {
+        let snap = self.snapshot();
+        if snap.is_empty() {
+            return StageTimings::default();
+        }
+        let mut rec: Vec<u64> = snap.iter().map(|t| t.record_ms).collect();
+        let mut vad: Vec<u64> = snap.iter().map(|t| t.vad_ms).collect();
+        let mut upl: Vec<u64> = snap.iter().map(|t| t.upload_ms).collect();
+        let mut mdl: Vec<u64> = snap.iter().map(|t| t.model_ms).collect();
+        let mut ins: Vec<u64> = snap.iter().map(|t| t.insert_ms).collect();
+        rec.sort_unstable();
+        vad.sort_unstable();
+        upl.sort_unstable();
+        mdl.sort_unstable();
+        ins.sort_unstable();
+        StageTimings {
+            record_ms: Self::percentile(&rec, pct),
+            vad_ms: Self::percentile(&vad, pct),
+            upload_ms: Self::percentile(&upl, pct),
+            model_ms: Self::percentile(&mdl, pct),
+            insert_ms: Self::percentile(&ins, pct),
+        }
+    }
+
+    /// 50th percentile (median) per stage over the retained runs.
+    pub fn p50_ms(&self) -> StageTimings {
+        self.compute_percentile(50)
+    }
+
+    /// 95th percentile per stage over the retained runs.
+    pub fn p95_ms(&self) -> StageTimings {
+        self.compute_percentile(95)
+    }
+}
+
+static GLOBAL_TIMING_RING_BUFFER: std::sync::OnceLock<TimingRingBuffer> =
+    std::sync::OnceLock::new();
+
+/// Returns the process-wide `TimingRingBuffer` (last 20 dictation runs).
+pub fn global_timing_ring_buffer() -> &'static TimingRingBuffer {
+    GLOBAL_TIMING_RING_BUFFER.get_or_init(TimingRingBuffer::default)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DictationCue {
@@ -34,8 +143,8 @@ pub struct HandsFreeConfig {
 impl Default for HandsFreeConfig {
     fn default() -> Self {
         Self {
-            silence_auto_stop_duration_ms: 3500, // 3.5s of sustained silence auto-stops recording
-            max_recording_duration_ms: 300_000,  // 5 minutes (300s) hard limit
+            silence_auto_stop_duration_ms: DEFAULT_END_OF_SPEECH_SILENCE_MS, // 500ms end-of-speech silence timeout
+            max_recording_duration_ms: 300_000, // 5 minutes (300s) hard limit
             silence_threshold_rms: 300.0,
         }
     }
@@ -349,16 +458,38 @@ mod tests {
         let engine = SystemDictationEngine::new(audio, gemini, desktop, None);
 
         // 1. Normal active speech within limits -> Continue
-        let action = engine.evaluate_hands_free_safety(10_000, 1_000);
+        let action = engine.evaluate_hands_free_safety(10_000, 200);
         assert_eq!(action, HandsFreeAction::Continue);
 
-        // 2. Trailing silence exceeds 3.5s (3500ms) -> AutoStopSilence
-        let action_silence = engine.evaluate_hands_free_safety(10_000, 3_500);
+        // 2. Trailing silence reaches default 500ms -> AutoStopSilence
+        let action_silence = engine.evaluate_hands_free_safety(10_000, 500);
         assert_eq!(action_silence, HandsFreeAction::AutoStopSilence);
 
         // 3. Elapsed recording reaches 5 minutes (300,000ms) -> AutoStopMaxDuration
-        let action_timeout = engine.evaluate_hands_free_safety(300_000, 500);
+        let action_timeout = engine.evaluate_hands_free_safety(300_000, 100);
         assert_eq!(action_timeout, HandsFreeAction::AutoStopMaxDuration);
+    }
+
+    #[test]
+    fn test_timing_ring_buffer_p50_and_p95() {
+        let buf = TimingRingBuffer::new(20);
+        assert!(buf.is_empty());
+
+        // Push 25 runs; only last 20 (6..=25) should be retained
+        for i in 1..=25u64 {
+            buf.push(StageTimings {
+                record_ms: i * 100,
+                vad_ms: i * 2,
+                upload_ms: i * 3,
+                model_ms: i * 10,
+                insert_ms: i,
+            });
+        }
+        assert_eq!(buf.len(), 20);
+        let p50 = buf.p50_ms();
+        let p95 = buf.p95_ms();
+        assert!(p50.model_ms >= 150 && p50.model_ms <= 160);
+        assert!(p95.model_ms >= 240 && p95.model_ms <= 250);
     }
 
     /// ENGINE-LEVEL TEST:

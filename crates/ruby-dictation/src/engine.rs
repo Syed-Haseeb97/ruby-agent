@@ -11,8 +11,8 @@ use ruby_platform::DesktopController;
 use ruby_voice::{encode_wav_16k_mono, trim_silence_vad, AudioSource};
 
 use crate::{
-    DictationCue, DictationError, DictationLatencyBudget, DictationState, HandsFreeAction,
-    HandsFreeConfig,
+    global_timing_ring_buffer, DictationCue, DictationError, DictationLatencyBudget,
+    DictationState, HandsFreeAction, HandsFreeConfig, StageTimings, TimingRingBuffer,
 };
 
 pub struct SystemDictationEngine {
@@ -25,6 +25,8 @@ pub struct SystemDictationEngine {
     on_state_change: Option<Arc<dyn Fn(DictationState) + Send + Sync>>,
     on_cue: Option<Arc<dyn Fn(DictationCue) + Send + Sync>>,
     hands_free_config: HandsFreeConfig,
+    recording_started_at: Arc<Mutex<Option<Instant>>>,
+    timing_buffer: Arc<TimingRingBuffer>,
 }
 
 impl SystemDictationEngine {
@@ -62,7 +64,13 @@ impl SystemDictationEngine {
             on_state_change,
             on_cue,
             hands_free_config,
+            recording_started_at: Arc::new(Mutex::new(None)),
+            timing_buffer: Arc::new(TimingRingBuffer::default()),
         }
+    }
+
+    pub fn timing_buffer(&self) -> &TimingRingBuffer {
+        &self.timing_buffer
     }
 
     fn emit_cue(&self, cue: DictationCue) {
@@ -112,6 +120,10 @@ impl SystemDictationEngine {
     /// Starts pre-roll audio buffering immediately on Ctrl+Win key-down.
     /// Dictation state remains Idle so no UI change or recording cue occurs until committed.
     pub async fn start_pre_roll(&self) -> Result<(), DictationError> {
+        {
+            let mut started = self.recording_started_at.lock().await;
+            *started = Some(Instant::now());
+        }
         let mut audio = self.audio_source.lock().await;
         audio
             .start_recording()
@@ -174,6 +186,13 @@ impl SystemDictationEngine {
         paste_into_target: bool,
     ) -> Result<(DictationLatencyBudget, String), DictationError> {
         let t_total_start = Instant::now();
+        let record_ms = {
+            let mut started = self.recording_started_at.lock().await;
+            started
+                .take()
+                .map(|t| t.elapsed().as_millis() as u64)
+                .unwrap_or(0)
+        };
 
         // 1. Stop audio capture
         let raw_samples = {
@@ -273,6 +292,16 @@ impl SystemDictationEngine {
             insertion_millis,
             total_millis,
         };
+
+        let stage_timings = StageTimings {
+            record_ms,
+            vad_ms: vad_millis,
+            upload_ms: encode_millis,
+            model_ms: network_model_millis,
+            insert_ms: insertion_millis,
+        };
+        self.timing_buffer.push(stage_timings);
+        global_timing_ring_buffer().push(stage_timings);
 
         info!(
             vad_ms = budget.vad_millis,
@@ -391,6 +420,11 @@ impl SystemDictationEngine {
             }
             ruby_platform::HotKeyAction::KillSwitchTriggered => {
                 self.cancel().await;
+            }
+            ruby_platform::HotKeyAction::AskRubyHoldStart
+            | ruby_platform::HotKeyAction::AskRubyHoldCommit
+            | ruby_platform::HotKeyAction::AskRubyHoldCancel => {
+                // Handled by VoiceLive / Ask Ruby coordinator, not SystemDictationEngine
             }
         }
         Ok(())

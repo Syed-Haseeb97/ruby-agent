@@ -1,7 +1,7 @@
 //! Deterministic state machine for Wispr Flow-style hold-to-talk,
 //! pre-roll buffering, double-tap hands-free toggle, Esc cancellation, third-key abort, and kill switch.
 
-use crate::hook_types::{HotKeyAction, RawKeyEvent};
+use crate::hook_types::{AskRubyHotkeyConfig, HotKeyAction, RawKeyEvent};
 
 pub const MIN_HOLD_DURATION_MS: u64 = 250;
 pub const DOUBLE_TAP_MAX_INTERVAL_MS: u64 = 350;
@@ -39,6 +39,9 @@ enum State {
         first_tap_at: u64,
     },
     HandsFree,
+    AskRubyHolding {
+        trigger_vk: u16,
+    },
 }
 
 pub struct HotKeyStateMachine {
@@ -49,6 +52,7 @@ pub struct HotKeyStateMachine {
     pub shift_down: bool,
     min_hold_ms: u64,
     double_tap_interval_ms: u64,
+    ask_ruby_config: AskRubyHotkeyConfig,
 }
 
 impl Default for HotKeyStateMachine {
@@ -67,7 +71,47 @@ impl HotKeyStateMachine {
             shift_down: false,
             min_hold_ms,
             double_tap_interval_ms,
+            ask_ruby_config: AskRubyHotkeyConfig::default(),
         }
+    }
+
+    pub fn with_ask_ruby_config(
+        min_hold_ms: u64,
+        double_tap_interval_ms: u64,
+        ask_ruby_config: AskRubyHotkeyConfig,
+    ) -> Result<Self, &'static str> {
+        if ask_ruby_config.collides_with_dictation() {
+            return Err("Ask Ruby hotkey configuration collides with Ctrl+Win dictation chord");
+        }
+        Ok(Self {
+            state: State::Idle,
+            ctrl_down: false,
+            win_down: false,
+            alt_down: false,
+            shift_down: false,
+            min_hold_ms,
+            double_tap_interval_ms,
+            ask_ruby_config,
+        })
+    }
+
+    pub fn set_ask_ruby_config(
+        &mut self,
+        ask_ruby_config: AskRubyHotkeyConfig,
+    ) -> Result<(), &'static str> {
+        if ask_ruby_config.collides_with_dictation() {
+            return Err("Ask Ruby hotkey configuration collides with Ctrl+Win dictation chord");
+        }
+        self.ask_ruby_config = ask_ruby_config;
+        Ok(())
+    }
+
+    pub fn ask_ruby_config(&self) -> AskRubyHotkeyConfig {
+        self.ask_ruby_config
+    }
+
+    pub fn is_ask_ruby_holding(&self) -> bool {
+        matches!(self.state, State::AskRubyHolding { .. })
     }
 
     pub fn is_hands_free(&self) -> bool {
@@ -99,14 +143,18 @@ impl HotKeyStateMachine {
             return actions;
         }
 
-        // 2. Escape: Cancels any active hold or hands-free session
-        if event.is_esc()
-            && !event.is_up
-            && matches!(self.state, State::Holding { .. } | State::HandsFree)
-        {
-            self.state = State::Idle;
-            actions.push(HotKeyAction::Cancelled);
-            return actions;
+        // 2. Escape: Cancels any active hold, hands-free, or Ask Ruby session
+        if event.is_esc() && !event.is_up {
+            if matches!(self.state, State::AskRubyHolding { .. }) {
+                self.state = State::Idle;
+                actions.push(HotKeyAction::AskRubyHoldCancel);
+                return actions;
+            }
+            if matches!(self.state, State::Holding { .. } | State::HandsFree) {
+                self.state = State::Idle;
+                actions.push(HotKeyAction::Cancelled);
+                return actions;
+            }
         }
 
         // 3. Update modifier states
@@ -121,6 +169,50 @@ impl HotKeyStateMachine {
             self.alt_down = !event.is_up;
         } else if event.is_shift() {
             self.shift_down = !event.is_up;
+        }
+
+        // 3b. Ask Ruby hold-to-talk state transitions (default Ctrl+Shift+Space)
+        if let State::AskRubyHolding { trigger_vk } = self.state {
+            let modifiers_still_held = self.ask_ruby_config.modifiers_held(
+                self.ctrl_down,
+                self.shift_down,
+                self.alt_down,
+                self.win_down,
+            );
+            if !modifiers_still_held || (event.vk_code == trigger_vk && event.is_up) {
+                self.state = State::Idle;
+                actions.push(HotKeyAction::AskRubyHoldCommit);
+                return actions;
+            }
+            if !event.is_ctrl()
+                && !event.is_win()
+                && !event.is_alt()
+                && !event.is_shift()
+                && !event.is_up
+                && event.vk_code != trigger_vk
+            {
+                self.state = State::Idle;
+                actions.push(HotKeyAction::AskRubyHoldCancel);
+                return actions;
+            }
+            return actions;
+        }
+
+        if matches!(self.state, State::Idle | State::TapPending { .. })
+            && !event.is_up
+            && self.ask_ruby_config.matches(
+                self.ctrl_down,
+                self.shift_down,
+                self.alt_down,
+                self.win_down,
+                event.vk_code,
+            )
+        {
+            self.state = State::AskRubyHolding {
+                trigger_vk: event.vk_code,
+            };
+            actions.push(HotKeyAction::AskRubyHoldStart);
+            return actions;
         }
 
         let both_now = self.ctrl_down && self.win_down;
@@ -418,5 +510,77 @@ mod tests {
 
         let a = machine.feed_key(key(VK_KEY_R_VALUE, false, 50), 50);
         assert_eq!(a, vec![HotKeyAction::KillSwitchTriggered]);
+    }
+
+    #[test]
+    fn test_ask_ruby_ctrl_shift_space_does_not_collide_with_ctrl_win() {
+        let mut machine = HotKeyStateMachine::default();
+
+        // Press Ctrl+Shift+Space -> emits AskRubyHoldStart, never dictation PreRollStarted
+        assert!(machine
+            .feed_key(key(VK_LCONTROL_VALUE, false, 0), 0)
+            .is_empty());
+        assert!(machine
+            .feed_key(key(VK_LSHIFT_VALUE, false, 10), 10)
+            .is_empty());
+        assert!(!should_inject_dummy_suppression(
+            key(VK_SPACE_VALUE, false, 20),
+            machine.ctrl_down,
+            machine.win_down
+        ));
+        let start = machine.feed_key(key(VK_SPACE_VALUE, false, 20), 20);
+        assert_eq!(start, vec![HotKeyAction::AskRubyHoldStart]);
+        assert!(machine.is_ask_ruby_holding());
+        assert!(!machine.is_holding());
+
+        // Release Space -> emits AskRubyHoldCommit
+        let commit = machine.feed_key(key(VK_SPACE_VALUE, true, 400), 400);
+        assert_eq!(commit, vec![HotKeyAction::AskRubyHoldCommit]);
+        assert!(!machine.is_ask_ruby_holding());
+
+        // Release modifiers
+        machine.feed_key(key(VK_LSHIFT_VALUE, true, 410), 410);
+        machine.feed_key(key(VK_LCONTROL_VALUE, true, 420), 420);
+
+        // Now press Ctrl+Win -> emits PreRollStarted (dictation), never AskRubyHoldStart
+        machine.feed_key(key(VK_LCONTROL_VALUE, false, 500), 500);
+        let dict = machine.feed_key(key(VK_LWIN_VALUE, false, 510), 510);
+        assert_eq!(dict, vec![HotKeyAction::PreRollStarted]);
+        assert!(!machine.is_ask_ruby_holding());
+    }
+
+    #[test]
+    fn test_ask_ruby_escape_cancels_and_config_collision_rejected() {
+        let mut machine = HotKeyStateMachine::default();
+        machine.feed_key(key(VK_LCONTROL_VALUE, false, 0), 0);
+        machine.feed_key(key(VK_LSHIFT_VALUE, false, 10), 10);
+        let start = machine.feed_key(key(VK_SPACE_VALUE, false, 20), 20);
+        assert_eq!(start, vec![HotKeyAction::AskRubyHoldStart]);
+
+        let cancel = machine.feed_key(key(VK_ESCAPE_VALUE, false, 100), 100);
+        assert_eq!(cancel, vec![HotKeyAction::AskRubyHoldCancel]);
+        assert!(!machine.is_ask_ruby_holding());
+
+        // Collision check: Ctrl+Win without Shift/Alt is rejected
+        let colliding = AskRubyHotkeyConfig {
+            ctrl: true,
+            shift: false,
+            alt: false,
+            win: true,
+            key_vk: VK_SPACE_VALUE,
+        };
+        assert!(colliding.collides_with_dictation());
+        assert!(HotKeyStateMachine::with_ask_ruby_config(250, 350, colliding).is_err());
+
+        // Custom non-colliding config (e.g. Ctrl+Alt+Space) works
+        let custom = AskRubyHotkeyConfig {
+            ctrl: true,
+            shift: false,
+            alt: true,
+            win: false,
+            key_vk: VK_SPACE_VALUE,
+        };
+        assert!(!custom.collides_with_dictation());
+        assert!(machine.set_ask_ruby_config(custom).is_ok());
     }
 }

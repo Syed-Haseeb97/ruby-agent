@@ -3333,6 +3333,7 @@ dependencies = [
  "rodio",
  "ruby-actions",
  "ruby-config",
+ "ruby-dictation",
  "ruby-gemini",
  "ruby-mcp",
  "ruby-memory",
@@ -3388,6 +3389,7 @@ name = "ruby-dictation"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "ruby-gemini",
  "ruby-platform",
  "ruby-policy",

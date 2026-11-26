@@ -4161,6 +4161,34 @@ pub struct AppConfigPayload {
     pub log_level: String,
     #[serde(default = "default_orb_perf")]
     pub orb_performance_mode: String,
+    #[serde(default = "default_ask_ruby_hotkey")]
+    pub ask_ruby_hotkey: String,
+    #[serde(default = "default_speech_engine_mode")]
+    pub speech_engine_mode: String,
+    #[serde(default = "default_local_whisper_model")]
+    pub local_whisper_model: String,
+    #[serde(default = "default_end_of_speech_silence_ms")]
+    pub end_of_speech_silence_ms: u64,
+    #[serde(default = "default_true")]
+    pub direct_audio_ask_ruby: bool,
+    #[serde(default = "default_home_country")]
+    pub home_country: String,
+}
+
+fn default_ask_ruby_hotkey() -> String {
+    "Ctrl+Shift+Space".to_string()
+}
+fn default_speech_engine_mode() -> String {
+    "Auto".to_string()
+}
+fn default_local_whisper_model() -> String {
+    "tiny.en".to_string()
+}
+fn default_end_of_speech_silence_ms() -> u64 {
+    500
+}
+fn default_home_country() -> String {
+    "IN".to_string()
 }
 
 fn default_whisper_size() -> String {
@@ -4231,6 +4259,12 @@ impl Default for AppConfigPayload {
             whisper_model_size: default_whisper_size(),
             log_level: default_log_level(),
             orb_performance_mode: default_orb_perf(),
+            ask_ruby_hotkey: default_ask_ruby_hotkey(),
+            speech_engine_mode: default_speech_engine_mode(),
+            local_whisper_model: default_local_whisper_model(),
+            end_of_speech_silence_ms: default_end_of_speech_silence_ms(),
+            direct_audio_ask_ruby: true,
+            home_country: default_home_country(),
         }
     }
 }
@@ -4253,6 +4287,28 @@ pub async fn run_doctor(
     opt_in_network: Option<bool>,
 ) -> Result<ruby_core::doctor::DoctorReport, String> {
     Ok(ruby_core::doctor::RubyDoctor::run_diagnostics(opt_in_network.unwrap_or(false)).await)
+}
+
+#[tauri::command]
+pub fn set_home_country_cmd(state: State<'_, AppState>, country: String) -> Result<String, String> {
+    let trimmed = country.trim().to_ascii_uppercase();
+    if trimmed.is_empty() {
+        return Err("Home country code cannot be empty".to_string());
+    }
+    state
+        .api_skill_executor
+        .set_home_country(&trimmed)
+        .map_err(|e| e.to_string())?;
+    Ok(trimmed)
+}
+
+#[tauri::command]
+pub async fn benchmark_speech_engines_cmd() -> Result<serde_json::Value, String> {
+    let out_path = std::path::PathBuf::from("docs/evidence/stt_bench.json");
+    let report = ruby_dictation::run_speech_benchmark(Some(&out_path), None)
+        .await
+        .map_err(|e| e.to_string())?;
+    serde_json::to_value(&report).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -5473,5 +5529,38 @@ mod voice_live_tests {
         let (_parsed, diffs) = validate_and_diff_settings_import(&json, &cur_app, &cur_w).unwrap();
         assert_eq!(diffs.len(), 1);
         assert_eq!(diffs[0].field, "app.persona_mode");
+    }
+
+    #[test]
+    fn test_no_mock_or_null_voice_types_in_desktop_wiring() {
+        let lib_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join("lib.rs");
+        let content = std::fs::read_to_string(&lib_path).unwrap();
+        let mut violations = Vec::new();
+        for (idx, line) in content.lines().enumerate() {
+            if line.contains("#[cfg(test)]") || line.contains("mod tests") {
+                break;
+            }
+            let trimmed = line.trim();
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            for forbidden in [
+                "NullAudioOutput",
+                "MockToolDispatcher",
+                "MockLlmClient",
+                "MockChatClient",
+                "MockDictationClient",
+            ] {
+                if trimmed.contains(forbidden) {
+                    violations.push(format!("{}:{} ({forbidden})", lib_path.display(), idx + 1));
+                }
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "Found Mock*/Null* voice/client types in non-test desktop wiring: {violations:?}"
+        );
     }
 }

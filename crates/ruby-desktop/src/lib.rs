@@ -485,11 +485,22 @@ pub fn run() {
     let computer_use_audit = Arc::new(Mutex::new(Vec::new()));
     let computer_use_active_goal = Arc::new(Mutex::new(None));
 
-    // M5: Voice Live manager — uses NullAudioOutput and MockToolDispatcher at startup;
-    // real audio output and policy-gated dispatcher are wired in the Tauri setup below.
+    let api_skill_executor = Arc::new(
+        ruby_core::api_skills::ApiSkillExecutor::new(
+            ruby_core::api_skills::ApiSkillRegistry::load_default(),
+            Arc::new(ruby_core::api_skills::ReqwestApiTransport),
+        )
+        .with_home_city_store(ruby_core::api_skills::HomeCityStore::default_store())
+        .with_home_country_store(ruby_core::api_skills::HomeCountryStore::default_store()),
+    );
+
+    // M5: Voice Live manager wired with real RodioAudioOutput and RealToolDispatcher.
     let voice_live_manager = Arc::new(ruby_core::voice_live::VoiceLiveManager::new(
-        Arc::new(ruby_core::voice_live::NullAudioOutput),
-        Arc::new(ruby_core::voice_live::MockToolDispatcher::default()),
+        Arc::new(ruby_core::voice_live::RodioAudioOutput::new(24_000)),
+        Arc::new(ruby_core::voice_live::RealToolDispatcher::new(
+            Some(Arc::clone(&tool_manager)),
+            Some(Arc::clone(&api_skill_executor)),
+        )),
         None, // orb callback wired after app handle available
     ));
 
@@ -598,13 +609,7 @@ pub fn run() {
         last_memory_id: Arc::new(Mutex::new(None)),
         memory_settings: Arc::new(Mutex::new(commands::load_memory_settings_from_disk())),
         pending_memory_deletes: Arc::new(Mutex::new(std::collections::HashMap::new())),
-        api_skill_executor: Arc::new(
-            ruby_core::api_skills::ApiSkillExecutor::new(
-                ruby_core::api_skills::ApiSkillRegistry::load_default(),
-                Arc::new(ruby_core::api_skills::ReqwestApiTransport),
-            )
-            .with_home_city_store(ruby_core::api_skills::HomeCityStore::default_store()),
-        ),
+        api_skill_executor: Arc::clone(&api_skill_executor),
         disabled_api_skills: Arc::new(Mutex::new(std::collections::HashSet::new())),
     });
 
@@ -731,7 +736,9 @@ pub fn run() {
         commands::toggle_api_skill_cmd,
         commands::test_api_skill_cmd,
         commands::set_api_skill_key_cmd,
-        commands::set_home_city_cmd
+        commands::set_home_city_cmd,
+        commands::set_home_country_cmd,
+        commands::benchmark_speech_engines_cmd
     ]);
 
     #[cfg(not(feature = "test-capture"))]
@@ -856,7 +863,9 @@ pub fn run() {
         commands::toggle_api_skill_cmd,
         commands::test_api_skill_cmd,
         commands::set_api_skill_key_cmd,
-        commands::set_home_city_cmd
+        commands::set_home_city_cmd,
+        commands::set_home_country_cmd,
+        commands::benchmark_speech_engines_cmd
     ]);
 
     let remote_adapter_bg = Arc::clone(&remote_adapter);
@@ -1165,13 +1174,50 @@ pub fn run() {
                         while let Ok(action) = hook_handle.receiver().recv() {
                             match action {
                                 HotKeyAction::PreRollStarted => {
+                                    let _ = app_handle.emit("orb_notice", "Dictating");
                                     let _ = dictation_engine.start_pre_roll().await;
                                 }
                                 HotKeyAction::PreRollDiscarded => {
                                     let _ = dictation_engine.discard_pre_roll().await;
                                 }
                                 HotKeyAction::HoldStarted => {
+                                    let _ = app_handle.emit("orb_notice", "Dictating");
                                     let _ = dictation_engine.commit_pre_roll().await;
+                                }
+                                HotKeyAction::AskRubyHoldStart => {
+                                    let _ = app_handle.emit("orb_notice", "Asking Ruby");
+                                    let _ = app_handle.emit("console_notice", "Asking Ruby...");
+                                    let _ = dictation_engine.start_recording().await;
+                                }
+                                HotKeyAction::AskRubyHoldCommit => {
+                                    let _ = app_handle.emit("orb_notice", "Asking Ruby");
+                                    match dictation_engine.finish_and_route(None, false).await {
+                                        Ok((_budget, transcript)) => {
+                                            if !transcript.trim().is_empty() {
+                                                let _ = app_handle.emit(
+                                                    "dictation_chat_message",
+                                                    serde_json::json!({
+                                                        "text": transcript,
+                                                        "mode": "ask_ruby"
+                                                    }),
+                                                );
+                                                let _ = app_handle.emit(
+                                                    "console_notice",
+                                                    "Asking Ruby: Dictation -> sent to Ruby chat",
+                                                );
+                                            }
+                                        }
+                                        Err(e) => {
+                                            let msg = format!("Ask Ruby error: {e}");
+                                            let _ = app_handle.emit(
+                                                "dictation_error",
+                                                serde_json::json!({ "message": msg }),
+                                            );
+                                        }
+                                    }
+                                }
+                                HotKeyAction::AskRubyHoldCancel => {
+                                    dictation_engine.cancel().await;
                                 }
                                 HotKeyAction::HoldReleased { .. } => {
                                     handle_dictation_finish(

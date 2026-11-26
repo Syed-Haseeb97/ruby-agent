@@ -47,10 +47,146 @@ impl From<LiveError> for VoiceLiveError {
 
 #[async_trait]
 pub trait PcmAudioOutput: Send + Sync {
-    /// Play 24kHz 16-bit LE mono PCM bytes.
+    /// Play 16kHz or 24kHz 16-bit LE mono PCM bytes.
     async fn play_pcm(&self, pcm: &[u8]) -> Result<(), VoiceLiveError>;
     /// Interrupt any in-progress playback.
     fn interrupt(&self);
+}
+
+/// Alias trait matching VoiceAudioOutput naming for real audio output implementations.
+pub trait VoiceAudioOutput: PcmAudioOutput {}
+impl<T: PcmAudioOutput + ?Sized> VoiceAudioOutput for T {}
+
+/// Real audio output backed by `rodio::OutputStream` and `rodio::Sink`.
+/// Supports 16kHz and 24kHz 16-bit signed LE mono PCM with immediate `interrupt()`.
+pub struct RodioAudioOutput {
+    sample_rate: u32,
+    sink: Arc<Mutex<Option<Arc<rodio::Sink>>>>,
+    cmd_tx: std::sync::mpsc::Sender<RodioAudioCmd>,
+    device_error: Arc<Mutex<Option<String>>>,
+}
+
+enum RodioAudioCmd {
+    Play { samples: Vec<i16>, sample_rate: u32 },
+    Interrupt,
+}
+
+impl Default for RodioAudioOutput {
+    fn default() -> Self {
+        Self::new(24_000)
+    }
+}
+
+impl RodioAudioOutput {
+    /// Creates a new `RodioAudioOutput` with the given PCM sample rate (e.g. `16_000` or `24_000`).
+    pub fn new(sample_rate: u32) -> Self {
+        let rate = if sample_rate == 0 {
+            24_000
+        } else {
+            sample_rate
+        };
+        let sink_slot: Arc<Mutex<Option<Arc<rodio::Sink>>>> = Arc::new(Mutex::new(None));
+        let sink_clone = Arc::clone(&sink_slot);
+        let device_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let err_clone = Arc::clone(&device_error);
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<RodioAudioCmd>();
+
+        std::thread::Builder::new()
+            .name("ruby-voice-live-rodio".to_string())
+            .spawn(move || {
+                let (_stream, stream_handle) = match rodio::OutputStream::try_default() {
+                    Ok(pair) => pair,
+                    Err(e) => {
+                        *err_clone.lock().unwrap() =
+                            Some(format!("OutputStream::try_default failed: {e}"));
+                        // Drain channel so senders don't fail unexpectedly
+                        while cmd_rx.recv().is_ok() {}
+                        return;
+                    }
+                };
+
+                let mut active_sink = match rodio::Sink::try_new(&stream_handle) {
+                    Ok(s) => Arc::new(s),
+                    Err(e) => {
+                        *err_clone.lock().unwrap() = Some(format!("Sink::try_new failed: {e}"));
+                        while cmd_rx.recv().is_ok() {}
+                        return;
+                    }
+                };
+                *sink_clone.lock().unwrap() = Some(Arc::clone(&active_sink));
+
+                while let Ok(cmd) = cmd_rx.recv() {
+                    match cmd {
+                        RodioAudioCmd::Play {
+                            samples,
+                            sample_rate,
+                        } => {
+                            let source = rodio::buffer::SamplesBuffer::new(1, sample_rate, samples);
+                            active_sink.append(source);
+                            active_sink.play();
+                        }
+                        RodioAudioCmd::Interrupt => {
+                            active_sink.stop();
+                            if let Ok(fresh) = rodio::Sink::try_new(&stream_handle) {
+                                active_sink = Arc::new(fresh);
+                                *sink_clone.lock().unwrap() = Some(Arc::clone(&active_sink));
+                            }
+                        }
+                    }
+                }
+            })
+            .ok();
+
+        Self {
+            sample_rate: rate,
+            sink: sink_slot,
+            cmd_tx,
+            device_error,
+        }
+    }
+
+    pub fn with_16khz() -> Self {
+        Self::new(16_000)
+    }
+
+    pub fn with_24khz() -> Self {
+        Self::new(24_000)
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+}
+
+#[async_trait]
+impl PcmAudioOutput for RodioAudioOutput {
+    async fn play_pcm(&self, pcm: &[u8]) -> Result<(), VoiceLiveError> {
+        if let Some(ref err) = *self.device_error.lock().unwrap() {
+            return Err(VoiceLiveError::AudioOutput(err.clone()));
+        }
+        if pcm.is_empty() {
+            return Ok(());
+        }
+        let samples: Vec<i16> = pcm
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| i16::from_le_bytes(pair))
+            .collect();
+        self.cmd_tx
+            .send(RodioAudioCmd::Play {
+                samples,
+                sample_rate: self.sample_rate,
+            })
+            .map_err(|e| VoiceLiveError::AudioOutput(format!("Audio thread closed: {e}")))
+    }
+
+    fn interrupt(&self) {
+        if let Some(ref sink) = *self.sink.lock().unwrap() {
+            sink.stop();
+        }
+        let _ = self.cmd_tx.send(RodioAudioCmd::Interrupt);
+    }
 }
 
 /// No-op implementation for tests.
@@ -207,6 +343,141 @@ impl LiveToolDispatcher for PolicyGatedLiveToolDispatcher {
                 name
             ))),
         }
+    }
+}
+
+// ─── Real Tool Dispatcher (PolicyGatedToolManager + ApiSkillExecutor) ────────
+
+/// Production tool dispatcher routing Live API tool calls through `PolicyGatedToolManager`
+/// and/or `ApiSkillExecutor` (never `MockToolDispatcher`).
+pub struct RealToolDispatcher {
+    tool_manager: Option<Arc<ruby_mcp::PolicyGatedToolManager>>,
+    api_skill_executor: Option<Arc<crate::api_skills::ApiSkillExecutor>>,
+}
+
+impl RealToolDispatcher {
+    pub fn new(
+        tool_manager: Option<Arc<ruby_mcp::PolicyGatedToolManager>>,
+        api_skill_executor: Option<Arc<crate::api_skills::ApiSkillExecutor>>,
+    ) -> Self {
+        Self {
+            tool_manager,
+            api_skill_executor,
+        }
+    }
+
+    pub fn with_tool_manager(tool_manager: Arc<ruby_mcp::PolicyGatedToolManager>) -> Self {
+        Self::new(Some(tool_manager), None)
+    }
+
+    pub fn with_api_skills(api_skill_executor: Arc<crate::api_skills::ApiSkillExecutor>) -> Self {
+        Self::new(None, Some(api_skill_executor))
+    }
+
+    fn split_server_tool(name: &str, args: &serde_json::Value) -> (String, String) {
+        if let Some((srv, tool)) = name.split_once("::") {
+            return (srv.to_string(), tool.to_string());
+        }
+        if let Some((srv, tool)) = name.split_once('.') {
+            return (srv.to_string(), tool.to_string());
+        }
+        let server = args
+            .get("server")
+            .and_then(|v| v.as_str())
+            .unwrap_or("actions");
+        (server.to_string(), name.to_string())
+    }
+}
+
+#[async_trait]
+impl LiveToolDispatcher for RealToolDispatcher {
+    async fn dispatch(
+        &self,
+        name: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, VoiceLiveError> {
+        // 1. Route declarative API skills when matching skill_id or explicit api_skill query
+        if let Some(ref api_exec) = self.api_skill_executor {
+            let direct_skill_id = name.strip_prefix("api_skill:").unwrap_or(name);
+            if api_exec.registry().get(direct_skill_id).is_some() {
+                let mut params = std::collections::HashMap::new();
+                if let Some(obj) = args.as_object() {
+                    for (k, v) in obj {
+                        if let Some(s) = v.as_str() {
+                            params.insert(k.clone(), s.to_string());
+                        } else {
+                            params.insert(k.clone(), v.to_string());
+                        }
+                    }
+                }
+                let call = crate::api_skills::RoutedSkillCall {
+                    skill_id: direct_skill_id.to_string(),
+                    endpoint_name: args
+                        .get("endpoint")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                    params,
+                    location_query: args
+                        .get("location")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string),
+                    matched_trigger: name.to_string(),
+                };
+                let resp = api_exec
+                    .execute_routed(&call)
+                    .await
+                    .map_err(|e| VoiceLiveError::Tool(e.to_string()))?;
+                return Ok(serde_json::json!({
+                    "status": "success",
+                    "skill_id": resp.skill_id,
+                    "summary": resp.spoken_summary,
+                    "data": resp.wrapped_data,
+                }));
+            }
+
+            if name == "api_skill" {
+                if let Some(query) = args.get("query").and_then(|v| v.as_str()) {
+                    if let Some(resp) = api_exec
+                        .handle_query(query)
+                        .await
+                        .map_err(|e| VoiceLiveError::Tool(e.to_string()))?
+                    {
+                        return Ok(serde_json::json!({
+                            "status": "success",
+                            "skill_id": resp.skill_id,
+                            "summary": resp.spoken_summary,
+                            "data": resp.wrapped_data,
+                        }));
+                    }
+                }
+            }
+        }
+
+        // 2. Route through PolicyGatedToolManager
+        if let Some(ref mgr) = self.tool_manager {
+            let (server, tool_name) = Self::split_server_tool(name, &args);
+            return match mgr.execute_tool(&server, &tool_name, args).await {
+                Ok(output) => Ok(serde_json::json!({
+                    "status": "success",
+                    "output": output,
+                })),
+                Err(ruby_mcp::McpError::RequiresConfirmation {
+                    tool_name,
+                    description,
+                    ..
+                }) => Ok(serde_json::json!({
+                    "status": "requires_confirmation",
+                    "tool": tool_name,
+                    "message": description,
+                })),
+                Err(e) => Err(VoiceLiveError::Tool(e.to_string())),
+            };
+        }
+
+        Err(VoiceLiveError::Tool(format!(
+            "No real tool manager or API skill executor configured for tool '{}'",
+            name
+        )))
     }
 }
 
@@ -1098,5 +1369,41 @@ mod tests {
             dispatch_esc_key(false, false, false),
             EscHandlingOutcome::PassThrough
         );
+    }
+
+    #[test]
+    fn test_rodio_audio_output_creation_and_interrupt_safe() {
+        let out_24k = RodioAudioOutput::with_24khz();
+        assert_eq!(out_24k.sample_rate(), 24_000);
+        out_24k.interrupt();
+
+        let out_16k = RodioAudioOutput::with_16khz();
+        assert_eq!(out_16k.sample_rate(), 16_000);
+        out_16k.interrupt();
+    }
+
+    #[tokio::test]
+    async fn test_real_tool_dispatcher_enforces_policy_and_routes() {
+        let policy = Arc::new(ruby_policy::DefaultToolSecurityPolicy::default());
+        let playwright = Arc::new(ruby_mcp::PlaywrightSidecarManager::new(
+            ruby_mcp::McpRegistry::default_playwright_config(),
+        ));
+        let mgr = Arc::new(ruby_mcp::PolicyGatedToolManager::new(policy, playwright));
+        let dispatcher = RealToolDispatcher::with_tool_manager(mgr);
+
+        // Unknown tool must be denied by default-deny policy
+        let err = dispatcher
+            .dispatch("unknown_server::dangerous_op", serde_json::json!({}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, VoiceLiveError::Tool(_)));
+
+        // Unconfigured dispatcher returns explicit Tool error
+        let empty = RealToolDispatcher::new(None, None);
+        let err2 = empty
+            .dispatch("any_tool", serde_json::json!({}))
+            .await
+            .unwrap_err();
+        assert!(matches!(err2, VoiceLiveError::Tool(_)));
     }
 }

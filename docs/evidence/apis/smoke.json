@@ -1,9 +1,10 @@
 ﻿{
-    "timestamp_utc":  "2026-11-26T08:13:51.0500705Z",
-    "total":  12,
-    "ok":  12,
+    "timestamp_utc":  "2026-11-26T09:43:13.7214231Z",
+    "total":  13,
+    "ok":  11,
     "dead":  0,
-    "unverified":  0,
+    "unverified":  1,
+    "no_data":  1,
     "overall":  "OK",
     "results":  [
                     {
@@ -12,7 +13,7 @@
                         "smoke_url":  "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin\u0026vs_currencies=usd,inr",
                         "status":  "ok",
                         "http_status":  200,
-                        "latency_ms":  610,
+                        "latency_ms":  616,
                         "content_type":  "application/json; charset=utf-8"
                     },
                     {
@@ -21,7 +22,7 @@
                         "smoke_url":  "https://api.frankfurter.app/latest?amount=100\u0026from=USD\u0026to=INR",
                         "status":  "ok",
                         "http_status":  200,
-                        "latency_ms":  592,
+                        "latency_ms":  685,
                         "content_type":  "application/json; charset=utf-8"
                     },
                     {
@@ -30,7 +31,7 @@
                         "smoke_url":  "https://api.dictionaryapi.dev/api/v2/entries/en/serendipity",
                         "status":  "ok",
                         "http_status":  200,
-                        "latency_ms":  379,
+                        "latency_ms":  144,
                         "content_type":  "application/json; charset=utf-8"
                     },
                     {
@@ -39,7 +40,7 @@
                         "smoke_url":  "https://v2.jokeapi.dev/joke/Any?safe-mode",
                         "status":  "ok",
                         "http_status":  200,
-                        "latency_ms":  316,
+                        "latency_ms":  730,
                         "content_type":  "application/json; charset=UTF-8"
                     },
                     {
@@ -48,7 +49,7 @@
                         "smoke_url":  "https://date.nager.at/api/v3/PublicHolidays/2026/US",
                         "status":  "ok",
                         "http_status":  200,
-                        "latency_ms":  187,
+                        "latency_ms":  139,
                         "content_type":  "application/json; charset=utf-8"
                     },
                     {
@@ -57,17 +58,17 @@
                         "smoke_url":  "https://api.nasa.gov/planetary/apod?api_key=DEMO_KEY",
                         "status":  "ok",
                         "http_status":  200,
-                        "latency_ms":  993,
+                        "latency_ms":  1622,
                         "content_type":  "application/json"
                     },
                     {
                         "id":  "open_library",
                         "file":  "open_library.toml",
                         "smoke_url":  "https://openlibrary.org/search.json?q=wings+of+fire\u0026limit=1",
-                        "status":  "ok",
-                        "http_status":  200,
-                        "latency_ms":  1091,
-                        "content_type":  "application/json"
+                        "status":  "UNVERIFIED",
+                        "http_status":  null,
+                        "latency_ms":  8066,
+                        "error":  "The operation has timed out."
                     },
                     {
                         "id":  "open_meteo",
@@ -75,7 +76,7 @@
                         "smoke_url":  "https://api.open-meteo.com/v1/forecast?latitude=13.0827\u0026longitude=80.2707\u0026current_weather=true",
                         "status":  "ok",
                         "http_status":  200,
-                        "latency_ms":  557,
+                        "latency_ms":  642,
                         "content_type":  "application/json; charset=utf-8"
                     },
                     {
@@ -84,7 +85,7 @@
                         "smoke_url":  "https://opentdb.com/api.php?amount=1\u0026type=multiple",
                         "status":  "ok",
                         "http_status":  200,
-                        "latency_ms":  2935,
+                        "latency_ms":  1048,
                         "content_type":  "application/json"
                     },
                     {
@@ -93,7 +94,7 @@
                         "smoke_url":  "https://restcountries.com/v3.1/name/india?fields=name,capital,population,region",
                         "status":  "ok",
                         "http_status":  200,
-                        "latency_ms":  656,
+                        "latency_ms":  323,
                         "content_type":  "application/json"
                     },
                     {
@@ -102,7 +103,7 @@
                         "smoke_url":  "https://api.sunrise-sunset.org/json?lat=13.0827\u0026lng=80.2707\u0026date=today\u0026formatted=0",
                         "status":  "ok",
                         "http_status":  200,
-                        "latency_ms":  946,
+                        "latency_ms":  404,
                         "content_type":  "application/json"
                     },
                     {
@@ -111,8 +112,18 @@
                         "smoke_url":  "https://en.wikipedia.org/api/rest_v1/page/summary/A._P._J._Abdul_Kalam",
                         "status":  "ok",
                         "http_status":  200,
-                        "latency_ms":  493,
+                        "latency_ms":  266,
                         "content_type":  "application/json; charset=utf-8; profile=\"https://www.mediawiki.org/wiki/Specs/Summary/1.5.0\""
+                    },
+                    {
+                        "id":  "nager_date_in",
+                        "file":  "nager_date.toml",
+                        "smoke_url":  "https://date.nager.at/api/v3/PublicHolidays/2026/IN",
+                        "status":  "no_data_for_IN",
+                        "http_status":  204,
+                        "latency_ms":  29,
+                        "content_type":  null,
+                        "note":  "no_data_for_IN"
                     }
                 ]
 }

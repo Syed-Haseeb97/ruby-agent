@@ -340,6 +340,37 @@ describe("Settings, Onboarding & Doctor Front-end Suite (U1–U4)", () => {
       expect(content).toContain("--font-mono:");
     });
 
+    it("has no hardcoded old-palette colors or legacy font names outside theme.css and test files", () => {
+      const srcDir = __dirname;
+      const forbidden = ["#F5F3EE", "#C8C2B5", "Instrument Serif", "Geist"];
+      const violations: string[] = [];
+
+      const scanDir = (dir: string) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const fullPath = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            scanDir(fullPath);
+            continue;
+          }
+          if (entry.name === "theme.css" || /\.test\./.test(entry.name)) {
+            continue;
+          }
+          if (!/\.(ts|tsx|js|jsx|css)$/.test(entry.name)) {
+            continue;
+          }
+          const content = fs.readFileSync(fullPath, "utf-8");
+          for (const token of forbidden) {
+            if (content.includes(token)) {
+              violations.push(`${path.relative(srcDir, fullPath)}: contains "${token}"`);
+            }
+          }
+        }
+      };
+
+      scanDir(srcDir);
+      expect(violations).toEqual([]);
+    });
+
     it("verifies interactive inputs and buttons provide explicit accessible labels and roles", async () => {
       render(<SettingsPanel isOpen={true} onClose={() => {}} />);
 

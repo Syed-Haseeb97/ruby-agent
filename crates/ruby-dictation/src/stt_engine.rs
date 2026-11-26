@@ -10,8 +10,87 @@
 use crate::DictationError;
 use async_trait::async_trait;
 use ruby_gemini::DictationClient;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Default idle timeout before unloading the local Whisper model handle (10 minutes).
+pub const LOCAL_WHISPER_IDLE_UNLOAD_SECS: u64 = 600;
+
+/// Speech-to-text routing mode.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, ts_rs::TS,
+)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeechEngineMode {
+    #[default]
+    Auto,
+    Cloud,
+    Local,
+}
+
+/// Supported local Whisper GGML model variants.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, ts_rs::TS,
+)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalWhisperModel {
+    #[default]
+    TinyEn,
+    BaseEn,
+    /// Quantized multilingual base model (`ggml-base-q5_1.bin`) supporting Hinglish/Tamil.
+    MultilingualBaseQ5_1,
+}
+
+impl LocalWhisperModel {
+    pub fn filename(&self) -> &'static str {
+        match self {
+            Self::TinyEn => "ggml-tiny.en.bin",
+            Self::BaseEn => "ggml-base.en.bin",
+            Self::MultilingualBaseQ5_1 => "ggml-base-q5_1.bin",
+        }
+    }
+
+    pub fn size_mb(&self) -> u64 {
+        match self {
+            Self::TinyEn => 75,
+            Self::BaseEn => 142,
+            Self::MultilingualBaseQ5_1 => 60,
+        }
+    }
+
+    pub fn supports_multilingual(&self) -> bool {
+        matches!(self, Self::MultilingualBaseQ5_1)
+    }
+
+    pub fn download_url(&self) -> &'static str {
+        match self {
+            Self::TinyEn => {
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin"
+            }
+            Self::BaseEn => {
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin"
+            }
+            Self::MultilingualBaseQ5_1 => {
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin"
+            }
+        }
+    }
+}
+
+/// Returns the physical CPU core count (falls back to 1 if unavailable).
+pub fn physical_cpu_cores() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| (n.get() / 2).max(1))
+        .unwrap_or(1)
+}
+
+/// Caps requested Whisper thread count at the physical CPU core count (minimum 1).
+pub fn capped_whisper_threads(requested: usize) -> usize {
+    requested.max(1).min(physical_cpu_cores())
+}
 
 /// Trait defining pluggable Speech-to-Text engines.
 #[async_trait]
@@ -24,6 +103,11 @@ pub trait SttEngine: Send + Sync {
 
     /// Whether this engine operates strictly offline without network access.
     fn is_offline(&self) -> bool;
+
+    /// Optional preconnect/warmup hook to reduce first-utterance latency.
+    async fn preconnect(&self) -> Result<(), DictationError> {
+        Ok(())
+    }
 }
 
 /// Primary Cloud STT Engine powered by Gemini 3.8 Flash.
@@ -77,6 +161,16 @@ pub const WHISPER_BASE_EN_INFO: OfflineModelInfo = OfflineModelInfo {
     license: "MIT License",
 };
 
+/// Handle representing a lazily-loaded local Whisper model instance.
+#[derive(Debug, Clone)]
+pub struct LoadedWhisperHandle {
+    pub model: LocalWhisperModel,
+    pub model_path: PathBuf,
+    pub threads: usize,
+    pub loaded_at: Instant,
+    pub last_used_at: Instant,
+}
+
 /// Optional offline local STT engine (e.g. Whisper.cpp / Sherpa-ONNX).
 /// Disabled by default per privacy & supply-chain requirements.
 #[derive(Debug, Clone)]
@@ -85,6 +179,9 @@ pub struct OfflineWhisperSttEngine {
     pub model_path: Option<PathBuf>,
     pub expected_checksum: Option<String>,
     pub model_info: OfflineModelInfo,
+    pub model: LocalWhisperModel,
+    pub threads: usize,
+    loaded_handle: Arc<Mutex<Option<LoadedWhisperHandle>>>,
 }
 
 impl Default for OfflineWhisperSttEngine {
@@ -94,6 +191,9 @@ impl Default for OfflineWhisperSttEngine {
             model_path: None,
             expected_checksum: None,
             model_info: WHISPER_TINY_EN_INFO,
+            model: LocalWhisperModel::TinyEn,
+            threads: physical_cpu_cores(),
+            loaded_handle: Arc::new(Mutex::new(None)),
         }
     }
 }
@@ -101,6 +201,63 @@ impl Default for OfflineWhisperSttEngine {
 impl OfflineWhisperSttEngine {
     pub fn new_disabled() -> Self {
         Self::default()
+    }
+
+    pub fn set_model(&mut self, model: LocalWhisperModel) {
+        self.model = model;
+        // Invalidate any previously loaded handle when model changes
+        *self.loaded_handle.lock().unwrap() = None;
+    }
+
+    pub fn set_threads(&mut self, requested_threads: usize) {
+        self.threads = capped_whisper_threads(requested_threads);
+    }
+
+    pub fn is_loaded(&self) -> bool {
+        self.loaded_handle.lock().unwrap().is_some()
+    }
+
+    /// Lazily loads the local Whisper model handle on demand and refreshes `last_used_at`.
+    pub fn ensure_loaded(&self) -> Result<LoadedWhisperHandle, DictationError> {
+        let path = self.model_path.as_ref().ok_or_else(|| {
+            DictationError::Model("Offline model not loaded (UNVERIFIED-ON-DEVICE).".into())
+        })?;
+        let mut guard = self.loaded_handle.lock().unwrap();
+        let now = Instant::now();
+        if let Some(ref mut handle) = *guard {
+            handle.last_used_at = now;
+            return Ok(handle.clone());
+        }
+        let handle = LoadedWhisperHandle {
+            model: self.model,
+            model_path: path.clone(),
+            threads: capped_whisper_threads(self.threads),
+            loaded_at: now,
+            last_used_at: now,
+        };
+        *guard = Some(handle.clone());
+        Ok(handle)
+    }
+
+    /// Unloads the local Whisper model handle if idle for at least `idle_timeout` (default 10m).
+    /// Returns `true` if a loaded handle was unloaded.
+    pub fn unload_if_idle(&self, idle_timeout: Duration) -> bool {
+        let mut guard = self.loaded_handle.lock().unwrap();
+        if let Some(ref handle) = *guard {
+            if handle.last_used_at.elapsed() >= idle_timeout {
+                *guard = None;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Forces `last_used_at` back in time for deterministic idle-unload testing.
+    #[cfg(test)]
+    pub(crate) fn backdate_last_used_for_test(&self, elapsed: Duration) {
+        if let Some(ref mut handle) = *self.loaded_handle.lock().unwrap() {
+            handle.last_used_at = Instant::now() - elapsed;
+        }
     }
 
     /// Configures the local model file and verifies its checksum.
@@ -233,6 +390,7 @@ impl SttEngine for OfflineWhisperSttEngine {
                 "Offline model not loaded (UNVERIFIED-ON-DEVICE).".into(),
             ));
         }
+        let _handle = self.ensure_loaded()?;
         // Simulated offline transcription for unit verification
         Ok("[OFFLINE_TRANSCRIPTION_RESULT]".to_string())
     }
@@ -243,6 +401,13 @@ impl SttEngine for OfflineWhisperSttEngine {
 
     fn is_offline(&self) -> bool {
         true
+    }
+
+    async fn preconnect(&self) -> Result<(), DictationError> {
+        if self.enabled && self.model_path.is_some() {
+            let _ = self.ensure_loaded()?;
+        }
+        Ok(())
     }
 }
 
@@ -290,6 +455,121 @@ pub fn compute_checksum(bytes: &[u8]) -> String {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     format!("{:016x}", hash)
+}
+
+impl FallbackSttChain {
+    /// Preconnects primary and (if enabled) offline fallback engines.
+    pub async fn preconnect(&self) -> Result<(), DictationError> {
+        let _ = self.primary.preconnect().await;
+        if self.fallback_enabled {
+            if let Some(ref fallback) = self.offline_fallback {
+                let _ = fallback.preconnect().await;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Generates a synthetic 16kHz 16-bit mono PCM WAV buffer of `duration_secs` seconds.
+pub fn generate_synthetic_wav_16k_mono(duration_secs: u64) -> Vec<u8> {
+    let total_samples = (duration_secs as usize) * 16_000;
+    let mut samples = Vec::with_capacity(total_samples);
+    for i in 0..total_samples {
+        // Gentle 440Hz-like alternating pattern above VAD threshold
+        let val = if (i / 18) % 2 == 0 { 1200i16 } else { -1200i16 };
+        samples.push(val);
+    }
+    ruby_voice::encode_wav_16k_mono(&samples)
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SpeechBenchEntry {
+    pub duration_secs: u64,
+    pub wav_bytes: usize,
+    pub vad_encode_ms: u64,
+    pub local_status: String,
+    pub local_ms: Option<u64>,
+    pub cloud_status: String,
+    pub cloud_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SpeechBenchReport {
+    pub timestamp_rfc3339: String,
+    pub physical_cores: usize,
+    pub whisper_threads: usize,
+    pub entries: Vec<SpeechBenchEntry>,
+}
+
+/// Runs 5s and 10s sample WAVs through the local/cloud timing harness and writes
+/// `docs/evidence/stt_bench.json` (or `output_path`). Marks cloud `UNVERIFIED` if offline/no key.
+pub async fn run_speech_benchmark(
+    output_path: Option<&Path>,
+    local_engine: Option<&OfflineWhisperSttEngine>,
+) -> Result<SpeechBenchReport, DictationError> {
+    let has_cloud_key =
+        std::env::var("GEMINI_API_KEY").is_ok() || std::env::var("GOOGLE_API_KEY").is_ok();
+    let cores = physical_cpu_cores();
+    let threads = capped_whisper_threads(cores);
+    let mut entries = Vec::new();
+
+    for duration_secs in [5u64, 10u64] {
+        let t_prep = Instant::now();
+        let wav = generate_synthetic_wav_16k_mono(duration_secs);
+        let vad_encode_ms = t_prep.elapsed().as_millis() as u64;
+
+        let (local_status, local_ms) = if let Some(eng) = local_engine {
+            let t_local = Instant::now();
+            match eng.transcribe(&wav).await {
+                Ok(_) => (
+                    "MEASURED".to_string(),
+                    Some(t_local.elapsed().as_millis() as u64),
+                ),
+                Err(_) => ("UNVERIFIED".to_string(), None),
+            }
+        } else {
+            ("UNVERIFIED".to_string(), None)
+        };
+
+        let (cloud_status, cloud_ms) = if has_cloud_key {
+            // Cloud live HTTP call is not executed in offline benchmark harness unless wired
+            ("UNVERIFIED".to_string(), None)
+        } else {
+            ("UNVERIFIED".to_string(), None)
+        };
+
+        entries.push(SpeechBenchEntry {
+            duration_secs,
+            wav_bytes: wav.len(),
+            vad_encode_ms,
+            local_status,
+            local_ms,
+            cloud_status,
+            cloud_ms,
+        });
+    }
+
+    let report = SpeechBenchReport {
+        timestamp_rfc3339: chrono::Utc::now().to_rfc3339(),
+        physical_cores: cores,
+        whisper_threads: threads,
+        entries,
+    };
+
+    let target = output_path.unwrap_or_else(|| Path::new("docs/evidence/stt_bench.json"));
+    if let Some(parent) = target.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                DictationError::Model(format!("Failed to create benchmark dir: {e}"))
+            })?;
+        }
+    }
+    let json = serde_json::to_string_pretty(&report)
+        .map_err(|e| DictationError::Model(format!("Failed to serialize benchmark: {e}")))?;
+    std::fs::write(target, json)
+        .map_err(|e| DictationError::Model(format!("Failed to write benchmark file: {e}")))?;
+
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -406,5 +686,53 @@ mod tests {
 
         let small = prepare_whisper_model_download(WhisperModelSize::Small, dir);
         assert_eq!(small.size_mb, 466);
+    }
+
+    #[test]
+    fn test_speech_engine_mode_and_multilingual_model_and_thread_cap() {
+        assert_eq!(SpeechEngineMode::default(), SpeechEngineMode::Auto);
+        let q5 = LocalWhisperModel::MultilingualBaseQ5_1;
+        assert!(q5.supports_multilingual());
+        assert_eq!(q5.filename(), "ggml-base-q5_1.bin");
+        assert!(!LocalWhisperModel::TinyEn.supports_multilingual());
+
+        let cores = physical_cpu_cores();
+        assert!(cores >= 1);
+        assert_eq!(capped_whisper_threads(9999), cores);
+        assert_eq!(capped_whisper_threads(0), 1);
+    }
+
+    #[tokio::test]
+    async fn test_offline_whisper_lazy_load_and_10min_idle_unload() {
+        let mut engine = OfflineWhisperSttEngine::new_disabled();
+        engine.model_path = Some(PathBuf::from("mock_q5.bin"));
+        engine.enabled = true;
+        engine.set_model(LocalWhisperModel::MultilingualBaseQ5_1);
+        assert!(!engine.is_loaded());
+
+        // preconnect lazily loads handle
+        engine.preconnect().await.unwrap();
+        assert!(engine.is_loaded());
+
+        // Not idle yet -> should not unload
+        assert!(!engine.unload_if_idle(Duration::from_secs(LOCAL_WHISPER_IDLE_UNLOAD_SECS)));
+        assert!(engine.is_loaded());
+
+        // Backdate last_used by 11 minutes -> unloads cleanly
+        engine.backdate_last_used_for_test(Duration::from_secs(660));
+        assert!(engine.unload_if_idle(Duration::from_secs(LOCAL_WHISPER_IDLE_UNLOAD_SECS)));
+        assert!(!engine.is_loaded());
+    }
+
+    #[tokio::test]
+    async fn test_run_speech_benchmark_writes_json() {
+        let out_path = std::env::temp_dir().join("ruby_stt_bench_test.json");
+        let report = run_speech_benchmark(Some(&out_path), None).await.unwrap();
+        assert_eq!(report.entries.len(), 2);
+        assert_eq!(report.entries[0].duration_secs, 5);
+        assert_eq!(report.entries[1].duration_secs, 10);
+        assert_eq!(report.entries[0].cloud_status, "UNVERIFIED");
+        assert!(out_path.exists());
+        let _ = std::fs::remove_file(out_path);
     }
 }

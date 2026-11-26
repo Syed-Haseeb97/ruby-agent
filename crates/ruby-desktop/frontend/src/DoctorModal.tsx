@@ -71,45 +71,45 @@ export const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose }) => 
       role="dialog"
       aria-modal="true"
       aria-label="Diagnostic Doctor"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 font-sans text-[#16181D]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 font-[family-name:var(--font-sans)] text-[var(--text-primary)]"
     >
-      <div className="relative w-full max-w-3xl bg-[#FFFFFF] border border-[#C8C2B5] rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="relative w-full max-w-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="bg-[#F5F3EE] px-6 py-5 border-b border-[#C8C2B5] flex items-center justify-between">
+        <div className="bg-[var(--bg-canvas)] px-6 py-5 border-b border-[var(--border-hairline)] flex items-center justify-between">
           <div>
             <div className="flex items-center gap-3">
-              <span className="inline-flex items-center gap-2 rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-3.5 py-1 font-mono text-[11px] uppercase tracking-wider text-[#1D6B52]">
+              <span className="inline-flex items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-1 font-[family-name:var(--font-mono)] text-[11px] uppercase tracking-wider text-[var(--accent-safe)]">
                 Diagnostics & Health
               </span>
               {report && (
                 <span
-                  className={`inline-flex items-center px-3 py-0.5 rounded-full font-mono text-xs font-semibold ${
+                  className={`inline-flex items-center px-3 py-0.5 rounded-full font-[family-name:var(--font-mono)] text-xs font-semibold ${
                     report.overall_status === "pass"
-                      ? "bg-[#E3EFE8] text-[#1D6B52] border border-[#1D6B52]"
+                      ? "bg-[var(--accent-safe-bg)] text-[var(--accent-safe)] border border-[var(--accent-safe)]"
                       : report.overall_status === "warn"
-                      ? "bg-[#F6ECD9] text-[#86560D] border border-[#86560D]"
-                      : "bg-[#F8E9E4] text-[#B53A26] border border-[#B53A26]"
+                      ? "bg-[var(--accent-warn-bg)] text-[var(--accent-warn)] border border-[var(--accent-warn)]"
+                      : "bg-[var(--accent-risk-bg)] text-[var(--accent-risk)] border border-[var(--accent-risk)]"
                   }`}
                 >
                   SYSTEM: {report.overall_status.toUpperCase()}
                 </span>
               )}
             </div>
-            <h2 className="font-serif text-2xl font-bold mt-2 text-[#16181D]">
+            <h2 className="font-[family-name:var(--font-display)] text-2xl font-bold mt-2 text-[var(--text-primary)]">
               Ruby System Doctor
             </h2>
           </div>
           <div className="flex items-center gap-2">
             <button
               onClick={copyMarkdown}
-              className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-3.5 py-1.5 font-mono text-xs hover:bg-[#E3EFE8] transition-colors"
+              className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-1.5 font-[family-name:var(--font-mono)] text-xs hover:bg-[var(--accent-safe-bg)] transition-colors"
             >
               {copied ? "Copied Markdown!" : "Copy Report"}
             </button>
             <button
               onClick={onClose}
               aria-label="Close Doctor"
-              className="rounded-full border border-[#C8C2B5] px-3 py-1 font-mono text-xs hover:bg-stone-100"
+              className="rounded-full border border-[var(--border-hairline)] px-3 py-1 font-[family-name:var(--font-mono)] text-xs hover:bg-[var(--accent-safe-bg)] transition-colors"
             >
               ESC / Close
             </button>
@@ -117,29 +117,29 @@ export const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose }) => 
         </div>
 
         {/* Options Bar */}
-        <div className="px-6 py-2.5 bg-[#F5F3EE]/60 border-b border-[#C8C2B5] flex items-center justify-between text-xs font-mono">
+        <div className="px-6 py-2.5 bg-[var(--bg-canvas)] border-b border-[var(--border-hairline)] flex items-center justify-between text-xs font-[family-name:var(--font-mono)]">
           <label className="flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
               checked={optInNetwork}
               onChange={(e) => setOptInNetwork(e.target.checked)}
-              className="w-3.5 h-3.5 accent-[#16181D]"
+              className="w-3.5 h-3.5 accent-[var(--bg-ink)]"
             />
             <span>Include external network ping (api.telegram.org)</span>
           </label>
           <button
             onClick={runDiagnostics}
             disabled={loading}
-            className="text-xs font-semibold underline text-[#1D6B52]"
+            className="text-xs font-semibold underline text-[var(--accent-safe)]"
           >
             {loading ? "Inspecting..." : "Re-run Diagnostic"}
           </button>
         </div>
 
         {/* Diagnostic Items List */}
-        <div className="p-6 overflow-y-auto space-y-3 flex-1 bg-[#FFFFFF]">
+        <div className="p-6 overflow-y-auto space-y-3 flex-1 bg-[var(--bg-surface)]">
           {loading && !report && (
-            <div className="py-12 text-center text-sm font-mono text-[#5F626A]">
+            <div className="py-12 text-center text-sm font-[family-name:var(--font-mono)] text-[var(--text-muted)]">
               Inspecting system configuration, isolated data paths, and tool chains...
             </div>
           )}
@@ -147,21 +147,21 @@ export const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose }) => 
           {report?.items.map((item, idx) => (
             <div
               key={idx}
-              className="border border-[#C8C2B5] rounded-xl p-3.5 bg-[#F5F3EE] flex items-start justify-between gap-4"
+              className="border border-[var(--border-hairline)] rounded-xl p-3.5 bg-[var(--bg-canvas)] flex items-start justify-between gap-4"
             >
               <div className="flex-1">
                 <div className="flex items-center gap-2 mb-1">
-                  <span className="font-mono text-[10px] uppercase text-[#5F626A] font-semibold">
+                  <span className="font-[family-name:var(--font-mono)] text-[10px] uppercase text-[var(--text-muted)] font-semibold">
                     {item.category}
                   </span>
-                  <span className="text-xs text-[#C8C2B5]">•</span>
-                  <span className="font-mono text-xs font-bold text-[#16181D]">
+                  <span className="text-xs text-[var(--border-hairline)]">•</span>
+                  <span className="font-[family-name:var(--font-mono)] text-xs font-bold text-[var(--text-primary)]">
                     {item.name}
                   </span>
                 </div>
-                <p className="text-xs text-[#16181D] leading-relaxed">{item.message}</p>
+                <p className="text-xs text-[var(--text-primary)] leading-relaxed">{item.message}</p>
                 {item.remedy && (
-                  <p className="text-xs text-[#86560D] mt-1.5 font-medium">
+                  <p className="text-xs text-[var(--accent-warn)] mt-1.5 font-medium">
                     Remedy: {item.remedy}
                   </p>
                 )}
@@ -170,12 +170,12 @@ export const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose }) => 
               {/* Status Badge */}
               <div className="shrink-0">
                 <span
-                  className={`inline-flex items-center px-2.5 py-1 rounded-full font-mono text-[10px] font-bold ${
+                  className={`inline-flex items-center px-2.5 py-1 rounded-full font-[family-name:var(--font-mono)] text-[10px] font-bold ${
                     item.status === "pass"
-                      ? "bg-[#E3EFE8] text-[#1D6B52] border border-[#1D6B52]"
+                      ? "bg-[var(--accent-safe-bg)] text-[var(--accent-safe)] border border-[var(--accent-safe)]"
                       : item.status === "warn"
-                      ? "bg-[#F6ECD9] text-[#86560D] border border-[#86560D]"
-                      : "bg-[#F8E9E4] text-[#B53A26] border border-[#B53A26]"
+                      ? "bg-[var(--accent-warn-bg)] text-[var(--accent-warn)] border border-[var(--accent-warn)]"
+                      : "bg-[var(--accent-risk-bg)] text-[var(--accent-risk)] border border-[var(--accent-risk)]"
                   }`}
                 >
                   {item.status.toUpperCase()}
@@ -186,11 +186,11 @@ export const DoctorModal: React.FC<DoctorModalProps> = ({ isOpen, onClose }) => 
         </div>
 
         {/* Footer */}
-        <div className="bg-[#F5F3EE] px-6 py-4 border-t border-[#C8C2B5] flex justify-between items-center text-xs font-mono text-[#5F626A]">
+        <div className="bg-[var(--bg-canvas)] px-6 py-4 border-t border-[var(--border-hairline)] flex justify-between items-center text-xs font-[family-name:var(--font-mono)] text-[var(--text-muted)]">
           <span>All inspection tokens, secrets, and keys are 100% sanitized & redacted.</span>
           <button
             onClick={onClose}
-            className="rounded-full bg-[#16181D] text-[#F5F3EE] px-5 py-2 text-xs font-medium hover:bg-black transition-colors"
+            className="rounded-full bg-[var(--bg-ink)] text-[var(--text-on-ink)] px-5 py-2 text-xs font-medium hover:opacity-90 transition-opacity"
           >
             Done
           </button>

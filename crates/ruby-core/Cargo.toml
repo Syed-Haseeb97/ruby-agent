@@ -13,6 +13,7 @@ ruby-gemini.workspace = true
 ruby-memory.workspace = true
 ruby-actions.workspace = true
 ruby-mcp.workspace = true
+ruby-dictation.workspace = true
 reqwest.workspace = true
 url.workspace = true
 toml = "0.8"

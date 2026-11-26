@@ -59,7 +59,7 @@
       "timestampUrl": "",
       "nsis": {
         "installMode": "currentUser",
-        "installerHooks": "nsis-hooks.nsi"
+        "installerHooks": "nsis-hooks.nsh"
       }
     }
   }

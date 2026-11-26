@@ -112,7 +112,10 @@ impl RubyDoctor {
         // 7. Declarative API Skills Manifests
         Self::check_api_skills(&mut report);
 
-        // 8. Optional Network Diagnostics
+        // 8. Dictation Stage Timings (last-20 p50/p95)
+        Self::check_dictation_timings(&mut report);
+
+        // 9. Optional Network Diagnostics
         if opt_in_network {
             Self::check_network_connectivity(&mut report).await;
         } else {
@@ -472,6 +475,34 @@ impl RubyDoctor {
         });
     }
 
+    fn check_dictation_timings(report: &mut DoctorReport) {
+        let buf = ruby_dictation::global_timing_ring_buffer();
+        let count = buf.len();
+        if count == 0 {
+            report.add(DiagnosticItem {
+                category: "Dictation".into(),
+                name: "Dictation Stage Timings (Last 20)".into(),
+                status: DiagnosticStatus::Pass,
+                message: "No dictation runs recorded yet in this session".into(),
+                remedy: None,
+            });
+            return;
+        }
+        let p50 = buf.p50_ms();
+        let p95 = buf.p95_ms();
+        report.add(DiagnosticItem {
+            category: "Dictation".into(),
+            name: "Dictation Stage Timings (Last 20)".into(),
+            status: DiagnosticStatus::Pass,
+            message: format!(
+                "runs={count} | p50(ms): record={} vad={} upload={} model={} insert={} | p95(ms): record={} vad={} upload={} model={} insert={}",
+                p50.record_ms, p50.vad_ms, p50.upload_ms, p50.model_ms, p50.insert_ms,
+                p95.record_ms, p95.vad_ms, p95.upload_ms, p95.model_ms, p95.insert_ms,
+            ),
+            remedy: None,
+        });
+    }
+
     async fn check_network_connectivity(report: &mut DoctorReport) {
         let tg_res = tokio::time::timeout(
             std::time::Duration::from_secs(3),
@@ -748,6 +779,8 @@ impl RubyDoctor {
                 .then(|| "Enable Telegram remote & pair user ID in Settings".into()),
         });
 
+        Self::check_dictation_timings(&mut report);
+
         report
     }
 }
@@ -805,5 +838,24 @@ mod tests {
         assert!(tg.contains("[FAIL] Shared Scheduler"));
         assert!(tg.contains("[FAIL] Gmail Token"));
         assert!(tg.contains("Fix:"));
+    }
+
+    #[tokio::test]
+    async fn test_doctor_includes_dictation_stage_p50_p95_timings() {
+        ruby_dictation::global_timing_ring_buffer().push(ruby_dictation::StageTimings {
+            record_ms: 420,
+            vad_ms: 4,
+            upload_ms: 6,
+            model_ms: 180,
+            insert_ms: 12,
+        });
+        let report = RubyDoctor::run_diagnostics(false).await;
+        let item = report
+            .items
+            .iter()
+            .find(|i| i.name == "Dictation Stage Timings (Last 20)")
+            .expect("Dictation stage timings item must be present");
+        assert!(item.message.contains("p50(ms):"));
+        assert!(item.message.contains("p95(ms):"));
     }
 }
