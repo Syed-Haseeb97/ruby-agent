@@ -1,8 +1,42 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
+import {
+  Bell,
+  Brain,
+  CalendarClock,
+  Cpu,
+  Eye,
+  EyeOff,
+  HelpCircle,
+  Lock,
+  Mic,
+  PanelLeft,
+  PanelRight,
+  Radio,
+  ShieldAlert,
+  Sparkles,
+  Sun,
+  Terminal,
+  Wifi,
+  X,
+} from "lucide-react";
 import "./theme.css";
-import { ConsoleMarkdown } from "./ConsoleMarkdown";
+import Sidebar from "./components/Sidebar";
+import Chat from "./components/Chat";
+import Composer from "./components/Composer";
+import RightPanel, { RightPanelTab } from "./components/RightPanel";
+import CommandPalette, { PaletteItem } from "./components/CommandPalette";
+import type {
+  ApprovalData,
+  BgJobData,
+  ChatMessage,
+  CodeArtifact,
+  ComputerStepData,
+  MissionSummaryData,
+  ProviderOption,
+  SessionItem,
+} from "./components/types";
 import { MorningBriefingCard, MorningBriefingReport } from "./MorningBriefingCard";
 import { SettingsPanel } from "./SettingsPanel";
 import { DoctorModal } from "./DoctorModal";
@@ -28,26 +62,9 @@ export interface ChatTurnResult {
   memories_used?: MemoryEntryItem[];
 }
 
-export interface MessageItem {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-  emotion?: string;
-  servedBackend?: string;
-  ttsEngine?: string;
-  suggestedAction?: string;
-  memoriesUsed?: MemoryEntryItem[];
-  timestamp: string;
-}
+export interface MessageItem extends ChatMessage {}
 
-export interface ComputerStepItem {
-  step: number;
-  timestamp: string;
-  action_type: string;
-  coordinates: [number, number] | null;
-  target_window_title: string;
-  status: string;
-}
+export interface ComputerStepItem extends ComputerStepData {}
 
 export interface ComputerUseStatus {
   is_acting: boolean;
@@ -57,43 +74,177 @@ export interface ComputerUseStatus {
   recent_steps: ComputerStepItem[];
 }
 
-export interface BgJobItem {
-  id: string;
-  goal: string;
-  status: string;
-  created_at: string;
-  output: string | null;
-}
+export interface BgJobItem extends BgJobData {}
 
 export interface MissionStatusPayload {
   active: boolean;
-  summary?: {
-    mission_id: string;
-    goal: string;
-    total_steps: number;
-    elapsed_seconds: number;
-    final_status: string;
-    skipped_destructive_count: number;
-  } | null;
+  summary?: MissionSummaryData | null;
+}
+
+interface StoredSession {
+  id: string;
+  title: string;
+  group: "Today" | "Earlier";
+  messages: ChatMessage[];
+  createdAt: number;
 }
 
 interface ConsoleViewProps {
   initialMessages?: MessageItem[];
 }
 
-const MAX_TEXTAREA_LINES = 6;
+const SESSIONS_STORAGE_KEY = "ruby.console.sessions.v1";
+const THEME_STORAGE_KEY = "ruby.console.theme.v1";
+const TTS_ENGINES = ["Edge-TTS", "ElevenLabs", "System"];
+
+const DEFAULT_PROVIDERS: ProviderOption[] = [
+  { id: "gemini-primary", name: "gemini-primary", model: "gemini-3.8-flash", isHealthy: true },
+  { id: "gemini-fallback", name: "gemini-fallback", model: "gemini-3.5-flash-lite", isHealthy: true },
+];
+
+function extractCodeArtifacts(messages: ChatMessage[]): CodeArtifact[] {
+  const artifacts: CodeArtifact[] = [];
+  const fenceRegex = /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g;
+  for (const msg of messages) {
+    if (msg.role !== "assistant") continue;
+    let match: RegExpExecArray | null;
+    let idx = 0;
+    while ((match = fenceRegex.exec(msg.text)) !== null) {
+      idx += 1;
+      const lang = match[1]?.trim() || "text";
+      const code = match[2]?.replace(/\n$/, "") || "";
+      if (!code) continue;
+      artifacts.push({
+        id: `${msg.id}-code-${idx}`,
+        title: `${lang || "snippet"}-${artifacts.length + 1}`,
+        language: lang,
+        code,
+      });
+    }
+  }
+  return artifacts;
+}
+
+function getInitialTheme(): { light: boolean; explicit: boolean } {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light") return { light: true, explicit: true };
+    if (saved === "dark") return { light: false, explicit: true };
+  } catch {
+    // ignore
+  }
+  const prefersLight =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: light)").matches;
+  return { light: prefersLight, explicit: false };
+}
+
+function loadStoredSessions(): StoredSession[] {
+  try {
+    const raw = window.localStorage.getItem(SESSIONS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (s): s is StoredSession =>
+        s && typeof s.id === "string" && typeof s.title === "string" && Array.isArray(s.messages)
+    );
+  } catch {
+    return [];
+  }
+}
 
 export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => {
-  // Notices & Modals
+  // Theme state
+  const [themeState, setThemeState] = useState(getInitialTheme);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (themeState.explicit) {
+      root.classList.toggle("light", themeState.light);
+      root.classList.toggle("dark", !themeState.light);
+    } else {
+      root.classList.remove("light", "dark");
+    }
+  }, [themeState]);
+
+  const toggleTheme = useCallback(() => {
+    setThemeState((prev) => {
+      const nextLight = !prev.light;
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, nextLight ? "light" : "dark");
+      } catch {
+        // ignore
+      }
+      return { light: nextLight, explicit: true };
+    });
+  }, []);
+
+  // Layout state
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 820 : true
+  );
+  const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  const [rightTab, setRightTab] = useState<RightPanelTab>("activity");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth < 820) {
+        setSidebarOpen(false);
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // Notices & Modals & Drawers
   const [notice, setNotice] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isDoctorOpen, setIsDoctorOpen] = useState(false);
   const [isWizardOpen, setIsWizardOpen] = useState(false);
+  const [isMemoryOpen, setIsMemoryOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [activeDrawer, setActiveDrawer] = useState<
     "none" | "alarms" | "briefing" | "operator" | "mission" | "voice" | "remote"
   >("none");
+
+  // Logs for RightPanel Logs tab
+  const [logs, setLogs] = useState<string[]>([]);
+  const appendLog = useCallback((line: string) => {
+    const ts = new Date().toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    setLogs((prev) => [...prev.slice(-199), `[${ts}] ${line}`]);
+  }, []);
+
+  // Sessions & Chat state
+  const [storedSessions, setStoredSessions] = useState<StoredSession[]>(() =>
+    initialMessages ? [] : loadStoredSessions()
+  );
+  const [activeSessionId, setActiveSessionId] = useState<string>(() =>
+    storedSessions[0]?.id ?? `session-${Date.now()}`
+  );
+  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+    if (initialMessages) return initialMessages;
+    const saved = loadStoredSessions();
+    return saved[0]?.messages ?? [];
+  });
+  const [inputText, setInputText] = useState("");
+  const [isThinking, setIsThinking] = useState(false);
+  const [selectedTts, setSelectedTts] = useState("Edge-TTS");
+  const [providers, setProviders] = useState<ProviderOption[]>(DEFAULT_PROVIDERS);
+  const [activeProviderId, setActiveProviderId] = useState<string>("gemini-primary");
+  const [currentProviderModel, setCurrentProviderModel] = useState("gemini-3.8-flash");
+  const [privateChat, setPrivateChat] = useState(false);
+  const [blindMode, setBlindMode] = useState(false);
+
+  // Alarms & Todos & Briefing
   const [ringingAlarm, setRingingAlarm] = useState<{
     id: string;
     label: string;
@@ -109,37 +260,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
   const [briefingReport, setBriefingReport] = useState<MorningBriefingReport | null>(null);
   const [briefingProgress, setBriefingProgress] = useState<string | null>(null);
 
-  // Chat state
-  const [messages, setMessages] = useState<MessageItem[]>(
-    initialMessages ?? [
-      {
-        id: "welcome-1",
-        role: "assistant",
-        text: "Good day. I am Ruby, your desktop companion. Type a request below, or hold **Ctrl+Win** to dictate (pastes into focused apps, or sends straight to chat when this console is focused).",
-        emotion: "Neutral",
-        servedBackend: "gemini-3.8-flash",
-        ttsEngine: "Edge-TTS",
-        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      },
-    ]
-  );
-  const [inputText, setInputText] = useState("");
-  const [isThinking, setIsThinking] = useState(false);
-  const [selectedTts, setSelectedTts] = useState("Edge-TTS");
-  const [currentProviderModel, setCurrentProviderModel] = useState("gemini-primary/gemini-3.8-flash");
-  const [pendingSuggestion, setPendingSuggestion] = useState<{
-    prompt: string;
-    action: string;
-  } | null>(null);
-
-  // Scroll state
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const [isUserScrolledUp, setIsUserScrolledUp] = useState(false);
-  const prevScrollHeightRef = useRef<number>(0);
-  const prevFirstIdRef = useRef<string | null>(messages[0]?.id ?? null);
-
-  // Operator (Computer Use + Background)
+  // Operator / Computer Use / Background Jobs / Mission
   const [activeOperatorTab, setActiveOperatorTab] = useState<"live" | "background">("live");
   const [cuGoal, setCuGoal] = useState("");
   const [cuDryRun, setCuDryRun] = useState(true);
@@ -155,15 +276,12 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
 
   const [bgGoal, setBgGoal] = useState("");
   const [bgJobs, setBgJobs] = useState<BgJobItem[]>([]);
-  const [selectedJobLogs, setSelectedJobLogs] = useState<{ id: string; logs: string[] } | null>(null);
-
-  // Mission Mode
   const [missionGoal, setMissionGoal] = useState("");
   const [missionWorkspace, setMissionWorkspace] = useState("D:\\projects");
   const [missionDryRun, setMissionDryRun] = useState(true);
   const [missionStatus, setMissionStatus] = useState<MissionStatusPayload | null>(null);
 
-  // Voice Live & Remote
+  // Voice Live & Remote & Awareness & Memory Proposals
   const [liveStatus, setLiveStatus] = useState<string>("idle");
   const [liveTranscript, setLiveTranscript] = useState<
     Array<{ text: string; is_final: boolean; timestamp_ms: number }>
@@ -175,73 +293,168 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
   const [selWindow, setSelWindow] = useState<string>("");
   const [selResult, setSelResult] = useState<{ output_text: string; can_replace: boolean } | null>(null);
   const [selBusy, setSelBusy] = useState<boolean>(false);
-  const [isMemoryOpen, setIsMemoryOpen] = useState<boolean>(false);
-  const [privateChat, setPrivateChat] = useState<boolean>(false);
   const [pendingProposals, setPendingProposals] = useState<
     Array<{ id: string; text: string; kind: string; supersedes_text?: string | null }>
   >([]);
   const [editingProposalId, setEditingProposalId] = useState<string | null>(null);
   const [editingProposalText, setEditingProposalText] = useState<string>("");
 
-  // ── Scroll Management ─────────────────────────────────────────────────────
-  const handleScroll = useCallback(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    setIsUserScrolledUp(distFromBottom > 24);
+  // Persist non-private sessions to localStorage
+  useEffect(() => {
+    if (privateChat || initialMessages) return;
+    if (messages.length === 0) return;
+
+    const firstUser = messages.find((m) => m.role === "user");
+    const title = firstUser
+      ? firstUser.text.slice(0, 42) + (firstUser.text.length > 42 ? "…" : "")
+      : "New session";
+
+    setStoredSessions((prev) => {
+      const idx = prev.findIndex((s) => s.id === activeSessionId);
+      const updated: StoredSession = {
+        id: activeSessionId,
+        title,
+        group: "Today",
+        messages,
+        createdAt: idx >= 0 ? prev[idx].createdAt : Date.now(),
+      };
+      const next =
+        idx >= 0 ? prev.map((s, i) => (i === idx ? updated : s)) : [updated, ...prev];
+      try {
+        window.localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(next.slice(0, 30)));
+      } catch {
+        // ignore quota errors
+      }
+      return next.slice(0, 30);
+    });
+  }, [messages, activeSessionId, privateChat, initialMessages]);
+
+  const sidebarSessions: SessionItem[] = useMemo(() => {
+    const items: SessionItem[] = storedSessions.map((s) => {
+      const isActive = s.id === activeSessionId;
+      const hasPendingApproval = s.messages.some((m) =>
+        m.approvals?.some((a) => a.state === "pending")
+      );
+      return {
+        id: s.id,
+        title: s.title,
+        group: s.group,
+        status: isActive && isThinking ? "running" : hasPendingApproval ? "review" : "done",
+      };
+    });
+    if (!items.some((s) => s.id === activeSessionId)) {
+      items.unshift({
+        id: activeSessionId,
+        title: privateChat ? "Private session" : "New session",
+        group: "Today",
+        status: isThinking ? "running" : "done",
+      });
+    }
+    return items;
+  }, [storedSessions, activeSessionId, isThinking, privateChat]);
+
+  const codeArtifacts = useMemo(() => extractCodeArtifacts(messages), [messages]);
+
+  const handleNewSession = useCallback(() => {
+    const nextId = `session-${Date.now()}`;
+    setActiveSessionId(nextId);
+    setMessages([]);
+    setInputText("");
+    setErrorBanner(null);
   }, []);
 
-  useLayoutEffect(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
+  const handleSelectSession = useCallback(
+    (id: string) => {
+      setActiveSessionId(id);
+      const found = storedSessions.find((s) => s.id === id);
+      setMessages(found ? found.messages : []);
+    },
+    [storedSessions]
+  );
 
-    const currentFirstId = messages[0]?.id ?? null;
-    const prependedAboveFold =
-      prevFirstIdRef.current !== null &&
-      currentFirstId !== null &&
-      currentFirstId !== prevFirstIdRef.current &&
-      prevScrollHeightRef.current > 0;
-
-    if (prependedAboveFold) {
-      // Preserve reading position when messages arrive above the fold
-      const delta = el.scrollHeight - prevScrollHeightRef.current;
-      if (delta > 0) {
-        el.scrollTop += delta;
-      }
-    } else if (!isUserScrolledUp) {
-      // Stick to bottom while streaming/new messages arrive unless user scrolled up
-      el.scrollTop = el.scrollHeight;
+  const handleTogglePrivate = useCallback(async () => {
+    try {
+      const next = await invoke<boolean>("toggle_private_chat_cmd");
+      setPrivateChat(Boolean(next));
+      setNotice(next ? "Private chat enabled (history & memory paused)" : "Private chat disabled");
+      appendLog(`Private chat ${next ? "enabled" : "disabled"}`);
+    } catch (err) {
+      setPrivateChat((p) => !p);
+      appendLog(`Private chat toggle fallback: ${String(err)}`);
     }
+  }, [appendLog]);
 
-    prevScrollHeightRef.current = el.scrollHeight;
-    prevFirstIdRef.current = currentFirstId;
-  }, [messages, isThinking, isUserScrolledUp]);
+  const handleToggleBlindMode = useCallback(async () => {
+    try {
+      const next = await invoke<boolean>("toggle_blind_mode_cmd");
+      setBlindMode(Boolean(next));
+      setNotice(next ? "Blind mode enabled" : "Blind mode disabled");
+    } catch (err) {
+      setErrorBanner(String(err));
+    }
+  }, []);
 
-  const jumpToLatest = () => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-    setIsUserScrolledUp(false);
-  };
+  const handleCaptureSelection = useCallback(async () => {
+    try {
+      const [txt, win] = await invoke<[string, string]>("capture_selected_text_cmd");
+      setSelText(txt);
+      setSelWindow(win);
+      setSelResult(null);
+      setSelPopupOpen(true);
+    } catch (err) {
+      setErrorBanner(`Selection capture failed: ${String(err)}`);
+    }
+  }, []);
 
-  // Auto-grow textarea up to 6 lines
-  useEffect(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    ta.style.height = "auto";
-    const lineHeight = 20;
-    const maxHeight = lineHeight * MAX_TEXTAREA_LINES + 16;
-    ta.style.height = `${Math.min(ta.scrollHeight, maxHeight)}px`;
-    ta.style.overflowY = ta.scrollHeight > maxHeight ? "auto" : "hidden";
-  }, [inputText]);
-
-  // ── IPC & Listeners ───────────────────────────────────────────────────────
+  // Send chat or handle slash commands
   const sendChatText = useCallback(
-    async (text: string) => {
-      const trimmed = text.trim();
+    async (rawText: string) => {
+      const trimmed = rawText.trim();
       if (!trimmed || isThinking) return;
 
-      const userMsg: MessageItem = {
+      // Local slash-command intercepts
+      if (trimmed === "/memory") {
+        setIsMemoryOpen(true);
+        return;
+      }
+      if (trimmed === "/doctor") {
+        setIsDoctorOpen(true);
+        return;
+      }
+      if (trimmed === "/settings") {
+        setIsSettingsOpen(true);
+        return;
+      }
+      if (trimmed === "/briefing") {
+        setActiveDrawer("briefing");
+        return;
+      }
+      if (trimmed === "/alarms") {
+        setActiveDrawer("alarms");
+        return;
+      }
+      if (trimmed === "/voice") {
+        setActiveDrawer("voice");
+        return;
+      }
+      if (trimmed === "/private") {
+        await handleTogglePrivate();
+        return;
+      }
+      if (trimmed === "/yes" && cuConfirmation) {
+        try {
+          await invoke("confirm_tool_execution", { code: cuConfirmation.code });
+          setCuConfirmation(null);
+          setCuConfirmCodeInput("");
+          setNotice("Tool execution confirmed");
+          appendLog(`Confirmed tool ${cuConfirmation.tool_name}`);
+        } catch (err) {
+          setErrorBanner(String(err));
+        }
+        return;
+      }
+
+      const userMsg: ChatMessage = {
         id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         role: "user",
         text: trimmed,
@@ -251,6 +464,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
       setMessages((prev) => [...prev, userMsg]);
       setIsThinking(true);
       setErrorBanner(null);
+      appendLog(`User: ${trimmed.slice(0, 80)}`);
 
       try {
         const result = await invoke<ChatTurnResult>("send_chat_message", {
@@ -261,11 +475,14 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
         if (result.served_backend) {
           setCurrentProviderModel(result.served_backend);
         }
-        if (result.suggested_action) {
-          setPendingSuggestion({ prompt: trimmed, action: result.suggested_action });
-        }
 
-        const assistantMsg: MessageItem = {
+        const memoriesUsed = result.memories_used?.map((m) => ({
+          id: String(m.id),
+          label: m.category || "memory",
+          detail: m.text,
+        }));
+
+        const assistantMsg: ChatMessage = {
           id: `assistant-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           role: "assistant",
           text: result.response_text,
@@ -273,12 +490,14 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
           servedBackend: result.served_backend,
           ttsEngine: result.tts_engine,
           suggestedAction: result.suggested_action,
-          memoriesUsed: result.memories_used,
+          memoriesUsed,
           timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         };
         setMessages((prev) => [...prev, assistantMsg]);
+        appendLog(`Assistant (${result.served_backend || "ruby"}): ${result.response_text.slice(0, 80)}`);
       } catch (err) {
         setErrorBanner(String(err));
+        appendLog(`Chat error: ${String(err)}`);
         setMessages((prev) => [
           ...prev,
           {
@@ -293,13 +512,37 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
         setIsThinking(false);
       }
     },
-    [isThinking, selectedTts]
+    [isThinking, selectedTts, cuConfirmation, handleTogglePrivate, appendLog]
   );
 
+  const sendChatTextRef = useRef(sendChatText);
+  sendChatTextRef.current = sendChatText;
+
+  // Initial IPC loads & event listeners
   useEffect(() => {
     invoke<boolean>("is_first_run")
       .then((first) => {
         if (first) setIsWizardOpen(true);
+      })
+      .catch(() => {});
+
+    invoke<boolean>("get_private_chat_cmd")
+      .then((val) => setPrivateChat(Boolean(val)))
+      .catch(() => {});
+
+    invoke<Array<{ name: string; model?: string; healthy?: boolean }>>("get_provider_chain_status")
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          const mapped: ProviderOption[] = list.map((p) => ({
+            id: p.name,
+            name: p.name,
+            model: p.model || p.name,
+            isHealthy: p.healthy ?? true,
+          }));
+          setProviders(mapped);
+          setActiveProviderId(mapped[0].id);
+          setCurrentProviderModel(mapped[0].model);
+        }
       })
       .catch(() => {});
 
@@ -327,62 +570,104 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
       .then((res) => setLiveStatus(res.status))
       .catch(() => {});
 
+    invoke<Array<{ id: string; label: string; fire_at_utc: string; repeat_rule: string; status: string }>>("list_alarms")
+      .then(setAlarmsList)
+      .catch(() => {});
+
+    invoke<Array<{ id: string; title: string; due_date: string | null; completed: boolean }>>("list_todos_cmd")
+      .then(setTodosList)
+      .catch(() => {});
+
+    invoke<Array<{ id: string; text: string; kind: string; supersedes_text?: string | null }>>("list_proposals_cmd")
+      .then((p) => Array.isArray(p) && setPendingProposals(p))
+      .catch(() => {});
+
     const unlisteners: Array<() => void> = [];
 
-    listen<string>("console_notice", (ev) => setNotice(ev.payload)).then((u) => unlisteners.push(u)).catch(() => {});
+    listen<string>("console_notice", (ev) => {
+      setNotice(ev.payload);
+      appendLog(`Notice: ${ev.payload}`);
+    })
+      .then((u) => unlisteners.push(u))
+      .catch(() => {});
+
     listen<string>("toast_notification", (ev) => {
       setNotice(ev.payload);
+      appendLog(`Toast: ${ev.payload}`);
       setTimeout(() => setNotice(null), 5000);
     })
       .then((u) => unlisteners.push(u))
       .catch(() => {});
+
     listen<{ message: string }>("dictation_error", (ev) => {
-      if (ev.payload?.message) setErrorBanner(ev.payload.message);
+      if (ev.payload?.message) {
+        setErrorBanner(ev.payload.message);
+        appendLog(`Dictation error: ${ev.payload.message}`);
+      }
     })
       .then((u) => unlisteners.push(u))
       .catch(() => {});
+
     listen<{ text: string }>("dictation_chat_message", (ev) => {
       if (ev.payload?.text) {
-        sendChatText(ev.payload.text);
+        sendChatTextRef.current(ev.payload.text);
       }
     })
       .then((u) => unlisteners.push(u))
       .catch(() => {});
+
     listen<{ prompt: string; suggested_action: string }>("task_suggestion", (ev) => {
       if (ev.payload?.suggested_action) {
-        setPendingSuggestion({
-          prompt: ev.payload.prompt,
-          action: ev.payload.suggested_action,
-        });
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `suggest-${Date.now()}`,
+            role: "assistant",
+            text: `Suggested action for "${ev.payload.prompt}":`,
+            suggestedAction: ev.payload.suggested_action,
+            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          },
+        ]);
       }
     })
       .then((u) => unlisteners.push(u))
       .catch(() => {});
+
     listen<{ code: string; tool_name: string; description: string }>(
       "tool_confirmation_requested",
-      (ev) => setCuConfirmation(ev.payload)
+      (ev) => {
+        setCuConfirmation(ev.payload);
+        appendLog(`Confirmation requested: ${ev.payload.tool_name}`);
+      }
     )
       .then((u) => unlisteners.push(u))
       .catch(() => {});
-    listen<{ id: string; status: string; output: string | null }>("background_task_event", () => {
+
+    listen<{ id: string; status: string; output: string | null }>("background_task_event", (ev) => {
+      appendLog(`Background job ${ev.payload?.id ?? ""}: ${ev.payload?.status ?? ""}`);
       invoke<BgJobItem[]>("list_background_jobs", { limit: 10 })
         .then(setBgJobs)
         .catch(() => {});
     })
       .then((u) => unlisteners.push(u))
       .catch(() => {});
+
     listen<{ task_id: string; goal: string; dry_run: boolean }>("computer_use_started", (ev) => {
       setCuIsActing(true);
       setCuCurrentGoal(ev.payload.goal);
+      appendLog(`Computer use started: ${ev.payload.goal}`);
     })
       .then((u) => unlisteners.push(u))
       .catch(() => {});
-    listen<{ reason: string }>("computer_use_stopped", () => {
+
+    listen<{ reason: string }>("computer_use_stopped", (ev) => {
       setCuIsActing(false);
       setCuCurrentGoal(null);
+      appendLog(`Computer use stopped: ${ev.payload?.reason ?? "done"}`);
     })
       .then((u) => unlisteners.push(u))
       .catch(() => {});
+
     listen<{ alarm: { id: string; label: string }; formatted_time: string }>("alarm_fired", (ev) => {
       if (ev.payload?.alarm) {
         setRingingAlarm({
@@ -390,19 +675,23 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
           label: ev.payload.alarm.label,
           formatted_time: ev.payload.formatted_time,
         });
+        appendLog(`Alarm fired: ${ev.payload.alarm.label}`);
       }
     })
       .then((u) => unlisteners.push(u))
       .catch(() => {});
+
     listen<MorningBriefingReport>("morning_briefing_ready", (ev) => {
       if (ev.payload) {
         setBriefingReport(ev.payload);
         setBriefingProgress(null);
         setActiveDrawer("briefing");
+        appendLog("Morning briefing ready");
       }
     })
       .then((u) => unlisteners.push(u))
       .catch(() => {});
+
     listen<{ message: string }>("briefing_progress", (ev) => {
       if (ev.payload?.message) {
         setBriefingProgress(ev.payload.message);
@@ -411,12 +700,6 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
       .then((u) => unlisteners.push(u))
       .catch(() => {});
 
-    invoke<Array<{ id: string; label: string; fire_at_utc: string; repeat_rule: string; status: string }>>("list_alarms")
-      .then(setAlarmsList)
-      .catch(() => {});
-    invoke<Array<{ id: string; title: string; due_date: string | null; completed: boolean }>>("list_todos_cmd")
-      .then(setTodosList)
-      .catch(() => {});
     listen<Array<{ id: string; text: string; kind: string; supersedes_text?: string | null }>>(
       "memory_proposals_updated",
       (ev) => {
@@ -427,23 +710,92 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
     )
       .then((u) => unlisteners.push(u))
       .catch(() => {});
-    invoke<Array<{ id: string; text: string; kind: string; supersedes_text?: string | null }>>("list_proposals_cmd")
-      .then((p) => Array.isArray(p) && setPendingProposals(p))
-      .catch(() => {});
 
     return () => {
       unlisteners.forEach((u) => u());
     };
-  }, [sendChatText]);
+  }, [appendLog]);
 
-  const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      const text = inputText;
-      setInputText("");
-      sendChatText(text);
-    }
-  };
+  // Global keyboard shortcuts (Ctrl+B, Ctrl+J, Ctrl+K, Ctrl+N, Escape)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setSidebarOpen((v) => !v);
+      } else if (mod && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        setRightPanelOpen((v) => !v);
+      } else if (mod && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if (mod && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        handleNewSession();
+      } else if (e.key === "Escape") {
+        if (paletteOpen) setPaletteOpen(false);
+        else if (activeDrawer !== "none") setActiveDrawer("none");
+        else if (isHelpOpen) setIsHelpOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleNewSession, paletteOpen, activeDrawer, isHelpOpen]);
+
+  const handleSelectProvider = useCallback(
+    async (providerId: string) => {
+      setActiveProviderId(providerId);
+      const found = providers.find((p) => p.id === providerId);
+      if (found) setCurrentProviderModel(found.model);
+      const ordered = [providerId, ...providers.map((p) => p.id).filter((id) => id !== providerId)];
+      try {
+        await invoke("update_provider_chain_order", { order: ordered });
+        setNotice(`Primary provider set to ${providerId}`);
+      } catch {
+        // fallback silently if backend doesn't accept reorder
+      }
+    },
+    [providers]
+  );
+
+  const handleStop = useCallback(() => {
+    invoke("cancel_speech").catch(() => {});
+    setIsThinking(false);
+  }, []);
+
+  const handleApproveInMessage = useCallback((msgId: string, approvalId: string, ok: boolean) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId
+          ? {
+              ...m,
+              approvals: m.approvals?.map((a: ApprovalData) =>
+                a.id === approvalId ? { ...a, state: ok ? "allowed" : "denied" } : a
+              ),
+            }
+          : m
+      )
+    );
+  }, []);
+
+  const handleRunSuggestedAction = useCallback(
+    async (_prompt: string, action: string) => {
+      if (action === "computer_use") {
+        setActiveDrawer("operator");
+      } else if (action === "briefing") {
+        setActiveDrawer("briefing");
+      } else {
+        await sendChatText(action);
+      }
+    },
+    [sendChatText]
+  );
+
+  const handleDismissSuggestedAction = useCallback((messageId: string) => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, suggestedAction: undefined } : m))
+    );
+  }, []);
 
   const handleStartComputerUse = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -476,935 +828,252 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
     }
   };
 
+  const paletteItems: PaletteItem[] = useMemo(
+    () => [
+      { label: "New session", group: "Session", shortcut: "Ctrl+N", run: handleNewSession },
+      { label: "Toggle sidebar", group: "View", shortcut: "Ctrl+B", run: () => setSidebarOpen((v) => !v) },
+      { label: "Toggle right panel", group: "View", shortcut: "Ctrl+J", run: () => setRightPanelOpen((v) => !v) },
+      { label: "Toggle theme", group: "View", run: toggleTheme },
+      { label: "Open Memory", group: "Tools", run: () => setIsMemoryOpen(true) },
+      { label: "Run System Doctor", group: "Tools", run: () => setIsDoctorOpen(true) },
+      { label: "Open Settings", group: "Tools", run: () => setIsSettingsOpen(true) },
+      { label: "Morning Briefing", group: "Drawers", run: () => setActiveDrawer("briefing") },
+      { label: "Alarms & Todos", group: "Drawers", run: () => setActiveDrawer("alarms") },
+      { label: "Operator & Background Jobs", group: "Drawers", run: () => setActiveDrawer("operator") },
+      { label: "Mission Mode", group: "Drawers", run: () => setActiveDrawer("mission") },
+      { label: "Voice Live", group: "Drawers", run: () => setActiveDrawer("voice") },
+      { label: "Remote Control", group: "Drawers", run: () => setActiveDrawer("remote") },
+      { label: "Toggle Private Chat", group: "Privacy", run: handleTogglePrivate },
+      { label: "Toggle Blind Mode", group: "Privacy", run: handleToggleBlindMode },
+      { label: "Capture Selected Text", group: "Tools", run: handleCaptureSelection },
+    ],
+    [handleNewSession, toggleTheme, handleTogglePrivate, handleToggleBlindMode, handleCaptureSelection]
+  );
+
+  const activeSessionTitle =
+    sidebarSessions.find((s) => s.id === activeSessionId)?.title ?? "Ruby Console";
+
+  const composerElement = (centered: boolean) => (
+    <Composer
+      running={isThinking}
+      onSend={sendChatText}
+      onStop={handleStop}
+      value={inputText}
+      setValue={setInputText}
+      providers={providers}
+      activeProviderId={activeProviderId}
+      onSelectProvider={handleSelectProvider}
+      privateMode={privateChat}
+      onTogglePrivate={handleTogglePrivate}
+      ttsEngine={selectedTts}
+      ttsEngines={TTS_ENGINES}
+      onSelectTts={setSelectedTts}
+      centered={centered}
+    />
+  );
+
   return (
     <div
       data-testid="console-shell"
-      style={{
-        height: "100vh",
-        minWidth: 320,
-        minHeight: 240,
-        display: "flex",
-        flexDirection: "column",
-        overflow: "hidden",
-        backgroundColor: "var(--bg-canvas)",
-        color: "var(--text-primary)",
-        fontFamily: "var(--font-sans)",
-      }}
+      className="ruby-console-root flex h-screen w-screen overflow-hidden bg-bg text-fg font-sans antialiased"
     >
-      {/* ── Fixed Header ──────────────────────────────────────────────────── */}
-      <header
-        data-testid="console-header"
-        style={{
-          flexShrink: 0,
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "0.5rem",
-          padding: "0.625rem 1rem",
-          backgroundColor: "var(--bg-surface)",
-          borderBottom: "1px solid var(--border-hairline)",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
-          <h1
-            style={{
-              fontFamily: "var(--font-display)",
-              fontSize: "1.35rem",
-              fontWeight: 400,
-              margin: 0,
-              lineHeight: 1,
-            }}
-          >
-            Ruby Editorial Console
-          </h1>
-          <span
-            data-testid="provider-badge"
-            style={{
-              borderRadius: "9999px",
-              border: "1px solid var(--border-hairline)",
-              backgroundColor: "var(--accent-safe-bg)",
-              color: "var(--accent-safe)",
-              padding: "0.125rem 0.625rem",
-              fontFamily: "var(--font-mono)",
-              fontSize: "11px",
-              fontWeight: 600,
-            }}
-          >
-            {currentProviderModel}
-          </span>
-          <select
-            aria-label="TTS Engine"
-            value={selectedTts}
-            onChange={(e) => setSelectedTts(e.target.value)}
-            style={{
-              borderRadius: "9999px",
-              border: "1px solid var(--border-hairline)",
-              backgroundColor: "var(--bg-surface)",
-              padding: "0.125rem 0.5rem",
-              fontFamily: "var(--font-mono)",
-              fontSize: "11px",
-              color: "var(--text-primary)",
-            }}
-          >
-            <option value="Edge-TTS">Edge-TTS</option>
-            <option value="Gemini-TTS">Gemini-TTS</option>
-            <option value="WindowsSpeech">Windows Speech</option>
-            <option value="none">Silent</option>
-          </select>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: "0.375rem", flexWrap: "wrap" }}>
-          {(["alarms", "briefing", "operator", "mission", "voice", "remote"] as const).map((tab) => {
-            const active = activeDrawer === tab;
-            return (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setActiveDrawer(active ? "none" : tab)}
-                style={{
-                  borderRadius: "9999px",
-                  border: "1px solid var(--border-hairline)",
-                  backgroundColor: active  ? "var(--bg-ink)" : "var(--bg-surface)",
-                  color: active  ? "var(--text-on-ink)" : "var(--text-primary)",
-                  padding: "0.25rem 0.625rem",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: "11px",
-                  textTransform: "uppercase",
-                  cursor: "pointer",
-                }}
-              >
-                {tab}
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => setIsHelpOpen((v) => !v)}
-            style={{
-              borderRadius: "9999px",
-              border: "1px solid var(--border-hairline)",
-              backgroundColor: isHelpOpen  ? "var(--bg-ink)" : "var(--bg-surface)",
-              color: isHelpOpen  ? "var(--text-on-ink)" : "var(--text-primary)",
-              padding: "0.25rem 0.625rem",
-              fontFamily: "var(--font-mono)",
-              fontSize: "11px",
-              cursor: "pointer",
-            }}
-          >
-            Help
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsDoctorOpen(true)}
-            style={{
-              borderRadius: "9999px",
-              border: "1px solid var(--border-hairline)",
-              backgroundColor: "var(--bg-surface)",
-              color: "var(--text-primary)",
-              padding: "0.25rem 0.625rem",
-              fontFamily: "var(--font-mono)",
-              fontSize: "11px",
-              cursor: "pointer",
-            }}
-          >
-            Doctor
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                const next = await invoke<boolean>("toggle_blind_mode_cmd");
-                setAwarenessOn(next);
-              } catch (e) {
-                setErrorBanner(String(e));
-              }
-            }}
-            data-testid="awareness-toggle"
-            style={{
-              borderRadius: "9999px",
-              border: `1px solid ${awarenessOn ? "var(--accent-safe)" : "var(--accent-risk)"}`,
-              backgroundColor: awarenessOn ? "var(--accent-safe-bg)" : "var(--accent-risk-bg)",
-              color: awarenessOn ? "var(--accent-safe)" : "var(--accent-risk)",
-              padding: "0.25rem 0.625rem",
-              fontFamily: "var(--font-mono)",
-              fontSize: "11px",
-              cursor: "pointer",
-            }}
-          >
-            {awarenessOn ? "Awareness ON" : "Awareness OFF (Blind)"}
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              setSelPopupOpen(true);
-              setSelResult(null);
-              try {
-                const [txt, win] = await invoke<[string, string]>("capture_selected_text_cmd");
-                setSelText(txt);
-                setSelWindow(win);
-              } catch (e) {
-                setSelText("");
-                setSelWindow("");
-                setErrorBanner(String(e));
-              }
-            }}
-            style={{
-              borderRadius: "9999px",
-              border: "1px solid var(--border-hairline)",
-              backgroundColor: "var(--bg-surface)",
-              color: "var(--text-primary)",
-              padding: "0.25rem 0.625rem",
-              fontFamily: "var(--font-mono)",
-              fontSize: "11px",
-              cursor: "pointer",
-            }}
-          >
-            Selection
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                const next = await invoke<boolean>("toggle_private_chat_cmd");
-                setPrivateChat(next);
-              } catch {
-                setPrivateChat((p) => !p);
-              }
-            }}
-            data-testid="private-chat-toggle"
-            style={{
-              borderRadius: "9999px",
-              border: `1px solid ${privateChat ? "var(--accent-warn)" : "var(--border-hairline)"}`,
-              backgroundColor: privateChat ? "var(--accent-warn-bg)" : "var(--bg-surface)",
-              color: privateChat ? "var(--accent-warn)" : "var(--text-primary)",
-              padding: "0.25rem 0.625rem",
-              fontFamily: "var(--font-mono)",
-              fontSize: "11px",
-              cursor: "pointer",
-            }}
-          >
-            {privateChat ? "Private chat ON" : "Private chat OFF"}
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsMemoryOpen(true)}
-            style={{
-              borderRadius: "9999px",
-              border: "1px solid var(--border-hairline)",
-              backgroundColor: "var(--bg-surface)",
-              color: "var(--text-primary)",
-              padding: "0.25rem 0.625rem",
-              fontFamily: "var(--font-mono)",
-              fontSize: "11px",
-              cursor: "pointer",
-            }}
-          >
-            Memory
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsSettingsOpen(true)}
-            style={{
-              borderRadius: "9999px",
-              border: "1px solid var(--bg-ink)",
-              backgroundColor: "var(--bg-ink)",
-              color: "var(--text-on-ink)",
-              padding: "0.25rem 0.75rem",
-              fontFamily: "var(--font-mono)",
-              fontSize: "11px",
-              cursor: "pointer",
-            }}
-          >
-            Settings
-          </button>
-        </div>
-      </header>
-
-      {/* ── Notices & Error Banners (non-scrolling) ───────────────────────── */}
-      {notice && (
-        <div
-          role="status"
-          style={{
-            flexShrink: 0,
-            padding: "0.375rem 1rem",
-            backgroundColor: "var(--accent-safe-bg)",
-            borderBottom: "1px solid var(--border-hairline)",
-            fontFamily: "var(--font-mono)",
-            fontSize: "11px",
-            color: "var(--accent-safe)",
-            display: "flex",
-            justifyContent: "space-between",
-          }}
-        >
-          <span>{notice}</span>
-          <button type="button" onClick={() => setNotice(null)} style={{ background: "none", border: "none", cursor: "pointer" }}>
-            ×
-          </button>
-        </div>
-      )}
-      {errorBanner && (
-        <div
-          role="alert"
-          data-testid="console-error-banner"
-          style={{
-            flexShrink: 0,
-            padding: "0.375rem 1rem",
-            backgroundColor: "var(--accent-risk-bg)",
-            borderBottom: "1px solid var(--border-hairline)",
-            fontFamily: "var(--font-mono)",
-            fontSize: "11px",
-            color: "var(--accent-risk)",
-            display: "flex",
-            justifyContent: "space-between",
-          }}
-        >
-          <span>{errorBanner}</span>
-          <button type="button" onClick={() => setErrorBanner(null)} style={{ background: "none", border: "none", cursor: "pointer" }}>
-            ×
-          </button>
-        </div>
+      {sidebarOpen && (
+        <Sidebar
+          sessions={sidebarSessions}
+          activeId={activeSessionId}
+          onSelect={handleSelectSession}
+          onNew={handleNewSession}
+          providerLabel={currentProviderModel}
+          light={themeState.light}
+          onToggleTheme={toggleTheme}
+          onOpenPalette={() => setPaletteOpen(true)}
+          onOpenMemory={() => setIsMemoryOpen(true)}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenDoctor={() => setIsDoctorOpen(true)}
+        />
       )}
 
-      {/* ── Active Ringing Alarm Banner (Dismiss / Snooze 5m / 10m) ───────── */}
-      {ringingAlarm && (
-        <div
-          role="alertdialog"
-          data-testid="alarm-ringing-banner"
-          style={{
-            flexShrink: 0,
-            padding: "0.625rem 1rem",
-            backgroundColor: "var(--accent-warn-bg)",
-            borderBottom: "1px solid var(--accent-warn)",
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: "0.75rem",
-            flexWrap: "wrap",
-          }}
-        >
-          <span style={{ fontFamily: "var(--font-mono)", fontSize: "12px", fontWeight: 600, color: "var(--accent-warn)" }}>
-            ALARM RINGING: {ringingAlarm.label} ({ringingAlarm.formatted_time})
-          </span>
-          <div style={{ display: "flex", gap: "0.375rem" }}>
+      {/* Center workspace */}
+      <div className="relative flex min-w-0 flex-1 flex-col bg-bg">
+        {/* Compact 48px Header */}
+        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-bg/85 px-3 backdrop-blur-md">
+          <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
-              onClick={async () => {
-                await invoke("snooze_alarm_cmd", { id: ringingAlarm.id, minutes: 5 }).catch(() => {});
-                setRingingAlarm(null);
-              }}
-              style={{ borderRadius: "9999px", border: "1px solid var(--accent-warn)", backgroundColor: "var(--bg-surface)", color: "var(--accent-warn)", padding: "0.25rem 0.65rem", fontFamily: "var(--font-mono)", fontSize: "11px", cursor: "pointer" }}
+              onClick={() => setSidebarOpen((v) => !v)}
+              title="Toggle sidebar (Ctrl+B)"
+              aria-label="Toggle sidebar"
+              className="grid size-8 place-items-center rounded-lg text-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
             >
-              Snooze 5m
+              <PanelLeft size={15} />
             </button>
+            <span className="truncate text-[13px] font-medium text-fg">
+              {messages.length === 0 ? "Ruby Console" : activeSessionTitle}
+            </span>
+            {privateChat && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-warn/40 bg-warn/10 px-2 py-0.5 font-mono text-[10.5px] text-warn">
+                <Lock size={10} /> Private
+              </span>
+            )}
+            {blindMode && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 font-mono text-[10.5px] text-muted">
+                <EyeOff size={10} /> Blind
+              </span>
+            )}
+            {remoteStatus?.paired && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-add/40 bg-add/10 px-2 py-0.5 font-mono text-[10.5px] text-add">
+                <Wifi size={10} /> Remote
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1">
+            {(
+              [
+                { id: "briefing", label: "Briefing", icon: Sun },
+                { id: "alarms", label: "Alarms", icon: CalendarClock },
+                { id: "operator", label: "Operator", icon: Cpu },
+                { id: "mission", label: "Mission", icon: Sparkles },
+                { id: "voice", label: "Voice", icon: Mic },
+                { id: "remote", label: "Remote", icon: Radio },
+              ] as const
+            ).map((d) => {
+              const Icon = d.icon;
+              const active = activeDrawer === d.id;
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => setActiveDrawer(active ? "none" : d.id)}
+                  className={`hidden sm:inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55 ${
+                    active
+                      ? "bg-elevated text-fg border border-line-strong"
+                      : "text-muted hover:bg-hover hover:text-fg"
+                  }`}
+                >
+                  <Icon size={12} />
+                  <span>{d.label}</span>
+                </button>
+              );
+            })}
+
             <button
               type="button"
-              onClick={async () => {
-                await invoke("snooze_alarm_cmd", { id: ringingAlarm.id, minutes: 10 }).catch(() => {});
-                setRingingAlarm(null);
-              }}
-              style={{ borderRadius: "9999px", border: "1px solid var(--accent-warn)", backgroundColor: "var(--bg-surface)", color: "var(--accent-warn)", padding: "0.25rem 0.65rem", fontFamily: "var(--font-mono)", fontSize: "11px", cursor: "pointer" }}
+              data-testid="awareness-toggle"
+              onClick={() => setAwarenessOn((v) => !v)}
+              title="Toggle context awareness"
+              aria-label={awarenessOn ? "Awareness ON" : "Awareness OFF"}
+              className={`grid size-8 place-items-center rounded-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55 ${
+                awarenessOn ? "text-fg hover:bg-hover" : "text-muted/50 hover:bg-hover"
+              }`}
             >
-              Snooze 10m
+              <Eye size={14} />
             </button>
+
             <button
               type="button"
-              onClick={async () => {
-                await invoke("dismiss_alarm_cmd", { id: ringingAlarm.id }).catch(() => {});
-                setRingingAlarm(null);
-              }}
-              style={{ borderRadius: "9999px", border: "none", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", padding: "0.25rem 0.75rem", fontFamily: "var(--font-mono)", fontSize: "11px", cursor: "pointer" }}
+              onClick={handleCaptureSelection}
+              title="Capture selected text"
+              aria-label="Capture selected text"
+              className="grid size-8 place-items-center rounded-lg text-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
             >
-              Dismiss
+              <Terminal size={14} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsHelpOpen(true)}
+              title="Shortcuts & Help"
+              aria-label="Help"
+              className="grid size-8 place-items-center rounded-lg text-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
+            >
+              <HelpCircle size={14} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setRightPanelOpen((v) => !v)}
+              title="Toggle inspector panel (Ctrl+J)"
+              aria-label="Toggle right panel"
+              className={`grid size-8 place-items-center rounded-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55 ${
+                rightPanelOpen ? "bg-elevated text-fg" : "text-muted hover:bg-hover hover:text-fg"
+              }`}
+            >
+              <PanelRight size={15} />
             </button>
           </div>
-        </div>
-      )}
+        </header>
 
-      {/* ── Optional Help Card (B3 Dictation Modes Documentation) ─────────── */}
-      {isHelpOpen && (
-        <section
-          data-testid="console-help-panel"
-          style={{
-            flexShrink: 0,
-            padding: "0.75rem 1rem",
-            backgroundColor: "var(--bg-surface)",
-            borderBottom: "1px solid var(--border-hairline)",
-            fontSize: "12px",
-          }}
-        >
-          <strong style={{ fontFamily: "var(--font-mono)", textTransform: "uppercase", fontSize: "11px" }}>
-            Dictation Modes (Ctrl+Win)
-          </strong>
-          <ul style={{ margin: "0.35rem 0 0", paddingLeft: "1.25rem", color: "var(--text-muted)" }}>
-            <li>
-              <strong>External App Focused:</strong> Holding <code>Ctrl+Win</code> transcribes speech only and pastes/types it directly into the focused app (Notepad, browser, IDE).
-            </li>
-            <li>
-              <strong>Ruby Console Focused:</strong> Holding <code>Ctrl+Win</code> while this console is active sends your spoken transcript straight to Ruby chat and speaks the reply.
-            </li>
-            <li>
-              <strong>Cancel / Kill Switch:</strong> Press <code>Esc</code> to cancel dictation, or hold <code>Esc</code> for 1.2s for the global kill switch.
-            </li>
-          </ul>
-        </section>
-      )}
-
-      {/* ── Optional Side/Top Drawer (Operator / Mission / Voice / Remote) ── */}
-      {activeDrawer !== "none" && (
-        <section
-          data-testid="console-drawer"
-          style={{
-            flexShrink: 0,
-            maxHeight: "48vh",
-            overflowY: "auto",
-            padding: "0.75rem 1rem",
-            backgroundColor: "var(--bg-surface)",
-            borderBottom: "1px solid var(--border-hairline)",
-          }}
-        >
-          {activeDrawer === "briefing" && (
-            <MorningBriefingCard
-              report={briefingReport}
-              progressText={briefingProgress}
-              onRefresh={async () => {
-                setBriefingProgress("Checking inboxes & calendars...");
-                const rep = await invoke<MorningBriefingReport>("run_morning_briefing_now", { forceRefresh: true });
-                setBriefingReport(rep);
-                setBriefingProgress(null);
-              }}
-              onReadAloud={() => {
-                sendChatText("read my briefing");
-              }}
-            />
-          )}
-
-          {activeDrawer === "alarms" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <strong style={{ fontFamily: "var(--font-mono)", fontSize: "11px", textTransform: "uppercase" }}>
-                  Alarms &amp; Reminders ({alarmsList.length})
-                </strong>
-                <button
-                  type="button"
-                  onClick={async () => setAlarmsList(await invoke("list_alarms"))}
-                  style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.15rem 0.6rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}
-                >
-                  Refresh
-                </button>
-              </div>
-              {alarmsList.length === 0 ? (
-                <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>No active alarms. Try &ldquo;set an alarm for 4 pm&rdquo;.</span>
-              ) : (
-                alarmsList.map((a) => (
-                  <div key={a.id} style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", borderTop: "1px solid var(--border-hairline)", paddingTop: "0.25rem" }}>
-                    <span>
-                      <strong>{a.label}</strong> — {new Date(a.fire_at_utc).toLocaleString()} ({a.repeat_rule}, {a.status})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await invoke("cancel_alarm_cmd", { id: a.id });
-                        setAlarmsList(await invoke("list_alarms"));
-                      }}
-                      style={{ borderRadius: "9999px", border: "1px solid var(--accent-risk)", color: "var(--accent-risk)", backgroundColor: "var(--bg-surface)", padding: "0.1rem 0.5rem", fontSize: "10px" }}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ))
-              )}
-
-              <div style={{ borderTop: "1px solid var(--border-hairline)", paddingTop: "0.5rem" }}>
-                <strong style={{ fontFamily: "var(--font-mono)", fontSize: "11px", textTransform: "uppercase" }}>
-                  Ruby To-Dos ({todosList.length})
-                </strong>
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (!newTodoTitle.trim()) return;
-                    await invoke("add_todo_cmd", { title: newTodoTitle.trim(), dueDate: null });
-                    setNewTodoTitle("");
-                    setTodosList(await invoke("list_todos_cmd"));
-                  }}
-                  style={{ display: "flex", gap: "0.5rem", marginTop: "0.35rem" }}
-                >
-                  <input
-                    value={newTodoTitle}
-                    onChange={(e) => setNewTodoTitle(e.target.value)}
-                    placeholder="Add a local to-do..."
-                    style={{ flex: 1, border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.3rem 0.6rem", fontSize: "12px" }}
-                  />
-                  <button type="submit" style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", border: "none", padding: "0.3rem 0.75rem", fontSize: "11px" }}>
-                    Add
-                  </button>
-                </form>
-                {todosList.map((t) => (
-                  <div key={t.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px", marginTop: "0.25rem" }}>
-                    <label style={{ display: "flex", alignItems: "center", gap: "0.35rem", textDecoration: t.completed ? "line-through" : "none" }}>
-                      <input
-                        type="checkbox"
-                        checked={t.completed}
-                        onChange={async (e) => {
-                          await invoke("toggle_todo_cmd", { id: t.id, completed: e.target.checked });
-                          setTodosList(await invoke("list_todos_cmd"));
-                        }}
-                      />
-                      {t.title}
-                    </label>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await invoke("delete_todo_cmd", { id: t.id });
-                        setTodosList(await invoke("list_todos_cmd"));
-                      }}
-                      style={{ background: "none", border: "none", color: "var(--accent-risk)", cursor: "pointer", fontSize: "11px" }}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {activeDrawer === "operator" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-              <div style={{ display: "flex", gap: "0.5rem" }}>
-                <button
-                  type="button"
-                  onClick={() => setActiveOperatorTab("live")}
-                  style={{
-                    borderRadius: "9999px",
-                    border: "1px solid var(--border-hairline)",
-                    padding: "0.2rem 0.6rem",
-                    fontSize: "11px",
-                    fontFamily: "var(--font-mono)",
-                    backgroundColor: activeOperatorTab === "live"  ? "var(--bg-ink)" : "var(--bg-canvas)",
-                    color: activeOperatorTab === "live"  ? "var(--text-on-ink)" : "var(--text-primary)",
-                  }}
-                >
-                  Mode A: Live Computer Use
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveOperatorTab("background")}
-                  style={{
-                    borderRadius: "9999px",
-                    border: "1px solid var(--border-hairline)",
-                    padding: "0.2rem 0.6rem",
-                    fontSize: "11px",
-                    fontFamily: "var(--font-mono)",
-                    backgroundColor: activeOperatorTab === "background"  ? "var(--bg-ink)" : "var(--bg-canvas)",
-                    color: activeOperatorTab === "background"  ? "var(--text-on-ink)" : "var(--text-primary)",
-                  }}
-                >
-                  Mode B: Background Jobs
-                </button>
-              </div>
-              {activeOperatorTab === "live" ? (
-                <form onSubmit={handleStartComputerUse} style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
-                  <input
-                    value={cuGoal}
-                    onChange={(e) => setCuGoal(e.target.value)}
-                    placeholder="Computer Use goal..."
-                    style={{ flex: 1, minWidth: 160, border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.35rem 0.6rem", fontSize: "12px" }}
-                  />
-                  <label style={{ fontSize: "11px", fontFamily: "var(--font-mono)", display: "flex", alignItems: "center", gap: "0.25rem" }}>
-                    <input type="checkbox" checked={cuDryRun} onChange={(e) => setCuDryRun(e.target.checked)} />
-                    Dry run
-                  </label>
-                  <button type="submit" style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", border: "none", padding: "0.35rem 0.75rem", fontSize: "11px" }}>
-                    Start
-                  </button>
-                  {cuIsActing && (
-                    <button
-                      type="button"
-                      onClick={() => invoke("stop_computer_use_task")}
-                      style={{ borderRadius: "9999px", backgroundColor: "var(--accent-risk)", color: "var(--text-on-accent)", border: "none", padding: "0.35rem 0.75rem", fontSize: "11px" }}
-                    >
-                      Stop ({cuCurrentGoal})
-                    </button>
-                  )}
-                  {cuSteps.length > 0 && (
-                    <div style={{ width: "100%", fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-muted)" }}>
-                      {cuSteps.slice(-5).map((s) => (
-                        <div key={s.step}>
-                          #{s.step} [{s.action_type}] {s.target_window_title} — {s.status}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </form>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      if (!bgGoal.trim()) return;
-                      await invoke("submit_background_job", { goal: bgGoal.trim() });
-                      setBgGoal("");
-                      setBgJobs(await invoke<BgJobItem[]>("list_background_jobs", { limit: 10 }));
-                    }}
-                    style={{ display: "flex", gap: "0.5rem" }}
-                  >
-                    <input
-                      value={bgGoal}
-                      onChange={(e) => setBgGoal(e.target.value)}
-                      placeholder="Background task goal..."
-                      style={{ flex: 1, border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.35rem 0.6rem", fontSize: "12px" }}
-                    />
-                    <button type="submit" style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", border: "none", padding: "0.35rem 0.75rem", fontSize: "11px" }}>
-                      Queue Job
-                    </button>
-                  </form>
-                  {bgJobs.map((j) => (
-                    <div key={j.id} style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", fontFamily: "var(--font-mono)", borderTop: "1px solid var(--border-hairline)", paddingTop: "0.25rem" }}>
-                      <span>[{j.status}] {j.goal}</span>
-                      <div style={{ display: "flex", gap: "0.35rem" }}>
-                        <button type="button" onClick={async () => setSelectedJobLogs({ id: j.id, logs: await invoke<string[]>("get_background_job_logs", { id: j.id }) })}>Logs</button>
-                        <button type="button" onClick={() => invoke("cancel_background_job", { id: j.id })}>Cancel</button>
-                      </div>
-                    </div>
-                  ))}
-                  {selectedJobLogs && (
-                    <pre style={{ fontSize: "11px", backgroundColor: "var(--bg-canvas)", padding: "0.5rem", borderRadius: "0.5rem", overflowX: "auto" }}>
-                      {selectedJobLogs.logs.join("\n")}
-                    </pre>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {activeDrawer === "mission" && (
-            <form onSubmit={handleStartMission} style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
-                <input
-                  value={missionGoal}
-                  onChange={(e) => setMissionGoal(e.target.value)}
-                  placeholder="Mission goal (supervised coding loop)..."
-                  style={{ flex: 1, minWidth: 160, border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.35rem 0.6rem", fontSize: "12px" }}
-                />
-                <input
-                  value={missionWorkspace}
-                  onChange={(e) => setMissionWorkspace(e.target.value)}
-                  placeholder="Workspace root"
-                  style={{ width: 160, border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.35rem 0.6rem", fontSize: "12px", fontFamily: "var(--font-mono)" }}
-                />
-                <label style={{ fontSize: "11px", fontFamily: "var(--font-mono)" }}>
-                  <input type="checkbox" checked={missionDryRun} onChange={(e) => setMissionDryRun(e.target.checked)} /> Dry run
-                </label>
-                <button type="submit" style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", border: "none", padding: "0.35rem 0.75rem", fontSize: "11px" }}>
-                  Start Mission
-                </button>
-                <button type="button" onClick={() => invoke("stop_mission_mode")} style={{ borderRadius: "9999px", border: "1px solid var(--accent-risk)", color: "var(--accent-risk)", backgroundColor: "var(--bg-surface)", padding: "0.35rem 0.75rem", fontSize: "11px" }}>
-                  Stop
-                </button>
-              </div>
-              {missionStatus?.summary && (
-                <div style={{ fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-muted)" }}>
-                  Mission {missionStatus.summary.mission_id}: {missionStatus.summary.final_status} ({missionStatus.summary.total_steps} steps, {missionStatus.summary.elapsed_seconds}s)
-                </div>
-              )}
-            </form>
-          )}
-
-          {activeDrawer === "voice" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-              <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-                <span style={{ fontFamily: "var(--font-mono)", fontSize: "11px" }}>Status: {liveStatus}</span>
-                <button type="button" onClick={() => invoke("start_voice_live").then(() => setLiveStatus("starting"))} style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", padding: "0.25rem 0.6rem", fontSize: "11px" }}>Start Live</button>
-                <button type="button" onClick={() => invoke("stop_voice_live").then(() => setLiveStatus("idle"))} style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", padding: "0.25rem 0.6rem", fontSize: "11px" }}>Stop Live</button>
-                <button type="button" onClick={async () => setLiveTranscript(await invoke("get_voice_live_transcript"))} style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", padding: "0.25rem 0.6rem", fontSize: "11px" }}>Refresh</button>
-              </div>
-              {liveTranscript.map((t, idx) => (
-                <div key={idx} style={{ fontSize: "12px", color: "var(--text-muted)" }}>{t.text}</div>
-              ))}
-            </div>
-          )}
-
-          {activeDrawer === "remote" && (
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontFamily: "var(--font-mono)", fontSize: "11px" }}>
-              <span>
-                Telegram Remote: {remoteStatus?.enabled ? (remoteStatus.paired ? `Paired (${remoteStatus.paired_user_id})` : "Enabled, Unpaired") : "Disabled"}
-              </span>
-              {remoteStatus?.paired && (
-                <button
-                  type="button"
-                  onClick={async () => setRemoteStatus(await invoke<RemoteStatus>("disconnect_remote"))}
-                  style={{ borderRadius: "9999px", border: "1px solid var(--accent-risk)", color: "var(--accent-risk)", backgroundColor: "var(--bg-surface)", padding: "0.25rem 0.6rem" }}
-                >
-                  Disconnect
-                </button>
-              )}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* ── Scrollable Message Area (flex: 1, min-height: 0) ──────────────── */}
-      <main
-        style={{
-          flex: 1,
-          minHeight: 0,
-          position: "relative",
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
-        <div
-          ref={scrollContainerRef}
-          onScroll={handleScroll}
-          data-testid="message-scroll-area"
-          style={{
-            flex: 1,
-            minHeight: 0,
-            overflowY: "auto",
-            padding: "1rem",
-            display: "flex",
-            flexDirection: "column",
-            gap: "0.75rem",
-          }}
-        >
-          {messages.map((msg) => (
-            <article
-              key={msg.id}
-              data-testid={`message-${msg.role}`}
-              style={{
-                alignSelf: msg.role === "user" ? "flex-end" : "flex-start",
-                maxWidth: "85%",
-                backgroundColor: msg.role === "user"  ? "var(--bg-ink)" : "var(--bg-surface)",
-                color: msg.role === "user"  ? "var(--text-on-ink)" : "var(--text-primary)",
-                border: "1px solid var(--border-hairline)",
-                borderRadius: "1rem",
-                padding: "0.75rem 1rem",
-              }}
+        {/* Status / Alert Banners */}
+        {notice && (
+          <div className="flex items-center justify-between gap-2 border-b border-line bg-surface px-4 py-1.5 text-[12px] text-fg">
+            <span>{notice}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="text-muted hover:text-fg"
+              aria-label="Dismiss notice"
             >
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: "1rem",
-                  marginBottom: "0.25rem",
-                  fontFamily: "var(--font-mono)",
-                  fontSize: "10px",
-                  textTransform: "uppercase",
-                  color: msg.role === "user"  ? "var(--border-hairline)" : "var(--text-muted)",
-                }}
-              >
-                <span>{msg.role === "user" ? "You" : `Ruby${msg.emotion ? ` · ${msg.emotion}` : ""}`}</span>
-                <span>{msg.timestamp}</span>
-              </div>
-              <ConsoleMarkdown content={msg.text} />
-              {msg.role === "assistant" && msg.memoriesUsed && msg.memoriesUsed.length > 0 && (
-                <details data-testid="memories-used-disclosure" style={{ marginTop: "0.5rem", borderTop: "1px solid var(--border-subtle)", paddingTop: "0.35rem", fontSize: "11px", color: "var(--text-muted)" }}>
-                  <summary style={{ cursor: "pointer", fontFamily: "var(--font-mono)", fontSize: "10px" }}>
-                    Memories used ({msg.memoriesUsed.length})
-                  </summary>
-                  <ul style={{ margin: "0.35rem 0 0 1rem", padding: 0 }}>
-                    {msg.memoriesUsed.map((mem) => (
-                      <li key={mem.id} style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", marginBottom: "0.2rem" }}>
-                        <span>{mem.text}</span>
-                        <span style={{ display: "flex", gap: "0.3rem" }}>
-                          <button type="button" onClick={() => setIsMemoryOpen(true)} style={{ fontSize: "10px", textDecoration: "underline", background: "none", border: "none", cursor: "pointer" }}>Open</button>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-            </article>
-          ))}
-
-          {/* Static Memory Proposal Card (B2) */}
-          {pendingProposals.length > 0 && (
-            <div data-testid="memory-proposal-card" style={{ alignSelf: "flex-start", maxWidth: "85%", backgroundColor: "var(--bg-surface)", border: "1px solid var(--border-hairline)", borderRadius: "0.875rem", padding: "0.65rem 0.9rem", fontSize: "12px" }}>
-              <div style={{ fontFamily: "var(--font-mono)", fontSize: "10px", textTransform: "uppercase", color: "var(--text-muted)" }}>
-                {pendingProposals[0].supersedes_text ? "Memory Update Proposal" : "Memory Proposal"}
-              </div>
-              {pendingProposals[0].supersedes_text && (
-                <div style={{ fontSize: "11px", color: "var(--accent-warn)", marginTop: "0.2rem" }}>
-                  Replaces: &ldquo;{pendingProposals[0].supersedes_text}&rdquo;
-                </div>
-              )}
-              {editingProposalId === pendingProposals[0].id ? (
-                <div style={{ display: "flex", gap: "0.4rem", marginTop: "0.35rem" }}>
-                  <input value={editingProposalText} onChange={(e) => setEditingProposalText(e.target.value)} style={{ flex: 1, border: "1px solid var(--border-hairline)", borderRadius: "0.4rem", padding: "0.2rem 0.4rem", fontSize: "12px" }} />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const p = pendingProposals[0];
-                      await invoke("accept_proposal_cmd", { proposalId: p.id, editedText: editingProposalText });
-                      setEditingProposalId(null);
-                      setPendingProposals((prev) => prev.slice(1));
-                    }}
-                    style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", padding: "0.2rem 0.6rem", fontSize: "11px" }}
-                  >
-                    Save
-                  </button>
-                </div>
-              ) : (
-                <div style={{ marginTop: "0.25rem", color: "var(--text-primary)" }}>
-                  Remember: <strong>{pendingProposals[0].text}</strong>?
-                </div>
-              )}
-              <div style={{ display: "flex", gap: "0.35rem", marginTop: "0.45rem" }}>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const p = pendingProposals[0];
-                    await invoke("accept_proposal_cmd", { proposalId: p.id, editedText: null });
-                    setPendingProposals((prev) => prev.slice(1));
-                  }}
-                  style={{ borderRadius: "9999px", backgroundColor: "var(--accent-safe)", color: "var(--text-on-accent)", padding: "0.2rem 0.65rem", fontSize: "11px" }}
-                >
-                  Save
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingProposalId(pendingProposals[0].id);
-                    setEditingProposalText(pendingProposals[0].text);
-                  }}
-                  style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.2rem 0.65rem", fontSize: "11px" }}
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const p = pendingProposals[0];
-                    await invoke("reject_proposal_cmd", { proposalId: p.id });
-                    setPendingProposals((prev) => prev.slice(1));
-                  }}
-                  style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.2rem 0.65rem", fontSize: "11px" }}
-                >
-                  No
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const p = pendingProposals[0];
-                    await invoke("suppress_proposal_cmd", { proposalId: p.id, pattern: p.text });
-                    setPendingProposals((prev) => prev.slice(1));
-                  }}
-                  style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.2rem 0.65rem", fontSize: "11px" }}
-                >
-                  Never ask about this
-                </button>
-              </div>
-            </div>
-          )}
-
-          {isThinking && (
-            <div
-              data-testid="thinking-status"
-              style={{
-                alignSelf: "flex-start",
-                borderRadius: "9999px",
-                border: "1px solid var(--border-hairline)",
-                backgroundColor: "var(--bg-surface)",
-                padding: "0.35rem 0.875rem",
-                fontFamily: "var(--font-mono)",
-                fontSize: "11px",
-                color: "var(--text-muted)",
-              }}
-            >
-              Ruby is thinking...
-            </div>
-          )}
-        </div>
-
-        {isUserScrolledUp && (
-          <button
-            type="button"
-            data-testid="jump-to-latest"
-            onClick={jumpToLatest}
-            style={{
-              position: "absolute",
-              bottom: "0.75rem",
-              right: "1.25rem",
-              borderRadius: "9999px",
-              border: "1px solid var(--bg-ink)",
-              backgroundColor: "var(--bg-surface)",
-              color: "var(--text-primary)",
-              padding: "0.35rem 0.875rem",
-              fontFamily: "var(--font-mono)",
-              fontSize: "11px",
-              fontWeight: 600,
-              cursor: "pointer",
-            }}
-          >
-            Jump to latest ↓
-          </button>
+              <X size={13} />
+            </button>
+          </div>
         )}
-      </main>
 
-      {/* ── Fixed Composer Footer ─────────────────────────────────────────── */}
-      <footer
-        data-testid="console-composer"
-        style={{
-          flexShrink: 0,
-          backgroundColor: "var(--bg-surface)",
-          borderTop: "1px solid var(--border-hairline)",
-          padding: "0.75rem 1rem",
-          display: "flex",
-          flexDirection: "column",
-          gap: "0.5rem",
-        }}
-      >
-        {pendingSuggestion && (
+        {errorBanner && (
           <div
-            data-testid="suggestion-chip-bar"
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "0.5rem",
-              padding: "0.375rem 0.75rem",
-              borderRadius: "0.75rem",
-              border: "1px solid var(--border-hairline)",
-              backgroundColor: "var(--accent-warn-bg)",
-              fontFamily: "var(--font-mono)",
-              fontSize: "11px",
-              color: "var(--accent-warn)",
-            }}
+            role="alert"
+            className="flex items-center justify-between gap-2 border-b border-del/40 bg-del/10 px-4 py-1.5 text-[12px] text-del"
           >
-            <span>Suggested action: {pendingSuggestion.action}</span>
-            <div style={{ display: "flex", gap: "0.35rem" }}>
+            <span className="flex items-center gap-1.5">
+              <ShieldAlert size={13} /> {errorBanner}
+            </span>
+            <button
+              type="button"
+              onClick={() => setErrorBanner(null)}
+              className="hover:opacity-80"
+              aria-label="Dismiss error"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
+        {ringingAlarm && (
+          <div className="flex items-center justify-between gap-3 border-b border-warn/40 bg-warn/10 px-4 py-2 text-[12.5px]">
+            <div className="flex items-center gap-2 text-warn font-medium">
+              <Bell size={14} />
+              <span>
+                Alarm: {ringingAlarm.label} ({ringingAlarm.formatted_time})
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => {
-                  if (pendingSuggestion.action === "computer_use") {
-                    setCuGoal(pendingSuggestion.prompt);
-                    setActiveDrawer("operator");
-                    setActiveOperatorTab("live");
-                  } else if (pendingSuggestion.action === "mission") {
-                    setMissionGoal(pendingSuggestion.prompt);
-                    setActiveDrawer("mission");
-                  } else {
-                    setBgGoal(pendingSuggestion.prompt);
-                    setActiveDrawer("operator");
-                    setActiveOperatorTab("background");
-                  }
-                  setPendingSuggestion(null);
+                onClick={async () => {
+                  await invoke("snooze_alarm_cmd", { id: ringingAlarm.id, minutes: 5 }).catch(() => {});
+                  setRingingAlarm(null);
                 }}
-                style={{
-                  borderRadius: "9999px",
-                  border: "1px solid var(--accent-warn)",
-                  backgroundColor: "var(--bg-surface)",
-                  color: "var(--accent-warn)",
-                  padding: "0.125rem 0.625rem",
-                  cursor: "pointer",
-                }}
+                className="rounded-lg border border-line bg-elevated px-2.5 py-1 text-[11.5px] text-fg hover:bg-hover"
               >
-                Open in {pendingSuggestion.action}
+                Snooze 5m
               </button>
               <button
                 type="button"
-                onClick={() => setPendingSuggestion(null)}
-                style={{ background: "none", border: "none", cursor: "pointer" }}
+                onClick={async () => {
+                  await invoke("snooze_alarm_cmd", { id: ringingAlarm.id, minutes: 10 }).catch(() => {});
+                  setRingingAlarm(null);
+                }}
+                className="rounded-lg border border-line bg-elevated px-2.5 py-1 text-[11.5px] text-fg hover:bg-hover"
+              >
+                Snooze 10m
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await invoke("dismiss_alarm_cmd", { id: ringingAlarm.id }).catch(() => {});
+                  setRingingAlarm(null);
+                }}
+                className="rounded-lg bg-accent px-2.5 py-1 text-[11.5px] font-medium text-bg hover:opacity-90"
               >
                 Dismiss
               </button>
@@ -1412,241 +1081,697 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
           </div>
         )}
 
-        <div style={{ display: "flex", gap: "0.5rem", alignItems: "flex-end" }}>
-          <textarea
-            ref={textareaRef}
-            data-testid="chat-input"
-            aria-label="Message Ruby"
-            rows={1}
-            value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
-            onKeyDown={handleComposerKeyDown}
-            placeholder="Ask Ruby anything... (Enter to send, Shift+Enter for newline, Ctrl+Win to dictate)"
-            style={{
-              flex: 1,
-              resize: "none",
-              borderRadius: "1rem",
-              border: "1px solid var(--border-hairline)",
-              backgroundColor: "var(--bg-canvas)",
-              padding: "0.5rem 0.875rem",
-              fontFamily: "var(--font-sans)",
-              fontSize: "14px",
-              lineHeight: "20px",
-              color: "var(--text-primary)",
-              outline: "none",
-            }}
-          />
-          <button
-            type="button"
-            data-testid="send-button"
-            disabled={!inputText.trim() || isThinking}
-            onClick={() => {
-              const text = inputText;
-              setInputText("");
-              sendChatText(text);
-            }}
-            style={{
-              borderRadius: "9999px",
-              border: "none",
-              backgroundColor: "var(--bg-ink)",
-              color: "var(--text-on-ink)",
-              padding: "0.5rem 1.25rem",
-              fontFamily: "var(--font-sans)",
-              fontSize: "13px",
-              fontWeight: 500,
-              cursor: "pointer",
-              opacity: !inputText.trim() || isThinking ? 0.5 : 1,
-            }}
-          >
-            Send
-          </button>
-          <button
-            type="button"
-            onClick={() => invoke("cancel_speech").catch(() => {})}
-            style={{
-              borderRadius: "9999px",
-              border: "1px solid var(--border-hairline)",
-              backgroundColor: "var(--bg-surface)",
-              color: "var(--text-primary)",
-              padding: "0.5rem 0.875rem",
-              fontFamily: "var(--font-mono)",
-              fontSize: "11px",
-              cursor: "pointer",
-            }}
-          >
-            Stop Speech
-          </button>
-        </div>
-      </footer>
-
-      {/* ── Tool Confirmation Modal ───────────────────────────────────────── */}
-      {cuConfirmation && (
-        <div
-          role="alertdialog"
-          style={{
-            position: "fixed",
-            inset: 0,
-            backgroundColor: "rgba(0,0,0,0.45)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 50,
-          }}
-        >
-          <div
-            style={{
-              backgroundColor: "var(--bg-surface)",
-              border: "1px solid var(--accent-risk)",
-              borderRadius: "1rem",
-              padding: "1.25rem",
-              maxWidth: 420,
-              width: "90%",
-            }}
-          >
-            <h3 style={{ fontFamily: "var(--font-display)", margin: 0 }}>
-              Confirm Tool Execution: {cuConfirmation.tool_name}
-            </h3>
-            <p style={{ fontSize: "12px", color: "var(--text-muted)" }}>{cuConfirmation.description}</p>
-            <input
-              value={cuConfirmCodeInput}
-              onChange={(e) => setCuConfirmCodeInput(e.target.value)}
-              placeholder={`Enter code (${cuConfirmation.code})`}
-              style={{ width: "100%", border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.4rem", fontFamily: "var(--font-mono)", fontSize: "12px" }}
-            />
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem", marginTop: "0.75rem" }}>
-              <button type="button" onClick={() => setCuConfirmation(null)}>Cancel</button>
+        {cuConfirmation && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-warn/40 bg-warn/10 px-4 py-2 text-[12px]">
+            <div className="min-w-0 flex-1">
+              <span className="font-mono font-medium text-warn">Confirm {cuConfirmation.tool_name}: </span>
+              <span className="text-fg">{cuConfirmation.description}</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={cuConfirmCodeInput}
+                onChange={(e) => setCuConfirmCodeInput(e.target.value)}
+                placeholder={`Code (${cuConfirmation.code})`}
+                className="w-28 rounded-lg border border-line bg-surface px-2 py-1 font-mono text-[11.5px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
+              />
               <button
                 type="button"
                 onClick={async () => {
-                  await invoke("confirm_tool_execution", { code: cuConfirmCodeInput.trim() });
-                  setCuConfirmation(null);
-                  setCuConfirmCodeInput("");
+                  try {
+                    await invoke("confirm_tool_execution", { code: cuConfirmCodeInput.trim() || cuConfirmation.code });
+                    setCuConfirmation(null);
+                    setCuConfirmCodeInput("");
+                    setNotice("Tool execution confirmed");
+                  } catch (err) {
+                    setErrorBanner(String(err));
+                  }
                 }}
+                className="rounded-lg bg-accent px-2.5 py-1 text-[11.5px] font-medium text-bg hover:opacity-90"
               >
                 Confirm
               </button>
+              <button
+                type="button"
+                onClick={() => setCuConfirmation(null)}
+                className="rounded-lg border border-line bg-elevated px-2.5 py-1 text-[11.5px] text-muted hover:text-fg"
+              >
+                Cancel
+              </button>
             </div>
           </div>
-        </div>
+        )}
+
+        {pendingProposals.length > 0 && (
+          <div className="border-b border-line bg-surface px-4 py-2 text-[12px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 font-medium text-fg">
+                <Brain size={13} className="text-accent" />
+                Memory Proposal ({pendingProposals.length})
+              </span>
+              <span className="font-mono text-[11px] text-muted">{pendingProposals[0].kind}</span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+              {editingProposalId === pendingProposals[0].id ? (
+                <input
+                  type="text"
+                  value={editingProposalText}
+                  onChange={(e) => setEditingProposalText(e.target.value)}
+                  className="min-w-0 flex-1 rounded-lg border border-line bg-bg px-2.5 py-1 text-[12px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
+                />
+              ) : (
+                <span className="min-w-0 flex-1 text-fg">{pendingProposals[0].text}</span>
+              )}
+              <div className="flex items-center gap-1.5">
+                {editingProposalId === pendingProposals[0].id ? (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const p = pendingProposals[0];
+                      await invoke("accept_proposal_cmd", { proposalId: p.id, editedText: editingProposalText }).catch(() => {});
+                      setPendingProposals((prev) => prev.slice(1));
+                      setEditingProposalId(null);
+                    }}
+                    className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-medium text-bg"
+                  >
+                    Save
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const p = pendingProposals[0];
+                        await invoke("accept_proposal_cmd", { proposalId: p.id, editedText: null }).catch(() => {});
+                        setPendingProposals((prev) => prev.slice(1));
+                      }}
+                      className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-medium text-bg"
+                    >
+                      Remember
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingProposalId(pendingProposals[0].id);
+                        setEditingProposalText(pendingProposals[0].text);
+                      }}
+                      className="rounded-lg border border-line bg-elevated px-2.5 py-1 text-[11px] text-fg hover:bg-hover"
+                    >
+                      Edit
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const p = pendingProposals[0];
+                    await invoke("reject_proposal_cmd", { proposalId: p.id }).catch(() => {});
+                    setPendingProposals((prev) => prev.slice(1));
+                  }}
+                  className="rounded-lg border border-line bg-elevated px-2.5 py-1 text-[11px] text-muted hover:text-fg"
+                >
+                  Dismiss
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const p = pendingProposals[0];
+                    await invoke("suppress_proposal_cmd", { proposalId: p.id, pattern: p.text }).catch(() => {});
+                    setPendingProposals((prev) => prev.slice(1));
+                  }}
+                  className="rounded-lg border border-line bg-elevated px-2.5 py-1 text-[11px] text-del hover:bg-hover"
+                >
+                  Never ask
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Active Drawer Overlay */}
+        {activeDrawer !== "none" && (
+          <div className="border-b border-line bg-panel px-4 py-3 text-[12.5px]">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-muted">
+                {activeDrawer}
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveDrawer("none")}
+                className="rounded-md p-1 text-muted hover:bg-hover hover:text-fg"
+                aria-label="Close drawer"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            {activeDrawer === "briefing" && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-muted">
+                    {briefingProgress ?? "Morning Briefing overview"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setBriefingProgress("Refreshing briefing…");
+                      try {
+                        const rep = await invoke<MorningBriefingReport>("run_morning_briefing_now", {
+                          forceRefresh: true,
+                        });
+                        setBriefingReport(rep);
+                      } catch (err) {
+                        setErrorBanner(String(err));
+                      } finally {
+                        setBriefingProgress(null);
+                      }
+                    }}
+                    className="rounded-lg bg-accent px-3 py-1 text-[11.5px] font-medium text-bg hover:opacity-90"
+                  >
+                    Refresh Briefing
+                  </button>
+                </div>
+                <MorningBriefingCard
+                  report={briefingReport}
+                  progressText={briefingProgress}
+                  onRefresh={async () => {
+                    setBriefingProgress("Refreshing briefing…");
+                    try {
+                      const rep = await invoke<MorningBriefingReport>("run_morning_briefing_now", {
+                        forceRefresh: true,
+                      });
+                      setBriefingReport(rep);
+                    } catch (err) {
+                      setErrorBanner(String(err));
+                    } finally {
+                      setBriefingProgress(null);
+                    }
+                  }}
+                  onReadAloud={() => {
+                    if (briefingReport?.top_priorities?.length) {
+                      sendChatText("Read my morning briefing aloud.");
+                    }
+                  }}
+                />
+              </div>
+            )}
+
+            {activeDrawer === "alarms" && (
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-fg">Alarms</span>
+                    <button
+                      type="button"
+                      onClick={async () =>
+                        setAlarmsList(
+                          await invoke<
+                            Array<{ id: string; label: string; fire_at_utc: string; repeat_rule: string; status: string }>
+                          >("list_alarms").catch(() => [])
+                        )
+                      }
+                      className="rounded-lg border border-line bg-elevated px-2 py-0.5 text-[11px] text-fg hover:bg-hover"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                  {alarmsList.length === 0 ? (
+                    <p className="text-[12px] text-muted">No alarms scheduled.</p>
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {alarmsList.map((a) => (
+                        <li
+                          key={a.id}
+                          className="flex items-center justify-between rounded-lg border border-line bg-surface px-2.5 py-1.5"
+                        >
+                          <span className="truncate text-fg">
+                            {a.label} <span className="font-mono text-[11px] text-muted">{a.fire_at_utc}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await invoke("cancel_alarm_cmd", { id: a.id }).catch(() => {});
+                              setAlarmsList(
+                                await invoke<
+                                  Array<{ id: string; label: string; fire_at_utc: string; repeat_rule: string; status: string }>
+                                >("list_alarms").catch(() => [])
+                              );
+                            }}
+                            className="text-[11px] text-del hover:underline"
+                          >
+                            Cancel
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <span className="font-medium text-fg">Todos</span>
+                  <form
+                    className="flex gap-1.5"
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!newTodoTitle.trim()) return;
+                      await invoke("add_todo_cmd", { title: newTodoTitle.trim(), dueDate: null }).catch(() => {});
+                      setNewTodoTitle("");
+                      setTodosList(
+                        await invoke<Array<{ id: string; title: string; due_date: string | null; completed: boolean }>>(
+                          "list_todos_cmd"
+                        ).catch(() => [])
+                      );
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={newTodoTitle}
+                      onChange={(e) => setNewTodoTitle(e.target.value)}
+                      placeholder="Add a todo…"
+                      className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-[12px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-accent px-2.5 py-1 text-[11.5px] font-medium text-bg"
+                    >
+                      Add
+                    </button>
+                  </form>
+                  <ul className="space-y-1">
+                    {todosList.map((t) => (
+                      <li
+                        key={t.id}
+                        className="flex items-center justify-between rounded-lg border border-line bg-surface px-2.5 py-1"
+                      >
+                        <label className="flex items-center gap-2 text-fg">
+                          <input
+                            type="checkbox"
+                            checked={t.completed}
+                            onChange={async (e) => {
+                              await invoke("toggle_todo_cmd", { id: t.id, completed: e.target.checked }).catch(() => {});
+                              setTodosList(
+                                await invoke<Array<{ id: string; title: string; due_date: string | null; completed: boolean }>>(
+                                  "list_todos_cmd"
+                                ).catch(() => [])
+                              );
+                            }}
+                          />
+                          <span className={t.completed ? "line-through text-muted" : ""}>{t.title}</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await invoke("delete_todo_cmd", { id: t.id }).catch(() => {});
+                            setTodosList(
+                              await invoke<Array<{ id: string; title: string; due_date: string | null; completed: boolean }>>(
+                                "list_todos_cmd"
+                              ).catch(() => [])
+                            );
+                          }}
+                          className="text-[11px] text-muted hover:text-del"
+                        >
+                          Delete
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+
+            {activeDrawer === "operator" && (
+              <div className="space-y-3">
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveOperatorTab("live")}
+                    className={`rounded-lg px-2.5 py-1 text-[11.5px] ${
+                      activeOperatorTab === "live"
+                        ? "bg-elevated text-fg border border-line-strong"
+                        : "text-muted hover:text-fg"
+                    }`}
+                  >
+                    Computer Use
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveOperatorTab("background")}
+                    className={`rounded-lg px-2.5 py-1 text-[11.5px] ${
+                      activeOperatorTab === "background"
+                        ? "bg-elevated text-fg border border-line-strong"
+                        : "text-muted hover:text-fg"
+                    }`}
+                  >
+                    Background Jobs ({bgJobs.length})
+                  </button>
+                </div>
+
+                {activeOperatorTab === "live" ? (
+                  <form onSubmit={handleStartComputerUse} className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={cuGoal}
+                      onChange={(e) => setCuGoal(e.target.value)}
+                      placeholder="Computer-use goal…"
+                      className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
+                    />
+                    <label className="flex items-center gap-1.5 text-[11.5px] text-muted">
+                      <input
+                        type="checkbox"
+                        checked={cuDryRun}
+                        onChange={(e) => setCuDryRun(e.target.checked)}
+                      />
+                      Dry run
+                    </label>
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-accent px-3 py-1.5 text-[11.5px] font-medium text-bg"
+                    >
+                      Start
+                    </button>
+                    {cuIsActing && (
+                      <button
+                        type="button"
+                        onClick={() => invoke("stop_computer_use_task").catch(() => {})}
+                        className="rounded-lg border border-del/40 bg-del/10 px-3 py-1.5 text-[11.5px] text-del"
+                      >
+                        Stop
+                      </button>
+                    )}
+                  </form>
+                ) : (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!bgGoal.trim()) return;
+                      await invoke("submit_background_job", { goal: bgGoal.trim() }).catch(() => {});
+                      setBgGoal("");
+                      setBgJobs(await invoke<BgJobItem[]>("list_background_jobs", { limit: 10 }).catch(() => []));
+                    }}
+                    className="flex items-center gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={bgGoal}
+                      onChange={(e) => setBgGoal(e.target.value)}
+                      placeholder="Background job goal…"
+                      className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-accent px-3 py-1.5 text-[11.5px] font-medium text-bg"
+                    >
+                      Submit Job
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {activeDrawer === "mission" && (
+              <form onSubmit={handleStartMission} className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={missionGoal}
+                  onChange={(e) => setMissionGoal(e.target.value)}
+                  placeholder="Mission goal…"
+                  className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[12px] text-fg"
+                />
+                <input
+                  type="text"
+                  value={missionWorkspace}
+                  onChange={(e) => setMissionWorkspace(e.target.value)}
+                  placeholder="Workspace root"
+                  className="w-44 rounded-lg border border-line bg-surface px-2.5 py-1.5 font-mono text-[11.5px] text-fg"
+                />
+                <label className="flex items-center gap-1.5 text-[11.5px] text-muted">
+                  <input
+                    type="checkbox"
+                    checked={missionDryRun}
+                    onChange={(e) => setMissionDryRun(e.target.checked)}
+                  />
+                  Dry run
+                </label>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-accent px-3 py-1.5 text-[11.5px] font-medium text-bg"
+                >
+                  Start Mission
+                </button>
+                {missionStatus?.active && (
+                  <button
+                    type="button"
+                    onClick={() => invoke("stop_mission_mode").catch(() => {})}
+                    className="rounded-lg border border-del/40 bg-del/10 px-3 py-1.5 text-[11.5px] text-del"
+                  >
+                    Stop Mission
+                  </button>
+                )}
+              </form>
+            )}
+
+            {activeDrawer === "voice" && (
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[11.5px] text-muted">Status: {liveStatus}</span>
+                  <button
+                    type="button"
+                    onClick={() => invoke("start_voice_live").then(() => setLiveStatus("starting")).catch(() => {})}
+                    className="rounded-lg bg-accent px-2.5 py-1 text-[11.5px] font-medium text-bg"
+                  >
+                    Start Live
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => invoke("stop_voice_live").then(() => setLiveStatus("idle")).catch(() => {})}
+                    className="rounded-lg border border-line bg-elevated px-2.5 py-1 text-[11.5px] text-fg"
+                  >
+                    Stop Live
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () =>
+                      setLiveTranscript(
+                        await invoke<Array<{ text: string; is_final: boolean; timestamp_ms: number }>>(
+                          "get_voice_live_transcript"
+                        ).catch(() => [])
+                      )
+                    }
+                    className="rounded-lg border border-line bg-elevated px-2.5 py-1 text-[11.5px] text-fg"
+                  >
+                    Refresh
+                  </button>
+                </div>
+                {liveTranscript.length > 0 && (
+                  <div className="max-h-24 overflow-y-auto rounded-lg border border-line bg-surface p-2 font-mono text-[11px] text-fg">
+                    {liveTranscript.map((t, i) => (
+                      <div key={i}>{t.text}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeDrawer === "remote" && (
+              <div className="flex items-center justify-between">
+                <div className="text-[12px] text-fg">
+                  {remoteStatus?.paired
+                    ? `Paired (User ${remoteStatus.paired_user_id ?? ""})`
+                    : remoteStatus?.active_pairing_code
+                      ? `Pairing code: ${remoteStatus.active_pairing_code}`
+                      : "Remote control not paired"}
+                </div>
+                {remoteStatus?.paired && (
+                  <button
+                    type="button"
+                    onClick={async () =>
+                      setRemoteStatus(await invoke<RemoteStatus>("disconnect_remote").catch(() => null))
+                    }
+                    className="rounded-lg border border-del/40 bg-del/10 px-2.5 py-1 text-[11.5px] text-del"
+                  >
+                    Disconnect
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Chat / Home View */}
+        <Chat
+          messages={messages}
+          running={isThinking}
+          onApprove={(id, ok) => {
+            const msg = messages.find((m) => m.approvals?.some((a) => a.id === id));
+            if (msg) handleApproveInMessage(msg.id, id, ok);
+          }}
+          onRunSuggestedAction={handleRunSuggestedAction}
+          onDismissSuggestedAction={handleDismissSuggestedAction}
+          onPick={sendChatText}
+          onInspectFile={() => {
+            setRightTab("code");
+            setRightPanelOpen(true);
+          }}
+          heroComposer={composerElement(true)}
+        />
+
+        {/* Bottom Composer in conversation mode */}
+        {messages.length > 0 && (
+          <div className="shrink-0 px-5 pb-4 pt-2">
+            <div className="mx-auto max-w-[684px]">
+              {composerElement(false)}
+              <div className="mt-1.5 flex items-center justify-between px-2 font-mono text-[10.5px] text-muted">
+                <span>Enter to send · Shift+Enter for newline · / for commands</span>
+                <span>Ctrl+K Palette</span>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Right Inspector Panel */}
+      {rightPanelOpen && (
+        <RightPanel
+          tab={rightTab}
+          setTab={setRightTab}
+          onClose={() => setRightPanelOpen(false)}
+          cuIsActing={cuIsActing}
+          cuCurrentGoal={cuCurrentGoal}
+          cuSteps={cuSteps}
+          onCancelComputerUse={() => invoke("stop_computer_use_task").catch(() => {})}
+          missionActive={Boolean(missionStatus?.active)}
+          missionSummary={missionStatus?.summary ?? null}
+          onCancelMission={() => invoke("stop_mission_mode").catch(() => {})}
+          bgJobs={bgJobs}
+          onCancelBgJob={(id) => invoke("cancel_background_job", { id }).catch(() => {})}
+          artifacts={codeArtifacts}
+          selectedArtifactId={selectedArtifactId}
+          onSelectArtifact={setSelectedArtifactId}
+          logs={logs}
+          onClearLogs={() => setLogs([])}
+        />
       )}
 
-      {/* ── Selected-Text Action Popup (2.3) ─────────────────────────────── */}
+      {/* Command Palette */}
+      {paletteOpen && (
+        <CommandPalette items={paletteItems} onClose={() => setPaletteOpen(false)} />
+      )}
+
+      {/* Selected Text Popup */}
       {selPopupOpen && (
         <div
           role="dialog"
-          aria-label="Selected Text Actions"
-          style={{
-            position: "fixed",
-            bottom: "5rem",
-            right: "1.5rem",
-            width: "26rem",
-            maxWidth: "92vw",
-            backgroundColor: "var(--bg-surface)",
-            border: "1px solid var(--border-hairline)",
-            borderRadius: "1rem",
-            padding: "1rem",
-            zIndex: 50,
-          }}
+          aria-modal="true"
+          className="fixed inset-0 z-50 grid place-items-center bg-black/55 backdrop-blur-sm p-4"
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
-            <span style={{ fontFamily: "var(--font-mono)", fontSize: "10px", textTransform: "uppercase", color: "var(--text-muted)" }}>
-              Selected Text ({selWindow || "Active Window"})
-            </span>
-            <button type="button" onClick={() => setSelPopupOpen(false)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: "13px" }}>
-              Dismiss
-            </button>
-          </div>
-          <div style={{ fontSize: "11px", color: "var(--text-muted)", backgroundColor: "var(--bg-canvas)", padding: "0.4rem 0.6rem", borderRadius: "0.5rem", maxHeight: "4.5rem", overflowY: "auto", marginBottom: "0.5rem" }}>
-            {selText || "(No text captured)"}
-          </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", marginBottom: "0.6rem" }}>
-            {(
-              [
-                ["rewrite", "Rewrite"],
-                ["fix_grammar", "Fix grammar"],
-                ["translate", "Translate"],
-                ["explain", "Explain"],
-                ["summarize", "Summarize"],
-                ["reply_draft", "Reply draft"],
-              ] as const
-            ).map(([act, label]) => (
+          <div className="float-shadow w-full max-w-lg rounded-2xl border border-line-strong bg-elevated p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[13px] font-medium text-fg">
+                Selected Text {selWindow ? `(${selWindow})` : ""}
+              </span>
               <button
-                key={act}
                 type="button"
-                disabled={selBusy || !selText}
-                onClick={async () => {
-                  setSelBusy(true);
-                  try {
-                    const res = await invoke<{ output_text: string; can_replace: boolean }>("run_selected_text_action_cmd", {
-                      action: act,
-                      selectedText: selText,
-                      sourceWindow: selWindow,
-                    });
-                    setSelResult(res);
-                  } catch (e) {
-                    setErrorBanner(String(e));
-                  } finally {
-                    setSelBusy(false);
-                  }
-                }}
-                style={{
-                  borderRadius: "9999px",
-                  border: "1px solid var(--border-hairline)",
-                  backgroundColor: "var(--bg-surface)",
-                  padding: "0.2rem 0.55rem",
-                  fontSize: "11px",
-                  fontFamily: "var(--font-mono)",
-                  cursor: "pointer",
-                }}
+                onClick={() => setSelPopupOpen(false)}
+                className="text-muted hover:text-fg"
               >
-                {label}
+                <X size={15} />
               </button>
-            ))}
-          </div>
-          {selResult && (
-            <div style={{ borderTop: "1px solid var(--border-hairline)", paddingTop: "0.5rem" }}>
-              <div style={{ fontSize: "12px", color: "var(--text-primary)", whiteSpace: "pre-wrap", maxHeight: "8rem", overflowY: "auto", marginBottom: "0.5rem" }}>
-                {selResult.output_text}
-              </div>
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.4rem" }}>
+            </div>
+            <div className="max-h-32 overflow-y-auto rounded-lg border border-line bg-surface p-2.5 text-[12px] text-fg">
+              {selText}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {["Summarize", "Explain", "Rewrite", "Fix grammar"].map((act) => (
+                <button
+                  key={act}
+                  type="button"
+                  disabled={selBusy}
+                  onClick={async () => {
+                    setSelBusy(true);
+                    try {
+                      const res = await invoke<{ output_text: string; can_replace: boolean }>(
+                        "run_selected_text_action_cmd",
+                        { action: act, text: selText }
+                      );
+                      setSelResult(res);
+                    } catch (err) {
+                      setErrorBanner(String(err));
+                    } finally {
+                      setSelBusy(false);
+                    }
+                  }}
+                  className="rounded-lg border border-line bg-surface px-2.5 py-1 text-[11.5px] text-fg hover:bg-hover disabled:opacity-50"
+                >
+                  {act}
+                </button>
+              ))}
+            </div>
+            {selResult && (
+              <div className="space-y-2 rounded-lg border border-line bg-surface p-3 text-[12px] text-fg">
+                <div>{selResult.output_text}</div>
                 {selResult.can_replace && (
                   <button
                     type="button"
                     onClick={async () => {
-                      await invoke("replace_selected_text_cmd", { text: selResult.output_text });
+                      await invoke("replace_selected_text_cmd", { text: selResult.output_text }).catch(() => {});
                       setSelPopupOpen(false);
                     }}
-                    style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", padding: "0.25rem 0.7rem", fontSize: "11px" }}
+                    className="rounded-lg bg-accent px-3 py-1 text-[11.5px] font-medium text-bg"
                   >
-                    Replace
+                    Replace Selection
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(selResult.output_text);
-                    setNotice("Copied to clipboard");
-                  }}
-                  style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.25rem 0.7rem", fontSize: "11px" }}
-                >
-                  Copy
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelPopupOpen(false)}
-                  style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.25rem 0.7rem", fontSize: "11px" }}
-                >
-                  Dismiss
-                </button>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
 
-      {/* ── Settings / Memory / Doctor / Setup Wizard ───────────────────── */}
+      {/* Help Modal */}
+      {isHelpOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Keyboard Shortcuts"
+          className="fixed inset-0 z-50 grid place-items-center bg-black/55 backdrop-blur-sm p-4"
+          onClick={() => setIsHelpOpen(false)}
+        >
+          <div
+            data-testid="console-help-panel"
+            onClick={(e) => e.stopPropagation()}
+            className="float-shadow w-full max-w-md rounded-2xl border border-line-strong bg-elevated p-5 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-[14px] font-medium text-fg">Shortcuts & Dictation</h2>
+              <button
+                type="button"
+                onClick={() => setIsHelpOpen(false)}
+                className="text-muted hover:text-fg"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="space-y-1.5 text-[12.5px] text-fg">
+              <div className="flex justify-between"><span>Command Palette</span><kbd className="font-mono text-muted">Ctrl+K</kbd></div>
+              <div className="flex justify-between"><span>Toggle Sidebar</span><kbd className="font-mono text-muted">Ctrl+B</kbd></div>
+              <div className="flex justify-between"><span>Toggle Inspector Panel</span><kbd className="font-mono text-muted">Ctrl+J</kbd></div>
+              <div className="flex justify-between"><span>New Session</span><kbd className="font-mono text-muted">Ctrl+N</kbd></div>
+              <div className="flex justify-between"><span>Slash Commands</span><kbd className="font-mono text-muted">/memory, /doctor, /settings, /private</kbd></div>
+            </div>
+            <div className="border-t border-line pt-2.5 space-y-1 text-[12px] text-muted">
+              <div><strong className="text-fg">External App Focused:</strong> Hold Ctrl+Win to dictate and paste into any app.</div>
+              <div><strong className="text-fg">Ruby Console Focused:</strong> Hold Ctrl+Win to send dictation directly to chat.</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Existing Modals / Panels */}
+      <SettingsPanel
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+      />
       <MemoryPanel isOpen={isMemoryOpen} onClose={() => setIsMemoryOpen(false)} />
-      <SettingsPanel isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />
       <DoctorModal isOpen={isDoctorOpen} onClose={() => setIsDoctorOpen(false)} />
       <SetupWizard isOpen={isWizardOpen} onComplete={() => setIsWizardOpen(false)} />
     </div>

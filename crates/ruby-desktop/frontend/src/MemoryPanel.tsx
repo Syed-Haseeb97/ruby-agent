@@ -110,77 +110,56 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
     <div
       role="dialog"
       aria-label="Ruby Memory"
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 45,
-        backgroundColor: "var(--overlay-backdrop)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: "1rem",
-      }}
+      className="fixed inset-0 z-45 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4 font-sans text-fg"
     >
-      <div
-        style={{
-          backgroundColor: "var(--bg-canvas)",
-          border: "1px solid var(--border-hairline)",
-          borderRadius: "1rem",
-          width: "58rem",
-          maxWidth: "96vw",
-          maxHeight: "90vh",
-          display: "flex",
-          flexDirection: "column",
-          overflow: "hidden",
-        }}
-      >
+      <div className="bg-elevated border border-line-strong rounded-2xl float-shadow w-[58rem] max-w-[96vw] max-h-[90vh] flex flex-col overflow-hidden">
         {/* Header & Stats */}
-        <div style={{ padding: "1rem 1.25rem", backgroundColor: "var(--bg-surface)", borderBottom: "1px solid var(--border-hairline)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div className="px-5 py-4 bg-panel border-b border-line flex justify-between items-center">
           <div>
-            <h2 style={{ fontFamily: "var(--font-display)", fontSize: "1.4rem", margin: 0, color: "var(--text-primary)" }}>
+            <h2 className="font-sans text-xl font-semibold m-0 text-fg">
               Memory
             </h2>
-            <div style={{ fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-muted)", marginTop: "0.2rem" }}>
+            <div className="font-mono text-[11px] text-muted mt-1">
               Total: {stats.active} active ({stats.total} total) · Pinned: {stats.pinned} · Pending proposals: {stats.pending_proposals} · Embedded: {stats.with_embedding}/{stats.active}
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.25rem 0.85rem", fontFamily: "var(--font-mono)", fontSize: "11px", cursor: "pointer" }}
+            className="border border-line bg-elevated text-fg rounded-lg px-3.5 py-1.5 font-mono text-[11px] cursor-pointer hover:border-line-strong transition-colors"
           >
             Close
           </button>
         </div>
 
         {/* Body */}
-        <div style={{ padding: "1rem 1.25rem", overflowY: "auto", display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-          {notice && <div style={{ padding: "0.4rem 0.7rem", borderRadius: "0.5rem", backgroundColor: "var(--accent-safe-bg)", color: "var(--accent-safe)", fontSize: "11px", fontFamily: "var(--font-mono)" }}>{notice}</div>}
-          {error && <div style={{ padding: "0.4rem 0.7rem", borderRadius: "0.5rem", backgroundColor: "var(--accent-risk-bg)", color: "var(--accent-risk)", fontSize: "11px", fontFamily: "var(--font-mono)" }}>{error}</div>}
+        <div className="p-5 overflow-y-auto flex flex-col gap-3 bg-bg">
+          {notice && <div className="px-3 py-1.5 rounded-lg border border-add/40 bg-add/15 text-add text-[11px] font-mono">{notice}</div>}
+          {error && <div className="px-3 py-1.5 rounded-lg border border-del/40 bg-del/15 text-del text-[11px] font-mono">{error}</div>}
 
           {/* Search & Filters */}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem", alignItems: "center" }}>
+          <div className="flex flex-wrap gap-1.5 items-center">
             <input
               aria-label="Search memories"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleSearch()}
               placeholder="Search memories..."
-              style={{ flex: "1 1 14rem", border: "1px solid var(--border-hairline)", borderRadius: "9999px", padding: "0.35rem 0.8rem", fontSize: "12px", backgroundColor: "var(--bg-surface)" }}
+              className="flex-1 min-w-[14rem] bg-surface border border-line rounded-lg px-3 py-1.5 text-xs text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
             />
             <select
               aria-label="Search mode"
               value={searchMode}
               onChange={(e) => setSearchMode(e.target.value as "keyword" | "meaning")}
-              style={{ border: "1px solid var(--border-hairline)", borderRadius: "9999px", padding: "0.3rem 0.6rem", fontSize: "11px", backgroundColor: "var(--bg-surface)" }}
+              className="bg-surface border border-line rounded-lg px-2.5 py-1.5 text-[11px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
             >
               <option value="keyword">Keyword (FTS5)</option>
               <option value="meaning">Meaning (Hybrid)</option>
             </select>
-            <button type="button" onClick={handleSearch} style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", padding: "0.3rem 0.8rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}>
+            <button type="button" onClick={handleSearch} className="bg-accent text-bg rounded-lg px-3.5 py-1.5 text-[11px] font-mono font-medium">
               Search
             </button>
-            <select aria-label="Filter by kind" value={kindFilter} onChange={(e) => setKindFilter(e.target.value)} style={{ border: "1px solid var(--border-hairline)", borderRadius: "9999px", padding: "0.3rem 0.6rem", fontSize: "11px", backgroundColor: "var(--bg-surface)" }}>
+            <select aria-label="Filter by kind" value={kindFilter} onChange={(e) => setKindFilter(e.target.value)} className="bg-surface border border-line rounded-lg px-2.5 py-1.5 text-[11px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55">
               <option value="">All kinds</option>
               <option value="preference">Preference</option>
               <option value="fact">Fact</option>
@@ -189,7 +168,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
               <option value="routine">Routine</option>
               <option value="other">Other</option>
             </select>
-            <select aria-label="Filter by source" value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)} style={{ border: "1px solid var(--border-hairline)", borderRadius: "9999px", padding: "0.3rem 0.6rem", fontSize: "11px", backgroundColor: "var(--bg-surface)" }}>
+            <select aria-label="Filter by source" value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)} className="bg-surface border border-line rounded-lg px-2.5 py-1.5 text-[11px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55">
               <option value="">All sources</option>
               <option value="user_said">user_said</option>
               <option value="proposed_accepted">proposed_accepted</option>
@@ -197,22 +176,22 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
               <option value="dictation">dictation</option>
               <option value="imported">imported</option>
             </select>
-            <label style={{ display: "flex", alignItems: "center", gap: "0.25rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}>
-              <input type="checkbox" checked={pinnedOnly} onChange={(e) => setPinnedOnly(e.target.checked)} />
+            <label className="flex items-center gap-1 text-[11px] font-mono text-fg-soft cursor-pointer">
+              <input type="checkbox" checked={pinnedOnly} onChange={(e) => setPinnedOnly(e.target.checked)} className="accent-accent" />
               Pinned
             </label>
           </div>
 
           {/* Add memory manually */}
-          <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
+          <div className="flex gap-1.5 items-center">
             <input
               aria-label="Add memory text"
               value={newText}
               onChange={(e) => setNewText(e.target.value)}
               placeholder="Add memory manually..."
-              style={{ flex: 1, border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.35rem 0.6rem", fontSize: "12px", backgroundColor: "var(--bg-surface)" }}
+              className="flex-1 bg-surface border border-line rounded-lg px-2.5 py-1.5 text-xs text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
             />
-            <select value={newKind} onChange={(e) => setNewKind(e.target.value)} style={{ border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.35rem", fontSize: "11px", backgroundColor: "var(--bg-surface)" }}>
+            <select value={newKind} onChange={(e) => setNewKind(e.target.value)} className="bg-surface border border-line rounded-lg px-2 py-1.5 text-[11px] text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55">
               <option value="fact">fact</option>
               <option value="preference">preference</option>
               <option value="person">person</option>
@@ -233,7 +212,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                   setError(String(e));
                 }
               }}
-              style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.3rem 0.8rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}
+              className="border border-line bg-elevated text-fg rounded-lg px-3.5 py-1.5 text-[11px] font-mono hover:border-line-strong"
             >
               Add
             </button>
@@ -244,7 +223,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                   const res = await invoke<{ code: string }>("bulk_delete_memories_cmd", { ids: selectedIds });
                   setDeleteCodePrompt({ code: res.code, ids: selectedIds });
                 }}
-                style={{ borderRadius: "9999px", border: "1px solid var(--accent-risk)", color: "var(--accent-risk)", backgroundColor: "var(--bg-surface)", padding: "0.3rem 0.8rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}
+                className="border border-del/40 text-del bg-elevated rounded-lg px-3.5 py-1.5 text-[11px] font-mono"
               >
                 Delete Selected ({selectedIds.length})
               </button>
@@ -253,13 +232,13 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
 
           {/* Delete confirmation box */}
           {deleteCodePrompt && (
-            <div style={{ padding: "0.6rem", borderRadius: "0.5rem", border: "1px solid var(--accent-risk)", backgroundColor: "var(--accent-risk-bg)", display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "12px" }}>
+            <div className="p-2.5 rounded-lg border border-del/40 bg-del/15 flex gap-2 items-center text-xs text-fg">
               <span>Confirm deleting {deleteCodePrompt.ids.length} memory item(s). Enter code <strong>{deleteCodePrompt.code}</strong>:</span>
               <input
                 aria-label="Delete confirmation code"
                 value={deleteCodeInput}
                 onChange={(e) => setDeleteCodeInput(e.target.value)}
-                style={{ border: "1px solid var(--border-hairline)", borderRadius: "0.4rem", padding: "0.2rem 0.4rem", fontFamily: "var(--font-mono)", width: "6rem" }}
+                className="bg-surface border border-line rounded-lg px-2 py-1 font-mono text-fg w-24 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
               />
               <button
                 type="button"
@@ -278,22 +257,22 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                     setError(String(e));
                   }
                 }}
-                style={{ borderRadius: "9999px", backgroundColor: "var(--accent-risk)", color: "var(--text-on-accent)", padding: "0.25rem 0.7rem", fontSize: "11px" }}
+                className="bg-del text-bg rounded-lg px-3 py-1 text-[11px] font-medium"
               >
                 Confirm Delete
               </button>
-              <button type="button" onClick={() => setDeleteCodePrompt(null)}>Cancel</button>
+              <button type="button" onClick={() => setDeleteCodePrompt(null)} className="border border-line bg-elevated text-fg rounded-lg px-2.5 py-1 text-[11px]">Cancel</button>
             </div>
           )}
 
           {/* Memory List */}
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+          <div className="flex flex-col gap-1.5">
             {memories.length === 0 ? (
-              <div style={{ fontSize: "12px", color: "var(--text-muted)", padding: "1rem", textAlign: "center" }}>No memories match.</div>
+              <div className="text-xs text-muted p-4 text-center">No memories match.</div>
             ) : (
               memories.map((m) => (
-                <div key={m.id} style={{ backgroundColor: "var(--bg-surface)", border: "1px solid var(--border-hairline)", borderRadius: "0.75rem", padding: "0.6rem 0.8rem", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.5rem" }}>
-                  <div style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start", flex: 1 }}>
+                <div key={m.id} className="bg-surface border border-line rounded-xl px-3.5 py-2.5 flex justify-between items-start gap-2">
+                  <div className="flex gap-2 items-start flex-1">
                     <input
                       type="checkbox"
                       checked={selectedIds.includes(m.id)}
@@ -302,15 +281,16 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                           e.target.checked ? [...prev, m.id] : prev.filter((x) => x !== m.id)
                         )
                       }
+                      className="accent-accent mt-0.5"
                     />
-                    <div style={{ flex: 1 }}>
+                    <div className="flex-1">
                       {editingId === m.id ? (
-                        <div style={{ display: "flex", gap: "0.4rem" }}>
+                        <div className="flex gap-1.5">
                           <input
                             aria-label="Edit memory text"
                             value={editingText}
                             onChange={(e) => setEditingText(e.target.value)}
-                            style={{ flex: 1, border: "1px solid var(--border-hairline)", borderRadius: "0.4rem", padding: "0.2rem 0.4rem", fontSize: "12px" }}
+                            className="flex-1 bg-surface border border-line rounded-lg px-2 py-1 text-xs text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
                           />
                           <button
                             type="button"
@@ -319,21 +299,21 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                               setEditingId(null);
                               refresh();
                             }}
-                            style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", padding: "0.15rem 0.6rem", fontSize: "11px" }}
+                            className="bg-accent text-bg rounded-lg px-2.5 py-1 text-[11px] font-medium"
                           >
                             Save
                           </button>
-                          <button type="button" onClick={() => setEditingId(null)} style={{ fontSize: "11px" }}>Cancel</button>
+                          <button type="button" onClick={() => setEditingId(null)} className="border border-line bg-elevated text-fg rounded-lg px-2.5 py-1 text-[11px]">Cancel</button>
                         </div>
                       ) : (
-                        <div style={{ fontSize: "13px", color: "var(--text-primary)" }}>{m.text}</div>
+                        <div className="text-[13px] text-fg">{m.text}</div>
                       )}
-                      <div style={{ fontFamily: "var(--font-mono)", fontSize: "10px", color: "var(--text-muted)", marginTop: "0.2rem" }}>
+                      <div className="font-mono text-[10px] text-muted mt-1">
                         {m.kind || m.category} · {m.source || "user_said"} · {m.created_at.slice(0, 10)}
                       </div>
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: "0.3rem" }}>
+                  <div className="flex gap-1.5">
                     <button
                       type="button"
                       title="Pin/Unpin"
@@ -341,7 +321,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                         await invoke("pin_memory_cmd", { id: m.id, pinned: !m.pinned });
                         refresh();
                       }}
-                      style={{ border: "1px solid var(--border-hairline)", borderRadius: "9999px", padding: "0.1rem 0.45rem", fontSize: "11px", backgroundColor: m.pinned ? "var(--accent-safe-bg)" : "var(--bg-surface)" }}
+                      className={`border rounded-lg px-2 py-0.5 text-[11px] ${m.pinned ? "border-add/40 bg-add/15 text-add" : "border-line bg-elevated text-fg"}`}
                     >
                       {m.pinned ? "★" : "☆"}
                     </button>
@@ -351,7 +331,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                         setEditingId(m.id);
                         setEditingText(m.text);
                       }}
-                      style={{ border: "1px solid var(--border-hairline)", borderRadius: "9999px", padding: "0.1rem 0.5rem", fontSize: "10px", backgroundColor: "var(--bg-surface)" }}
+                      className="border border-line bg-elevated text-fg rounded-lg px-2 py-0.5 text-[10px]"
                     >
                       Edit
                     </button>
@@ -361,7 +341,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                         const h = await invoke<MemoryEntryItem[]>("get_memory_history_cmd", { id: m.id });
                         setHistoryRows(h);
                       }}
-                      style={{ border: "1px solid var(--border-hairline)", borderRadius: "9999px", padding: "0.1rem 0.5rem", fontSize: "10px", backgroundColor: "var(--bg-surface)" }}
+                      className="border border-line bg-elevated text-fg rounded-lg px-2 py-0.5 text-[10px]"
                     >
                       History
                     </button>
@@ -371,7 +351,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                         const res = await invoke<{ code: string }>("bulk_delete_memories_cmd", { ids: [m.id] });
                         setDeleteCodePrompt({ code: res.code, ids: [m.id] });
                       }}
-                      style={{ border: "1px solid var(--accent-risk)", color: "var(--accent-risk)", borderRadius: "9999px", padding: "0.1rem 0.5rem", fontSize: "10px", backgroundColor: "var(--bg-surface)" }}
+                      className="border border-del/40 text-del bg-elevated rounded-lg px-2 py-0.5 text-[10px]"
                     >
                       Delete
                     </button>
@@ -382,13 +362,13 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
           </div>
 
           {historyRows && (
-            <div style={{ padding: "0.6rem", border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", backgroundColor: "var(--bg-surface)", fontSize: "11px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between" }}>
+            <div className="p-2.5 border border-line rounded-lg bg-surface text-[11px] text-fg">
+              <div className="flex justify-between">
                 <strong>Superseded History</strong>
-                <button type="button" onClick={() => setHistoryRows(null)}>Close</button>
+                <button type="button" onClick={() => setHistoryRows(null)} className="border border-line bg-elevated text-fg rounded-lg px-2 py-0.5 text-[10px]">Close</button>
               </div>
               {historyRows.map((h) => (
-                <div key={h.id} style={{ marginTop: "0.25rem", fontFamily: "var(--font-mono)" }}>
+                <div key={h.id} className="mt-1 font-mono text-fg-soft">
                   #{h.id} ({h.created_at.slice(0, 10)}): {h.text} {h.superseded_by ? `[superseded by #${h.superseded_by}]` : "[active]"}
                 </div>
               ))}
@@ -396,15 +376,15 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
           )}
 
           {/* Export / Import */}
-          <div style={{ borderTop: "1px solid var(--border-hairline)", paddingTop: "0.75rem", display: "flex", flexDirection: "column", gap: "0.4rem" }}>
-            <div style={{ display: "flex", gap: "0.4rem" }}>
+          <div className="border-t border-line pt-3 flex flex-col gap-1.5">
+            <div className="flex gap-1.5">
               <button
                 type="button"
                 onClick={async () => {
                   const j = await invoke<string>("export_memories_json_cmd");
                   setExportJson(j);
                 }}
-                style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.25rem 0.7rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}
+                className="border border-line bg-elevated text-fg rounded-lg px-3 py-1 text-[11px] font-mono"
               >
                 Export JSON
               </button>
@@ -419,7 +399,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                     setError(String(e));
                   }
                 }}
-                style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.25rem 0.7rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}
+                className="border border-line bg-elevated text-fg rounded-lg px-3 py-1 text-[11px] font-mono"
               >
                 Preview Import
               </button>
@@ -432,23 +412,23 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                     setNotice(`Imported ${count} memories.`);
                     refresh();
                   }}
-                  style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", padding: "0.25rem 0.7rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}
+                  className="bg-accent text-bg rounded-lg px-3 py-1 text-[11px] font-mono font-medium"
                 >
                   Apply Import ({importPreview.to_import})
                 </button>
               )}
             </div>
-            {exportJson && <textarea readOnly value={exportJson} rows={2} style={{ fontSize: "10px", fontFamily: "var(--font-mono)", border: "1px solid var(--border-hairline)", borderRadius: "0.4rem", padding: "0.3rem" }} />}
+            {exportJson && <textarea readOnly value={exportJson} rows={2} className="text-[10px] font-mono bg-surface border border-line rounded-lg p-1.5 text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55" />}
             <textarea
               aria-label="Import memories JSON"
               value={importJson}
               onChange={(e) => setImportJson(e.target.value)}
               placeholder="Paste exported memory JSON to preview & import..."
               rows={2}
-              style={{ fontSize: "10px", fontFamily: "var(--font-mono)", border: "1px solid var(--border-hairline)", borderRadius: "0.4rem", padding: "0.3rem", backgroundColor: "var(--bg-surface)" }}
+              className="text-[10px] font-mono bg-surface border border-line rounded-lg p-1.5 text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
             />
             {importPreview && (
-              <div style={{ fontSize: "11px", fontFamily: "var(--font-mono)", color: "var(--accent-safe)" }}>
+              <div className="text-[11px] font-mono text-add">
                 Ready to import: {importPreview.to_import} · Skipped duplicates: {importPreview.skipped_duplicates} · Skipped secrets: {importPreview.skipped_refused}
               </div>
             )}

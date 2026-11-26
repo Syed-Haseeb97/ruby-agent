@@ -19,58 +19,23 @@ const CodeBlock: React.FC<CodeBlockProps> = ({ language, code }) => {
   return (
     <div
       data-testid="markdown-code-block"
-      style={{
-        border: "1px solid var(--border-hairline)",
-        borderRadius: "0.75rem",
-        backgroundColor: "var(--bg-canvas)",
-        margin: "0.5rem 0",
-        overflow: "hidden",
-      }}
+      className="my-2 overflow-hidden rounded-xl border border-line bg-surface"
     >
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          padding: "0.25rem 0.75rem",
-          borderBottom: "1px solid var(--border-hairline)",
-          backgroundColor: "var(--bg-surface)",
-          fontFamily: "var(--font-mono)",
-          fontSize: "11px",
-          color: "var(--text-muted)",
-        }}
-      >
+      <div className="flex items-center justify-between border-b border-line bg-elevated px-3 py-1 font-mono text-[11px] text-muted">
         <span>{language || "code"}</span>
         <button
           type="button"
           onClick={handleCopy}
           aria-label="Copy code"
-          style={{
-            border: "1px solid var(--border-hairline)",
-            borderRadius: "9999px",
-            backgroundColor: "var(--bg-surface)",
-            color: "var(--text-primary)",
-            padding: "0.125rem 0.625rem",
-            fontFamily: "var(--font-mono)",
-            fontSize: "10px",
-            cursor: "pointer",
-          }}
+          className="cursor-pointer rounded-full border border-line bg-surface px-2.5 py-0.5 font-mono text-[10px] text-fg transition-colors hover:border-line-strong hover:text-accent"
         >
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
       <pre
         data-testid="code-scroll-container"
-        style={{
-          margin: 0,
-          padding: "0.75rem",
-          overflowX: "auto",
-          fontFamily: "var(--font-mono)",
-          fontSize: "12px",
-          lineHeight: 1.5,
-          color: "var(--text-primary)",
-          whiteSpace: "pre",
-        }}
+        style={{ overflowX: "auto" }}
+        className="m-0 overflow-x-auto whitespace-pre p-3 font-mono text-xs leading-relaxed text-fg"
       >
         <code>{code}</code>
       </pre>
@@ -85,21 +50,18 @@ function renderInline(text: string): React.ReactNode[] {
       return (
         <code
           key={idx}
-          style={{
-            fontFamily: "var(--font-mono)",
-            fontSize: "0.875em",
-            backgroundColor: "var(--bg-canvas)",
-            border: "1px solid var(--border-hairline)",
-            borderRadius: "0.25rem",
-            padding: "0 0.25rem",
-          }}
+          className="rounded border border-line bg-surface px-1 font-mono text-[0.875em] text-accent"
         >
           {part.slice(1, -1)}
         </code>
       );
     }
     if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
-      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+      return (
+        <strong key={idx} className="font-semibold text-fg">
+          {part.slice(2, -2)}
+        </strong>
+      );
     }
     return <React.Fragment key={idx}>{part}</React.Fragment>;
   });
@@ -124,7 +86,7 @@ export const ConsoleMarkdown: React.FC<{ content: string }> = React.memo(({ cont
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "0.375rem", wordBreak: "break-word" }}>
+    <div className="flex flex-col gap-1.5 break-words text-fg-soft">
       {segments.map((seg, sIdx) => {
         if (seg.kind === "code") {
           return <CodeBlock key={sIdx} language={seg.lang || "code"} code={seg.body} />;
@@ -146,7 +108,7 @@ export const ConsoleMarkdown: React.FC<{ content: string }> = React.memo(({ cont
           // Headings
           if (trimmed.startsWith("### ")) {
             nodes.push(
-              <h3 key={i} style={{ fontFamily: "var(--font-display)", fontSize: "1.15rem", margin: "0.25rem 0 0" }}>
+              <h3 key={i} className="mt-1 mb-0 font-sans text-[1.15rem] font-semibold tracking-tight text-fg">
                 {renderInline(trimmed.slice(4))}
               </h3>
             );
@@ -155,7 +117,7 @@ export const ConsoleMarkdown: React.FC<{ content: string }> = React.memo(({ cont
           }
           if (trimmed.startsWith("## ")) {
             nodes.push(
-              <h2 key={i} style={{ fontFamily: "var(--font-display)", fontSize: "1.3rem", margin: "0.35rem 0 0" }}>
+              <h2 key={i} className="mt-1.5 mb-0 font-sans text-[1.3rem] font-semibold tracking-tight text-fg">
                 {renderInline(trimmed.slice(3))}
               </h2>
             );
@@ -164,7 +126,7 @@ export const ConsoleMarkdown: React.FC<{ content: string }> = React.memo(({ cont
           }
           if (trimmed.startsWith("# ")) {
             nodes.push(
-              <h1 key={i} style={{ fontFamily: "var(--font-display)", fontSize: "1.5rem", margin: "0.4rem 0 0" }}>
+              <h1 key={i} className="mt-1.5 mb-0 font-sans text-[1.5rem] font-semibold tracking-tight text-fg">
                 {renderInline(trimmed.slice(2))}
               </h1>
             );
@@ -187,27 +149,14 @@ export const ConsoleMarkdown: React.FC<{ content: string }> = React.memo(({ cont
             const headers = parseRow(tableLines[0]);
             const bodyRows = tableLines.slice(2).map(parseRow);
             nodes.push(
-              <div key={`tbl-${i}`} style={{ overflowX: "auto", margin: "0.25rem 0" }}>
-                <table
-                  style={{
-                    borderCollapse: "collapse",
-                    width: "100%",
-                    fontSize: "12px",
-                    border: "1px solid var(--border-hairline)",
-                  }}
-                >
+              <div key={`tbl-${i}`} className="my-1 overflow-x-auto">
+                <table className="w-full border-collapse border border-line text-xs">
                   <thead>
-                    <tr style={{ backgroundColor: "var(--bg-canvas)" }}>
+                    <tr className="bg-surface">
                       {headers.map((h, hi) => (
                         <th
                           key={hi}
-                          style={{
-                            border: "1px solid var(--border-hairline)",
-                            padding: "0.35rem 0.5rem",
-                            textAlign: "left",
-                            fontFamily: "var(--font-mono)",
-                            fontSize: "11px",
-                          }}
+                          className="border border-line px-2 py-1.5 text-left font-mono text-[11px] font-medium text-fg"
                         >
                           {renderInline(h)}
                         </th>
@@ -220,10 +169,7 @@ export const ConsoleMarkdown: React.FC<{ content: string }> = React.memo(({ cont
                         {row.map((cell, ci) => (
                           <td
                             key={ci}
-                            style={{
-                              border: "1px solid var(--border-hairline)",
-                              padding: "0.35rem 0.5rem",
-                            }}
+                            className="border border-line px-2 py-1.5 text-fg-soft"
                           >
                             {renderInline(cell)}
                           </td>
@@ -248,7 +194,7 @@ export const ConsoleMarkdown: React.FC<{ content: string }> = React.memo(({ cont
               i++;
             }
             nodes.push(
-              <ul key={`ul-${i}`} style={{ margin: "0.15rem 0", paddingLeft: "1.25rem" }}>
+              <ul key={`ul-${i}`} className="my-0.5 list-disc pl-5 text-fg-soft">
                 {items.map((it, ii) => (
                   <li key={ii}>{renderInline(it)}</li>
                 ))}
@@ -265,7 +211,7 @@ export const ConsoleMarkdown: React.FC<{ content: string }> = React.memo(({ cont
               i++;
             }
             nodes.push(
-              <ol key={`ol-${i}`} style={{ margin: "0.15rem 0", paddingLeft: "1.25rem" }}>
+              <ol key={`ol-${i}`} className="my-0.5 list-decimal pl-5 text-fg-soft">
                 {items.map((it, ii) => (
                   <li key={ii}>{renderInline(it)}</li>
                 ))}
@@ -275,7 +221,7 @@ export const ConsoleMarkdown: React.FC<{ content: string }> = React.memo(({ cont
           }
 
           nodes.push(
-            <p key={i} style={{ margin: 0, lineHeight: 1.55 }}>
+            <p key={i} className="m-0 leading-[1.55] text-fg-soft">
               {renderInline(line)}
             </p>
           );

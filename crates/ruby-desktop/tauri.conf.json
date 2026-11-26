@@ -31,6 +31,8 @@
         "title": "Ruby Assistant Console",
         "width": 960,
         "height": 680,
+        "minWidth": 720,
+        "minHeight": 520,
         "transparent": false,
         "decorations": true,
         "alwaysOnTop": false,

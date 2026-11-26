@@ -37,104 +37,51 @@ export const OrbPreviewPanel: React.FC = () => {
   const hasBlackCore = usesBlackCore(visualState);
 
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: "1.25rem",
-        padding: "1.5rem",
-        backgroundColor: "var(--bg-surface)",
-        border: "1px solid var(--border-hairline)",
-        borderRadius: "1rem",
-        fontFamily: "var(--font-sans)",
-      }}
-    >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+    <div className="flex flex-col gap-5 p-6 bg-elevated border border-line-strong rounded-2xl card-shadow font-sans text-fg">
+      <div className="flex justify-between items-center gap-4">
         <div>
-          <h3
-            style={{
-              fontFamily: "var(--font-display)",
-              fontSize: "1.5rem",
-              fontWeight: 400,
-              margin: 0,
-              color: "var(--text-primary)",
-            }}
-          >
+          <h3 className="font-sans text-xl font-semibold m-0 text-fg">
             Orb Mood &amp; State Verification Matrix
           </h3>
-          <p style={{ margin: "0.25rem 0 0", color: "var(--text-muted)", fontSize: "0.875rem" }}>
+          <p className="mt-1 mb-0 text-muted text-sm">
             Acceptance verification against Python PyQt6 LiquidBlob at commit 7bc2c3a.
           </p>
         </div>
 
-        {/* Static Status Capsule */}
+        {/* Status Capsule */}
         <div
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "0.5rem",
-            borderRadius: "9999px",
-            border: "1px solid var(--border-hairline)",
-            backgroundColor: "var(--bg-surface)",
-            padding: "0.25rem 0.875rem",
-            fontFamily: "var(--font-mono)",
-            fontSize: "11px",
-            textTransform: "uppercase",
-            letterSpacing: "0.05em",
-            color: hasBlackCore ? "var(--accent-safe)" : "var(--accent-warn)",
-          }}
+          className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1 font-mono text-[11px] uppercase tracking-wider ${
+            hasBlackCore
+              ? "border-add/40 bg-add/15 text-add"
+              : "border-warn/40 bg-warn/15 text-warn"
+          }`}
         >
           <span>Black Core: {hasBlackCore ? "ENABLED" : "NONE (TRANSLUCENT)"}</span>
         </div>
       </div>
 
-      <div style={{ display: "flex", gap: "2rem", alignItems: "center" }}>
+      <div className="flex gap-8 items-center">
         {/* Canvas Render Preview */}
-        <div
-          style={{
-            width: 300,
-            height: 280,
-            border: "1px dashed var(--border-hairline)",
-            borderRadius: "1rem",
-            backgroundColor: "var(--bg-canvas)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
+        <div className="w-[300px] h-[280px] border border-dashed border-line-strong rounded-2xl bg-bg flex items-center justify-center shrink-0">
           <LiquidOrbCanvas state={visualState} width={300} height={280} />
         </div>
 
         {/* Controls */}
-        <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: "1rem" }}>
+        <div className="flex-1 flex flex-col gap-4">
           <div>
-            <div
-              style={{
-                fontFamily: "var(--font-mono)",
-                fontSize: "10px",
-                textTransform: "uppercase",
-                letterSpacing: "0.08em",
-                color: "var(--text-muted)",
-                marginBottom: "0.5rem",
-              }}
-            >
+            <div className="text-muted text-[10.5px] uppercase tracking-wider font-medium mb-2 font-mono">
               Operational States
             </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+            <div className="flex flex-wrap gap-2">
               {OPERATIONAL_STATES.map((op) => (
                 <button
                   key={op}
                   onClick={() => setOperational(op)}
-                  style={{
-                    padding: "0.375rem 0.75rem",
-                    borderRadius: "9999px",
-                    border: "1px solid var(--border-hairline)",
-                    backgroundColor: operational === op ? "var(--bg-ink)" : "var(--bg-surface)",
-                    color: operational === op ? "var(--text-on-ink)" : "var(--text-primary)",
-                    fontSize: "0.8125rem",
-                    cursor: "pointer",
-                    fontFamily: "var(--font-sans)",
-                  }}
+                  className={`px-3 py-1.5 rounded-lg text-[13px] font-sans transition-colors ${
+                    operational === op
+                      ? "bg-accent text-bg font-medium"
+                      : "border border-line bg-elevated text-fg hover:border-line-strong"
+                  }`}
                 >
                   {op}
                 </button>
@@ -143,33 +90,19 @@ export const OrbPreviewPanel: React.FC = () => {
           </div>
 
           <div>
-            <div
-              style={{
-                fontFamily: "var(--font-mono)",
-                fontSize: "10px",
-                textTransform: "uppercase",
-                letterSpacing: "0.08em",
-                color: "var(--text-muted)",
-                marginBottom: "0.5rem",
-              }}
-            >
+            <div className="text-muted text-[10.5px] uppercase tracking-wider font-medium mb-2 font-mono">
               Emotion Overrides (7 Emotional Expressions)
             </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+            <div className="flex flex-wrap gap-2">
               {EMOTIONS.map((em) => (
                 <button
                   key={em}
                   onClick={() => setEmotion(em)}
-                  style={{
-                    padding: "0.375rem 0.75rem",
-                    borderRadius: "9999px",
-                    border: "1px solid var(--border-hairline)",
-                    backgroundColor: emotion === em ? "var(--bg-ink)" : "var(--bg-surface)",
-                    color: emotion === em ? "var(--text-on-ink)" : "var(--text-primary)",
-                    fontSize: "0.8125rem",
-                    cursor: "pointer",
-                    fontFamily: "var(--font-sans)",
-                  }}
+                  className={`px-3 py-1.5 rounded-lg text-[13px] font-sans transition-colors ${
+                    emotion === em
+                      ? "bg-accent text-bg font-medium"
+                      : "border border-line bg-elevated text-fg hover:border-line-strong"
+                  }`}
                 >
                   {em}
                 </button>
@@ -177,20 +110,22 @@ export const OrbPreviewPanel: React.FC = () => {
             </div>
           </div>
 
-          <div style={{ display: "flex", gap: "1.5rem", marginTop: "0.5rem" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.875rem", color: "var(--text-primary)" }}>
+          <div className="flex gap-6 mt-2">
+            <label className="flex items-center gap-2 text-sm text-fg cursor-pointer">
               <input
                 type="checkbox"
                 checked={thinkingSpin}
                 onChange={(e) => setThinkingSpin(e.target.checked)}
+                className="accent-accent"
               />
               Thinking 3D Yaw Rotation
             </label>
-            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.875rem", color: "var(--text-primary)" }}>
+            <label className="flex items-center gap-2 text-sm text-fg cursor-pointer">
               <input
                 type="checkbox"
                 checked={speakingActive}
                 onChange={(e) => setSpeakingActive(e.target.checked)}
+                className="accent-accent"
               />
               Speaking Mouth Animation
             </label>

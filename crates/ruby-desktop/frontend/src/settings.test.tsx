@@ -333,9 +333,9 @@ describe("Settings, Onboarding & Doctor Front-end Suite (U1–U4)", () => {
       const themePath = path.resolve(__dirname, "theme.css");
       const content = fs.readFileSync(themePath, "utf-8");
       expect(content).toContain("@media (prefers-color-scheme: light)");
-      expect(content).toContain("@media (prefers-color-scheme: dark)");
+      expect(content).toContain(".light {");
       expect(content).toContain("@media (prefers-reduced-motion: reduce)");
-      expect(content).toContain("--bg-canvas:");
+      expect(content).toContain("--bg:");
       expect(content).toContain("--font-sans:");
       expect(content).toContain("--font-mono:");
     });
