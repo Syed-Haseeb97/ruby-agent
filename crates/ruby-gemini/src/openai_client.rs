@@ -11,7 +11,8 @@ use std::time::Duration;
 use tracing::{debug, error, info, warn};
 
 use crate::dictation_client::{
-    calculate_audio_duration_secs, redact_sensitive_content, TimeoutConfig, DICTATION_SYSTEM_PROMPT,
+    calculate_audio_duration_secs, parse_dictation_transcript_json, redact_sensitive_content,
+    sanity_check_transcription, TimeoutConfig, DICTATION_SYSTEM_PROMPT,
 };
 use crate::key_storage::{get_freellmapi_api_key, get_freellmapi_base_url};
 use crate::DictationClient;
@@ -153,7 +154,8 @@ impl DictationClient for OpenAiCompatDictationClient {
                     ]
                 }
             ],
-            "temperature": 0.1
+            "temperature": 0.1,
+            "response_format": { "type": "json_object" }
         });
 
         debug!(
@@ -180,11 +182,14 @@ impl DictationClient for OpenAiCompatDictationClient {
                         .await
                         .map_err(|e| GeminiError::Serialization(e.to_string()))?;
 
-                    let text = res_json["choices"][0]["message"]["content"]
+                    let raw_text = res_json["choices"][0]["message"]["content"]
                         .as_str()
                         .unwrap_or("")
                         .trim()
                         .to_string();
+
+                    let text =
+                        validate_dictation_response(&raw_text, audio_duration_secs, "chat_audio")?;
 
                     if let Ok(mut lock) = self.last_served_backend.lock() {
                         *lock = Some("freellmapi:chat_audio".to_string());
@@ -340,12 +345,13 @@ impl DictationClient for OpenAiCompatDictationClient {
                 {
                     "role": "user",
                     "content": format!(
-                        "{}\nRaw transcription:\n\"\"\"\n{}\n\"\"\"\nTranscribe and clean up according to instructions. Output ONLY the clean text.",
+                        "{}\nRaw transcription:\n\"\"\"\n{}\n\"\"\"\nTranscribe and clean up according to instructions. Return ONLY valid JSON matching {{\"transcript\": \"...\"}}.",
                         app_context, raw_transcription
                     )
                 }
             ],
-            "temperature": 0.1
+            "temperature": 0.1,
+            "response_format": { "type": "json_object" }
         });
 
         let send_cleanup = self
@@ -389,11 +395,14 @@ impl DictationClient for OpenAiCompatDictationClient {
             .await
             .map_err(|e| GeminiError::Serialization(e.to_string()))?;
 
-        let clean_text = cl_json["choices"][0]["message"]["content"]
+        let raw_text = cl_json["choices"][0]["message"]["content"]
             .as_str()
             .unwrap_or("")
             .trim()
             .to_string();
+
+        let clean_text =
+            validate_dictation_response(&raw_text, audio_duration_secs, "transcribe_then_chat")?;
 
         if let Ok(mut lock) = self.last_served_backend.lock() {
             *lock = Some("freellmapi:transcribe_then_chat".to_string());
@@ -404,5 +413,232 @@ impl DictationClient for OpenAiCompatDictationClient {
 
         info!("FreeLLMAPI Path 2 (transcribe_then_chat) succeeded");
         Ok(clean_text)
+    }
+}
+
+/// Parses structured JSON `{"transcript": "..."}` and validates against hallucination/over-length.
+/// Never returns raw JSON or unvalidated text; logs length/reason only, never transcript text.
+fn validate_dictation_response(
+    raw_text: &str,
+    audio_duration_secs: f64,
+    path_label: &str,
+) -> Result<String, GeminiError> {
+    let parsed = parse_dictation_transcript_json(raw_text).map_err(|reason| {
+        warn!(
+            path = path_label,
+            reason,
+            raw_len = raw_text.len(),
+            "freellmapi_dictation_structured_json_parse_failed: failing dictation"
+        );
+        GeminiError::Serialization(reason)
+    })?;
+
+    sanity_check_transcription(&parsed, audio_duration_secs).map_err(|reason| {
+        warn!(
+            path = path_label,
+            reason,
+            raw_len = parsed.len(),
+            audio_secs = audio_duration_secs,
+            "freellmapi_dictation_sanity_guard_rejected: failing dictation"
+        );
+        GeminiError::Api(reason)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    async fn read_http_request(socket: &mut TcpStream) -> String {
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        let mut expected_total: Option<usize> = None;
+
+        loop {
+            match socket.read(&mut tmp).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    buf.extend_from_slice(&tmp[..n]);
+                    if expected_total.is_none() {
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let header_str = String::from_utf8_lossy(&buf[..pos]);
+                            let content_len = header_str
+                                .lines()
+                                .find_map(|line| {
+                                    let lower = line.to_ascii_lowercase();
+                                    lower
+                                        .strip_prefix("content-length:")
+                                        .and_then(|v| v.trim().parse::<usize>().ok())
+                                })
+                                .unwrap_or(0);
+                            expected_total = Some(pos + 4 + content_len);
+                        }
+                    }
+                    if let Some(total) = expected_total {
+                        if buf.len() >= total {
+                            break;
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        String::from_utf8_lossy(&buf).to_string()
+    }
+
+    async fn write_json_response(socket: &mut TcpStream, status_line: &str, body: &str) {
+        let resp = format!(
+            "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            status_line,
+            body.len(),
+            body
+        );
+        let _ = socket.write_all(resp.as_bytes()).await;
+    }
+
+    #[tokio::test]
+    async fn test_tier3_rejects_25_word_answer_for_3s_clip() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+
+        let saw_json_response_format = Arc::new(Mutex::new(false));
+        let saw_flag = Arc::clone(&saw_json_response_format);
+
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = match listener.accept().await {
+                    Ok(s) => s,
+                    Err(_) => break,
+                };
+                let saw_flag = Arc::clone(&saw_flag);
+                tokio::spawn(async move {
+                    let req = read_http_request(&mut socket).await;
+                    if req.contains(r#""response_format":{"type":"json_object"}"#)
+                        || req.contains(r#""type":"json_object""#)
+                    {
+                        *saw_flag.lock().unwrap() = true;
+                    }
+                    let twenty_five_words = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five";
+                    let content =
+                        serde_json::json!({ "transcript": twenty_five_words }).to_string();
+                    let body = serde_json::json!({
+                        "id": "chatcmpl-long",
+                        "choices": [{ "message": { "role": "assistant", "content": content } }],
+                        "model": "auto"
+                    })
+                    .to_string();
+                    write_json_response(&mut socket, "200 OK", &body).await;
+                });
+            }
+        });
+
+        let client = OpenAiCompatDictationClient::new(
+            Some("mock-key".to_string()),
+            Some(base_url),
+            Some("auto".to_string()),
+        );
+
+        // 3-second 16kHz 16-bit mono WAV: 44 header + 3 * 32000 bytes
+        let wav = vec![0u8; 44 + 3 * 32_000];
+        let res = client
+            .transcribe_and_cleanup(&wav, Some("notepad.exe"))
+            .await;
+
+        assert!(
+            res.is_err(),
+            "25-word answer for 3s clip must be rejected with Err, got {:?}",
+            res
+        );
+        assert!(
+            *saw_json_response_format.lock().unwrap(),
+            "Path 1 must send response_format json_object"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_tier3_rejects_raw_or_malformed_json_never_pastes() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+
+        let mode = Arc::new(Mutex::new(0u8));
+        let mode_clone = Arc::clone(&mode);
+        let path2_saw_json_format = Arc::new(Mutex::new(false));
+        let p2_flag = Arc::clone(&path2_saw_json_format);
+
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = match listener.accept().await {
+                    Ok(s) => s,
+                    Err(_) => break,
+                };
+                let mode_clone = Arc::clone(&mode_clone);
+                let p2_flag = Arc::clone(&p2_flag);
+                tokio::spawn(async move {
+                    let req = read_http_request(&mut socket).await;
+                    let cur_mode = *mode_clone.lock().unwrap();
+                    if cur_mode == 0 {
+                        // Path 1 returns plain un-structured text (malformed JSON)
+                        let body =
+                            r#"{"choices":[{"message":{"content":"Here is the answer: 4"}}]}"#;
+                        write_json_response(&mut socket, "200 OK", body).await;
+                    } else if cur_mode == 1 {
+                        // Path 1 returns JSON missing "transcript" key
+                        let body = r#"{"choices":[{"message":{"content":"{\"answer\":\"4\"}"}}]}"#;
+                        write_json_response(&mut socket, "200 OK", body).await;
+                    } else {
+                        // Path 2: Path 1 rejects audio (400), Path 2a transcribes, Path 2b returns malformed JSON
+                        if req.contains("chat/completions") && req.contains("input_audio") {
+                            let body = r#"{"error":{"message":"no audio"}}"#;
+                            write_json_response(&mut socket, "400 Bad Request", body).await;
+                        } else if req.contains("audio/transcriptions") {
+                            let body = r#"{"text":"raw speech"}"#;
+                            write_json_response(&mut socket, "200 OK", body).await;
+                        } else if req.contains("chat/completions") {
+                            if req.contains(r#""type":"json_object""#) {
+                                *p2_flag.lock().unwrap() = true;
+                            }
+                            let body = r#"{"choices":[{"message":{"content":"not json at all"}}]}"#;
+                            write_json_response(&mut socket, "200 OK", body).await;
+                        }
+                    }
+                });
+            }
+        });
+
+        let client = OpenAiCompatDictationClient::new(
+            Some("mock-key".to_string()),
+            Some(base_url),
+            Some("auto".to_string()),
+        );
+        let wav = vec![0u8; 44 + 16_000];
+
+        // Case 1: Path 1 returns plain text
+        *mode.lock().unwrap() = 0;
+        let r0 = client.transcribe_and_cleanup(&wav, None).await;
+        assert!(r0.is_err(), "Malformed JSON must return Err, got {:?}", r0);
+
+        // Case 2: Path 1 returns JSON without "transcript"
+        *mode.lock().unwrap() = 1;
+        let r1 = client.transcribe_and_cleanup(&wav, None).await;
+        assert!(
+            r1.is_err(),
+            "JSON missing transcript field must return Err, got {:?}",
+            r1
+        );
+
+        // Case 3: Path 2b returns malformed JSON, and Path 2b sent response_format json_object
+        *mode.lock().unwrap() = 2;
+        let r2 = client.transcribe_and_cleanup(&wav, None).await;
+        assert!(
+            r2.is_err(),
+            "Path 2b malformed JSON must return Err, got {:?}",
+            r2
+        );
+        assert!(
+            *path2_saw_json_format.lock().unwrap(),
+            "Path 2b must send response_format json_object"
+        );
     }
 }

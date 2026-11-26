@@ -1,0 +1,54 @@
+id = "sunrise_sunset"
+name = "Sunrise Sunset"
+description = "Get sunrise and sunset times for a city or home location."
+trigger_phrases = [
+    "sunrise",
+    "sunset",
+    "suryoday",
+    "suryast",
+]
+base_url = "https://api.sunrise-sunset.org"
+allowed_domain = "api.sunrise-sunset.org"
+extra_allowed_domains = ["geocoding-api.open-meteo.com"]
+summary_template = "In {location} ({date}), sunrise is at {sunrise} and sunset is at {sunset} (UTC)."
+cache_ttl_secs = 3600
+rate_limit_per_min = 20
+timeout_secs = 8
+max_body_bytes = 65536
+requires_location = true
+smoke_url = "https://api.sunrise-sunset.org/json?lat=13.0827&lng=80.2707&date=today&formatted=0"
+
+[auth]
+kind = "none"
+
+[[endpoints]]
+name = "times"
+method = "GET"
+path = "/json"
+description = "Fetch sunrise and sunset times for coordinates and date."
+
+[[endpoints.params]]
+name = "lat"
+param_type = "number"
+required = true
+description = "Latitude"
+
+[[endpoints.params]]
+name = "lng"
+param_type = "number"
+required = true
+description = "Longitude"
+
+[[endpoints.params]]
+name = "date"
+param_type = "string"
+required = false
+default = "today"
+description = "Date in YYYY-MM-DD or today/tomorrow"
+
+[[endpoints.params]]
+name = "formatted"
+param_type = "integer"
+required = false
+default = "0"
+description = "0 for ISO 8601 output"

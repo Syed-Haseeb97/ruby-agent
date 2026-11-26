@@ -20,9 +20,9 @@ const CodeBlock: React.FC<CodeBlockProps> = ({ language, code }) => {
     <div
       data-testid="markdown-code-block"
       style={{
-        border: "1px solid #C8C2B5",
+        border: "1px solid var(--border-hairline)",
         borderRadius: "0.75rem",
-        backgroundColor: "#F5F3EE",
+        backgroundColor: "var(--bg-canvas)",
         margin: "0.5rem 0",
         overflow: "hidden",
       }}
@@ -33,11 +33,11 @@ const CodeBlock: React.FC<CodeBlockProps> = ({ language, code }) => {
           justifyContent: "space-between",
           alignItems: "center",
           padding: "0.25rem 0.75rem",
-          borderBottom: "1px solid #C8C2B5",
-          backgroundColor: "#FFFFFF",
-          fontFamily: "'Geist Mono', monospace",
+          borderBottom: "1px solid var(--border-hairline)",
+          backgroundColor: "var(--bg-surface)",
+          fontFamily: "var(--font-mono)",
           fontSize: "11px",
-          color: "#5F626A",
+          color: "var(--text-muted)",
         }}
       >
         <span>{language || "code"}</span>
@@ -46,12 +46,12 @@ const CodeBlock: React.FC<CodeBlockProps> = ({ language, code }) => {
           onClick={handleCopy}
           aria-label="Copy code"
           style={{
-            border: "1px solid #C8C2B5",
+            border: "1px solid var(--border-hairline)",
             borderRadius: "9999px",
-            backgroundColor: "#FFFFFF",
-            color: "#16181D",
+            backgroundColor: "var(--bg-surface)",
+            color: "var(--text-primary)",
             padding: "0.125rem 0.625rem",
-            fontFamily: "'Geist Mono', monospace",
+            fontFamily: "var(--font-mono)",
             fontSize: "10px",
             cursor: "pointer",
           }}
@@ -65,10 +65,10 @@ const CodeBlock: React.FC<CodeBlockProps> = ({ language, code }) => {
           margin: 0,
           padding: "0.75rem",
           overflowX: "auto",
-          fontFamily: "'Geist Mono', monospace",
+          fontFamily: "var(--font-mono)",
           fontSize: "12px",
           lineHeight: 1.5,
-          color: "#16181D",
+          color: "var(--text-primary)",
           whiteSpace: "pre",
         }}
       >
@@ -86,10 +86,10 @@ function renderInline(text: string): React.ReactNode[] {
         <code
           key={idx}
           style={{
-            fontFamily: "'Geist Mono', monospace",
+            fontFamily: "var(--font-mono)",
             fontSize: "0.875em",
-            backgroundColor: "#F5F3EE",
-            border: "1px solid #C8C2B5",
+            backgroundColor: "var(--bg-canvas)",
+            border: "1px solid var(--border-hairline)",
             borderRadius: "0.25rem",
             padding: "0 0.25rem",
           }}
@@ -146,7 +146,7 @@ export const ConsoleMarkdown: React.FC<{ content: string }> = React.memo(({ cont
           // Headings
           if (trimmed.startsWith("### ")) {
             nodes.push(
-              <h3 key={i} style={{ fontFamily: "'Instrument Serif', serif", fontSize: "1.15rem", margin: "0.25rem 0 0" }}>
+              <h3 key={i} style={{ fontFamily: "var(--font-display)", fontSize: "1.15rem", margin: "0.25rem 0 0" }}>
                 {renderInline(trimmed.slice(4))}
               </h3>
             );
@@ -155,7 +155,7 @@ export const ConsoleMarkdown: React.FC<{ content: string }> = React.memo(({ cont
           }
           if (trimmed.startsWith("## ")) {
             nodes.push(
-              <h2 key={i} style={{ fontFamily: "'Instrument Serif', serif", fontSize: "1.3rem", margin: "0.35rem 0 0" }}>
+              <h2 key={i} style={{ fontFamily: "var(--font-display)", fontSize: "1.3rem", margin: "0.35rem 0 0" }}>
                 {renderInline(trimmed.slice(3))}
               </h2>
             );
@@ -164,7 +164,7 @@ export const ConsoleMarkdown: React.FC<{ content: string }> = React.memo(({ cont
           }
           if (trimmed.startsWith("# ")) {
             nodes.push(
-              <h1 key={i} style={{ fontFamily: "'Instrument Serif', serif", fontSize: "1.5rem", margin: "0.4rem 0 0" }}>
+              <h1 key={i} style={{ fontFamily: "var(--font-display)", fontSize: "1.5rem", margin: "0.4rem 0 0" }}>
                 {renderInline(trimmed.slice(2))}
               </h1>
             );
@@ -193,19 +193,19 @@ export const ConsoleMarkdown: React.FC<{ content: string }> = React.memo(({ cont
                     borderCollapse: "collapse",
                     width: "100%",
                     fontSize: "12px",
-                    border: "1px solid #C8C2B5",
+                    border: "1px solid var(--border-hairline)",
                   }}
                 >
                   <thead>
-                    <tr style={{ backgroundColor: "#F5F3EE" }}>
+                    <tr style={{ backgroundColor: "var(--bg-canvas)" }}>
                       {headers.map((h, hi) => (
                         <th
                           key={hi}
                           style={{
-                            border: "1px solid #C8C2B5",
+                            border: "1px solid var(--border-hairline)",
                             padding: "0.35rem 0.5rem",
                             textAlign: "left",
-                            fontFamily: "'Geist Mono', monospace",
+                            fontFamily: "var(--font-mono)",
                             fontSize: "11px",
                           }}
                         >
@@ -221,7 +221,7 @@ export const ConsoleMarkdown: React.FC<{ content: string }> = React.memo(({ cont
                           <td
                             key={ci}
                             style={{
-                              border: "1px solid #C8C2B5",
+                              border: "1px solid var(--border-hairline)",
                               padding: "0.35rem 0.5rem",
                             }}
                           >

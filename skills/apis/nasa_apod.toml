@@ -1,0 +1,39 @@
+id = "nasa_apod"
+name = "NASA APOD"
+description = "Fetch NASA's Astronomy Picture of the Day."
+trigger_phrases = [
+    "nasa picture of the day",
+    "nasa apod",
+    "astronomy picture",
+    "picture of the day",
+    "nasa photo",
+]
+base_url = "https://api.nasa.gov"
+allowed_domain = "api.nasa.gov"
+summary_template = "NASA's Astronomy Picture of the Day ({date}) is \"{title}\": {explanation}"
+cache_ttl_secs = 3600
+rate_limit_per_min = 20
+timeout_secs = 8
+max_body_bytes = 65536
+smoke_url = "https://api.nasa.gov/planetary/apod?api_key=DEMO_KEY"
+
+[auth]
+kind = "key"
+keyring_service = "RubyAssistant"
+keyring_key = "nasa_api_key"
+env_var = "NASA_API_KEY"
+query_param = "api_key"
+default_value = "DEMO_KEY"
+
+[[endpoints]]
+name = "apod"
+method = "GET"
+path = "/planetary/apod"
+description = "Fetch today's Astronomy Picture of the Day."
+
+[[endpoints.params]]
+name = "thumbs"
+param_type = "boolean"
+required = false
+default = "true"
+description = "Return video thumbnail URL if APOD is a video"

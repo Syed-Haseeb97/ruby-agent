@@ -1,3 +1,5 @@
+> **Design Source of Truth**: [`docs/DESIGN.md`](file:///D:/projects/ruby-agent/docs/DESIGN.md) is the single design source of truth for all Ruby UI, theme, typography, orb, and motion rules.
+
 # Agent Instructions & Codebase Navigation Guide
 
 > **MANDATORY CONTEXT-SAVING RULE FOR ALL AGENTS**:

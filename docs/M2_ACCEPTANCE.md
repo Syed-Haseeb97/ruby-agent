@@ -37,6 +37,6 @@ Milestone M2 establishes Ruby's multi-turn conversational core, emotional expres
 | **B2.4** | Real hardware audio emission | **UNTESTED_ON_DEVICE** | Requires live audio output hardware observation on Windows 11 host |
 | **B3.1** | 7 emotion looks + Thinking + Error in Canvas 2D | **tested** | `LiquidOrbCanvas.tsx` with mathematical parity to `ui/liquid_blob.py` |
 | **B3.2** | Emotion drives speaking orb, returns to Neutral/Idle | **tested** | Handled in `commands::send_chat_message` lifecycle hooks |
-| **B4.1** | Editorial Console chat view | **tested** | `ConsoleView.tsx` with `#F5F3EE` paper palette and static text pills |
-| **B4.2** | Zero pulsing or blinking indicators | **tested** | Confirmed by code audit: zero `animate-pulse` or blinking timers in Console |
+| **B4.1** | Console chat view | **tested** | `ConsoleView.tsx` using `theme.css` CSS variables (Windows light/dark) and status pills |
+| **B4.2** | Motion & `prefers-reduced-motion` support | **tested** | `theme.css` `@media (prefers-reduced-motion: reduce)` and `console.test.tsx` / `settings.test.tsx` |
 | **B5.1** | End-to-end Tauri wiring (Chat -> Emotion -> TTS -> Orb) | **tested** | Handled via Tauri IPC `send_chat_message` and `cancel_speech` |

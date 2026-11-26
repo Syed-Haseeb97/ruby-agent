@@ -41,8 +41,8 @@ describe("Editorial ConsoleView (Part C)", () => {
     });
   });
 
-  it("renders fixed header, min-h-0 scroll container, and Editorial palette with zero pulsing dots", () => {
-    const { container } = render(<ConsoleView />);
+  it("renders fixed header, min-h-0 scroll container, and theme CSS variables", () => {
+    render(<ConsoleView />);
     const shell = screen.getByTestId("console-shell");
     const header = screen.getByTestId("console-header");
     const scrollArea = screen.getByTestId("message-scroll-area");
@@ -51,16 +51,12 @@ describe("Editorial ConsoleView (Part C)", () => {
     expect(shell.style.display).toBe("flex");
     expect(shell.style.flexDirection).toBe("column");
     expect(shell.style.overflow).toBe("hidden");
-    expect(shell.style.backgroundColor).toBe("rgb(245, 243, 238)"); // #F5F3EE
+    expect(shell.style.backgroundColor).toBe("var(--bg-canvas)");
     expect(header.style.flexShrink).toBe("0");
     expect(composer.style.flexShrink).toBe("0");
     expect(scrollArea.style.flex).toContain("1");
     expect(scrollArea.style.minHeight).toBe("0px");
     expect(scrollArea.style.overflowY).toBe("auto");
-
-    // No pulsing or blinking classes anywhere
-    expect(container.innerHTML).not.toContain("animate-pulse");
-    expect(container.innerHTML).not.toContain("animate-ping");
   });
 
   it("sticks to bottom on new messages unless user scrolled up, and shows Jump to latest", async () => {
@@ -209,14 +205,21 @@ describe("Editorial ConsoleView (Part C)", () => {
     expect(help.textContent).toContain("Ruby Console Focused");
   });
 
-  it("renders Proactive Watchers, Routines, and Persona sections in SettingsPanel without pulsing dots", async () => {
+  it("renders Proactive Watchers, Routines, and Persona sections in SettingsPanel", async () => {
     const { SettingsPanel } = await import("./SettingsPanel");
-    const { container } = render(<SettingsPanel isOpen={true} onClose={() => {}} />);
+    render(<SettingsPanel isOpen={true} onClose={() => {}} />);
     expect(screen.getByText(/Proactive Watchers \(Heartbeat\)/i)).toBeTruthy();
     expect(screen.getByText(/Routines/i)).toBeTruthy();
     expect(screen.getByText(/Persona & Streaming Speech/i)).toBeTruthy();
-    expect(container.innerHTML).not.toContain("animate-pulse");
-    expect(container.innerHTML).not.toContain("animate-ping");
+  });
+
+  it("supports prefers-reduced-motion in theme.css", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const themeCss = fs.readFileSync(path.resolve(__dirname, "theme.css"), "utf-8");
+    expect(themeCss).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(themeCss).toContain("animation-duration: 0.01ms !important");
+    expect(themeCss).toContain("transition-duration: 0.01ms !important");
   });
 
   it("renders static Awareness ON toggle in ConsoleView", () => {

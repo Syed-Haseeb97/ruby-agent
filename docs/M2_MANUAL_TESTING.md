@@ -35,7 +35,7 @@ Per-emotion orb mathematical models and visual parameters were ported directly f
    ```
 3. Observe the two windows:
    - Floating Liquid Orb (transparent, frameless, non-activating, top-right).
-   - Editorial Control Console (`#F5F3EE` warm paper background, `#C8C2B5` stone borders).
+   - Control Console (adaptive Windows light/dark theme via `theme.css` CSS variables).
 
 ---
 
@@ -77,11 +77,11 @@ Per-emotion orb mathematical models and visual parameters were ported directly f
   - If network is disconnected or Edge-TTS blocked, synthesis falls back to native Windows Speech (SAPI / WinRT), playing through rodio.
 - **Verification Status**: `UNVERIFIED-ON-DEVICE` (Requires physical human ear confirmation).
 
-### Test Case 5: Zero Blinking UI Verification
-- **Action**: Inspect all status capsules, badges, and counters in the Console.
+### Test Case 5: Theme & Reduced Motion Verification
+- **Action**: Inspect status capsules, badges, and counters in the Console across Windows Light/Dark mode and Reduced Motion settings.
 - **Expected Result**:
-  - All status capsules are completely static.
-  - Zero pulsing dots (`animate-pulse`), zero flashing indicators, perfectly calm editorial aesthetic.
+  - Theme adapts cleanly to Windows Light and Dark mode via `theme.css`.
+  - Animations respect `prefers-reduced-motion: reduce` when enabled.
 - **Verification Status**: `UNVERIFIED-ON-DEVICE` (Requires physical visual inspection).
 
 ---
@@ -92,7 +92,7 @@ Haseeb must execute each step in order and mark PASS / FAIL:
 
 | Step # | Check Description | Expected Result | Result (PASS/FAIL) | Notes |
 | :---: | :--- | :--- | :---: | :--- |
-| **1** | **Console Launch & Palette** | Console opens with `#F5F3EE` paper background, `#C8C2B5` borders, Instrument Serif & Geist typography. Zero pulsing dots. | `[ ] PASS / [ ] FAIL` | |
+| **1** | **Console Launch & Theme** | Console opens with adaptive Windows light/dark theme (`theme.css`) and local Segoe UI Variable / Cascadia Code typography. | `[ ] PASS / [ ] FAIL` | |
 | **2** | **Floating Orb Initialization** | Orb renders top-right, frameless, transparent background, black core present in Idle. | `[ ] PASS / [ ] FAIL` | |
 | **3** | **Speak / Listen Turn** | Type question in Console. Orb transitions to Thinking (spinning yaw), reply streams in, audio speaks via Edge-TTS, mouth animates. | `[ ] PASS / [ ] FAIL` | |
 | **4** | **Speech Interruption (Esc)** | While Ruby is speaking, press `Esc`. Audio halts immediately, Orb resets to Idle/Neutral, Console notices "Speech cancelled." | `[ ] PASS / [ ] FAIL` | |

@@ -10,7 +10,9 @@ use async_trait::async_trait;
 use thiserror::Error;
 
 pub use capture::{AudioSource, CpalAudioCapture, MockAudioSource, MockAudioTracker};
-pub use tts::{EdgeTtsEngine, GeminiTtsEngine, WindowsSpeechTtsEngine};
+pub use tts::{
+    EdgeTtsEngine, GeminiTtsEngine, RmsTapSource, TtsPlaybackController, WindowsSpeechTtsEngine,
+};
 pub use vad::{frame_rms, trim_silence_vad};
 pub use wake_word::{
     DisabledWakeWordDetector, MockWakeWordDetector, OnnxWakeWordDetector, WakeWordDetector,

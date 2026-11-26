@@ -1,0 +1,42 @@
+id = "nager_date"
+name = "Nager.Date Public Holidays"
+description = "Look up public holidays for a country and year."
+trigger_phrases = [
+    "holidays in",
+    "public holidays",
+    "holiday",
+    "chutti",
+    "chhutti",
+]
+base_url = "https://date.nager.at"
+allowed_domain = "date.nager.at"
+summary_template = "Public holidays in {country} for {year}: {summary}."
+cache_ttl_secs = 86400
+rate_limit_per_min = 20
+timeout_secs = 8
+max_body_bytes = 65536
+smoke_url = "https://date.nager.at/api/v3/PublicHolidays/2026/US"
+
+[auth]
+kind = "none"
+
+[[endpoints]]
+name = "public_holidays"
+method = "GET"
+path = "/api/v3/PublicHolidays/{year}/{countryCode}"
+description = "Fetch public holidays for a given year and ISO 3166-1 alpha-2 country code."
+
+[[endpoints.params]]
+name = "year"
+param_type = "integer"
+required = true
+location = "path"
+description = "4-digit year"
+
+[[endpoints.params]]
+name = "countryCode"
+param_type = "string"
+required = true
+location = "path"
+default = "IN"
+description = "ISO 3166-1 alpha-2 country code"

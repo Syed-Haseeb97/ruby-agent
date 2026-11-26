@@ -283,6 +283,76 @@ pub async fn send_chat_message(
         });
     }
 
+    // 3b. Rule-based API Skills routing (no LLM needed for weather, currency, wiki, etc.)
+    let home_city = state.api_skill_executor.home_city();
+    if let Some(routed) = state
+        .api_skill_executor
+        .registry()
+        .route_query(trimmed, home_city.as_deref())
+    {
+        let is_disabled = state
+            .disabled_api_skills
+            .lock()
+            .unwrap()
+            .contains(&routed.skill_id);
+        if !is_disabled {
+            let api_req_id = {
+                let mut sm = state.orb_sm.lock().unwrap();
+                let req_id = sm.begin_request();
+                let acting = sm.set_acting();
+                crate::emit_orb_state(&app, &state.seq_counter, acting);
+                req_id
+            };
+            match state.api_skill_executor.execute_routed(&routed).await {
+                Ok(api_resp) => {
+                    let card_text = api_resp.formatted_output.clone();
+                    {
+                        let mut session = state.chat_session.lock().await;
+                        session.add_message(ruby_core::chat::ChatMessage::assistant(
+                            &card_text,
+                            Some(Emotion::Happy),
+                        ));
+                    }
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64;
+                    if let Some(next) = state.orb_sm.lock().unwrap().complete_request_at(
+                        api_req_id,
+                        Emotion::Happy,
+                        api_resp.spoken_summary.len(),
+                        false,
+                        now_ms,
+                    ) {
+                        crate::emit_orb_state(&app, &state.seq_counter, next);
+                    }
+                    return Ok(ChatTurnResult {
+                        response_text: card_text,
+                        emotion: Emotion::Happy,
+                        served_backend: format!("api_skill:{}", api_resp.skill_id),
+                        tts_engine: "none".into(),
+                        suggested_action: None,
+                        memories_used: Vec::new(),
+                    });
+                }
+                Err(e) => {
+                    let err_text = format!("API skill '{}' failed: {e}", routed.skill_id);
+                    if let Some(next) = state.orb_sm.lock().unwrap().fail_request(api_req_id) {
+                        crate::emit_orb_state(&app, &state.seq_counter, next);
+                    }
+                    return Ok(ChatTurnResult {
+                        response_text: err_text,
+                        emotion: Emotion::Neutral,
+                        served_backend: format!("api_skill:{}", routed.skill_id),
+                        tts_engine: "none".into(),
+                        suggested_action: None,
+                        memories_used: Vec::new(),
+                    });
+                }
+            }
+        }
+    }
+
     // 4. Set Orb state to Thinking via OrbStateMachine
     let chat_req_id = {
         let mut sm = state.orb_sm.lock().unwrap();
@@ -522,15 +592,50 @@ pub async fn send_chat_message(
                 .unwrap_or_else(|_| (vec![], "none"))
         };
 
-    // 6. Non-blocking queued sentence playback with instant cancellation
+    // 6. Non-blocking queued sentence playback with instant cancellation + 30fps RMS & 700ms ease-out
     let playback = Arc::clone(&state.tts_playback);
     let tts_chain = Arc::clone(&state.tts_chain);
     let app_clone = app.clone();
     let state_orb = Arc::clone(&state.orb_sm);
     let seq_counter = Arc::clone(&state.seq_counter);
     let tts_opt = tts_engine.clone();
+    let reply_chars = answer_text.len();
+    let will_play_tts = !wav_bytes.is_empty() && tts_opt.as_deref() != Some("none");
+
+    {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        if let Some(next) = state.orb_sm.lock().unwrap().complete_request_at(
+            chat_req_id,
+            emotion,
+            reply_chars,
+            will_play_tts,
+            now_ms,
+        ) {
+            crate::emit_orb_state(&app, &state.seq_counter, next);
+        }
+    }
 
     tokio::spawn(async move {
+        let rms_app = app_clone.clone();
+        let rms_playback = Arc::clone(&playback);
+        let rms_done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let rms_done_flag = Arc::clone(&rms_done);
+        let rms_task = if will_play_tts {
+            Some(tokio::spawn(async move {
+                while !rms_done_flag.load(Ordering::SeqCst) {
+                    let rms = rms_playback.current_rms();
+                    let _ = rms_app.emit("orb_tts_rms", serde_json::json!({ "rms": rms }));
+                    tokio::time::sleep(std::time::Duration::from_millis(33)).await;
+                }
+                let _ = rms_app.emit("orb_tts_rms", serde_json::json!({ "rms": 0.0 }));
+            }))
+        } else {
+            None
+        };
+
         if !wav_bytes.is_empty() && !stream_cancel.load(Ordering::SeqCst) {
             playback.play(&wav_bytes, || {}, || {}).await;
         }
@@ -546,8 +651,44 @@ pub async fn send_chat_message(
                 }
             }
         }
-        if let Some(next) = state_orb.lock().unwrap().finish_speaking(Some(chat_req_id)) {
+        rms_done.store(true, Ordering::SeqCst);
+        if let Some(t) = rms_task {
+            let _ = t.await;
+        }
+
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        if let Some(next) = state_orb
+            .lock()
+            .unwrap()
+            .finish_speaking_at(Some(chat_req_id), now_ms)
+        {
             crate::emit_orb_state(&app_clone, &seq_counter, next);
+        }
+        // Tick through speaking hold + 700ms emotion ease-out
+        for _ in 0..450 {
+            tokio::time::sleep(std::time::Duration::from_millis(33)).await;
+            let t_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            let (changed, done) = {
+                let mut sm = state_orb.lock().unwrap();
+                let ev = sm.tick(t_ms);
+                let cur = sm.current();
+                let finished = cur.operational == ruby_core::OperationalState::Idle
+                    && cur.emotion == Emotion::Neutral
+                    && cur.ease_progress == 0.0;
+                (ev, finished)
+            };
+            if let Some(next) = changed {
+                crate::emit_orb_state(&app_clone, &seq_counter, next);
+            }
+            if done {
+                break;
+            }
         }
     });
 
@@ -3140,6 +3281,132 @@ pub async fn summarize_session_now_cmd(state: State<'_, AppState>) -> Result<Opt
         chrono::Utc::now(),
     )
     .await
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ApiSkillStatusItem {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub allowed_domain: String,
+    pub requires_key: bool,
+    pub requires_location: bool,
+    pub enabled: bool,
+}
+
+#[tauri::command]
+pub fn list_api_skills_cmd(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let disabled = state.disabled_api_skills.lock().unwrap();
+    let skills: Vec<ApiSkillStatusItem> = state
+        .api_skill_executor
+        .registry()
+        .manifests()
+        .into_iter()
+        .map(|m| ApiSkillStatusItem {
+            id: m.id.clone(),
+            name: m.display_name().to_string(),
+            description: m.description.clone(),
+            allowed_domain: m.allowed_domain.clone(),
+            requires_key: !matches!(m.auth, ruby_core::api_skills::ApiAuthKind::None),
+            requires_location: m.requires_location,
+            enabled: !disabled.contains(&m.id),
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "home_city": state.api_skill_executor.home_city(),
+        "skills": skills,
+    }))
+}
+
+#[tauri::command]
+pub fn toggle_api_skill_cmd(
+    state: State<'_, AppState>,
+    id: String,
+    enabled: bool,
+) -> Result<bool, String> {
+    let mut disabled = state.disabled_api_skills.lock().unwrap();
+    if enabled {
+        disabled.remove(&id);
+    } else {
+        disabled.insert(id);
+    }
+    Ok(enabled)
+}
+
+#[tauri::command]
+pub async fn test_api_skill_cmd(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    let Some(manifest) = state.api_skill_executor.registry().get(&id).cloned() else {
+        return Err(format!("Unknown API skill: {id}"));
+    };
+    let sample_query = manifest
+        .trigger_phrases
+        .first()
+        .cloned()
+        .unwrap_or_else(|| manifest.id.clone());
+    let home = state.api_skill_executor.home_city();
+    let routed = state
+        .api_skill_executor
+        .registry()
+        .route_query(&sample_query, home.as_deref())
+        .unwrap_or(ruby_core::api_skills::RoutedSkillCall {
+            skill_id: manifest.id.clone(),
+            endpoint_name: manifest.endpoints.first().map(|e| e.name.clone()),
+            params: std::collections::HashMap::new(),
+            location_query: None,
+            matched_trigger: sample_query,
+        });
+    let t0 = std::time::Instant::now();
+    match state.api_skill_executor.execute_routed(&routed).await {
+        Ok(resp) => Ok(serde_json::json!({
+            "ok": true,
+            "latency_ms": t0.elapsed().as_millis() as u64,
+            "summary": resp.spoken_summary,
+            "source": resp.source_attribution,
+        })),
+        Err(e) => Ok(serde_json::json!({
+            "ok": false,
+            "latency_ms": t0.elapsed().as_millis() as u64,
+            "error": e.to_string(),
+        })),
+    }
+}
+
+#[tauri::command]
+pub fn set_api_skill_key_cmd(
+    state: State<'_, AppState>,
+    id: String,
+    key: String,
+) -> Result<bool, String> {
+    let Some(manifest) = state.api_skill_executor.registry().get(&id) else {
+        return Err(format!("Unknown API skill: {id}"));
+    };
+    if let ruby_core::api_skills::ApiAuthKind::Key { keyring_key, .. } = &manifest.auth {
+        let slot = if keyring_key.is_empty() {
+            format!("api_skill_{id}")
+        } else {
+            keyring_key.clone()
+        };
+        ruby_memory::set_secret(&slot, key.trim()).map_err(|e| e.to_string())?;
+        Ok(true)
+    } else {
+        Err(format!("API skill '{id}' does not require an API key"))
+    }
+}
+
+#[tauri::command]
+pub fn set_home_city_cmd(state: State<'_, AppState>, city: String) -> Result<String, String> {
+    let trimmed = city.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Home city cannot be empty".to_string());
+    }
+    state
+        .api_skill_executor
+        .set_home_city(&trimmed)
+        .map_err(|e| e.to_string())?;
+    Ok(trimmed)
 }
 
 #[tauri::command]

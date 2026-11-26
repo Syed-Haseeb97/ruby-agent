@@ -1,0 +1,37 @@
+id = "wikipedia"
+name = "Wikipedia Summary"
+description = "Fetch concise encyclopedia summaries for people, places, and topics from Wikipedia."
+trigger_phrases = [
+    "who is",
+    "who was",
+    "wikipedia",
+    "wiki",
+    "tell me about",
+    "kaun hai",
+    "kaun the",
+    "ke bare mein",
+]
+base_url = "https://en.wikipedia.org"
+allowed_domain = "en.wikipedia.org"
+summary_template = "{title}: {extract}"
+cache_ttl_secs = 3600
+rate_limit_per_min = 30
+timeout_secs = 8
+max_body_bytes = 65536
+smoke_url = "https://en.wikipedia.org/api/rest_v1/page/summary/A._P._J._Abdul_Kalam"
+
+[auth]
+kind = "none"
+
+[[endpoints]]
+name = "summary"
+method = "GET"
+path = "/api/rest_v1/page/summary/{title}"
+description = "Retrieve the REST summary for a Wikipedia page title."
+
+[[endpoints.params]]
+name = "title"
+param_type = "string"
+required = true
+location = "path"
+description = "Wikipedia page title"

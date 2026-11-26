@@ -1,0 +1,42 @@
+id = "rest_countries"
+name = "REST Countries"
+description = "Look up country capital, region, and population information."
+trigger_phrases = [
+    "country info",
+    "capital of",
+    "population of",
+    "about country",
+    "desh ki jankari",
+    "rajdhani",
+]
+base_url = "https://restcountries.com"
+allowed_domain = "restcountries.com"
+summary_template = "{country} is in {region} with capital {capital} and population {population}."
+cache_ttl_secs = 86400
+rate_limit_per_min = 30
+timeout_secs = 8
+max_body_bytes = 65536
+smoke_url = "https://restcountries.com/v3.1/name/india?fields=name,capital,population,region"
+
+[auth]
+kind = "none"
+
+[[endpoints]]
+name = "by_name"
+method = "GET"
+path = "/v3.1/name/{name}"
+description = "Search country metadata by name."
+
+[[endpoints.params]]
+name = "name"
+param_type = "string"
+required = true
+location = "path"
+description = "Country name"
+
+[[endpoints.params]]
+name = "fields"
+param_type = "string"
+required = false
+default = "name,capital,population,region"
+description = "Comma-separated fields to return"

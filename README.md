@@ -11,7 +11,7 @@
 ## 🌟 Key Capabilities
 
 - **🎙️ Real-time Speech Dictation (M1)**: Low-level Win32 keyboard hook (`WH_KEYBOARD_LL`), Silero VAD, neural STT (Parakeet / Whisper), elevation & UIPI security checks, transient clipboard injection with Windows Clipboard History exclusion.
-- **🔮 Visual Orb & Moods (M0)**: Slint + Canvas shader orb displaying 9 emotional and operational states in warm archival paper aesthetics (`#F5F3EE` canvas, white cards, stone hairlines `#C8C2B5`, zero blinking/pulsing animations).
+- **🔮 Visual Orb & Moods (M0)**: Canvas shader orb displaying emotional and operational states with emotion-driven colors, adaptive Windows light/dark theme via CSS variables, local system typography, and `prefers-reduced-motion` support (see `docs/DESIGN.md`).
 - **🖥️ Computer Use & OS Automation (M4)**: Windows input synthesis, UIA/OCR text inspection, 1200ms `Esc` emergency kill-switch, password field refusal, and sensitive window denylisting.
 - **🛡️ Policy Engine & Tool Gating (`ruby-policy`)**: Enforces strict privilege tiers: `ReadOnly` tool requests are auto-allowed, while `Write`, `Destructive`, or `Unknown` actions are gated by CSPRNG 6-digit confirmation codes. Includes strict SSRF and URL validation. Untrusted model inputs are framed strictly as passive `DATA` blocks.
 - **⚡ Durable Background Tasks (M5)**: SQLite-backed persistent job queue (`%LOCALAPPDATA%\Ruby\jobs.db`) with exponential backoff retry state machine, concurrency limiting, and crash-safe restart recovery.

@@ -114,7 +114,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
         position: "fixed",
         inset: 0,
         zIndex: 45,
-        backgroundColor: "rgba(22, 24, 29, 0.35)",
+        backgroundColor: "var(--overlay-backdrop)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -123,8 +123,8 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
     >
       <div
         style={{
-          backgroundColor: "#F5F3EE",
-          border: "1px solid #C8C2B5",
+          backgroundColor: "var(--bg-canvas)",
+          border: "1px solid var(--border-hairline)",
           borderRadius: "1rem",
           width: "58rem",
           maxWidth: "96vw",
@@ -135,19 +135,19 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
         }}
       >
         {/* Header & Stats */}
-        <div style={{ padding: "1rem 1.25rem", backgroundColor: "#FFFFFF", borderBottom: "1px solid #C8C2B5", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ padding: "1rem 1.25rem", backgroundColor: "var(--bg-surface)", borderBottom: "1px solid var(--border-hairline)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div>
-            <h2 style={{ fontFamily: "'Instrument Serif', serif", fontSize: "1.4rem", margin: 0, color: "#16181D" }}>
+            <h2 style={{ fontFamily: "var(--font-display)", fontSize: "1.4rem", margin: 0, color: "var(--text-primary)" }}>
               Memory
             </h2>
-            <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: "11px", color: "#5F626A", marginTop: "0.2rem" }}>
+            <div style={{ fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-muted)", marginTop: "0.2rem" }}>
               Total: {stats.active} active ({stats.total} total) · Pinned: {stats.pinned} · Pending proposals: {stats.pending_proposals} · Embedded: {stats.with_embedding}/{stats.active}
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.25rem 0.85rem", fontFamily: "'Geist Mono', monospace", fontSize: "11px", cursor: "pointer" }}
+            style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.25rem 0.85rem", fontFamily: "var(--font-mono)", fontSize: "11px", cursor: "pointer" }}
           >
             Close
           </button>
@@ -155,8 +155,8 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
 
         {/* Body */}
         <div style={{ padding: "1rem 1.25rem", overflowY: "auto", display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-          {notice && <div style={{ padding: "0.4rem 0.7rem", borderRadius: "0.5rem", backgroundColor: "#E3EFE8", color: "#1D6B52", fontSize: "11px", fontFamily: "'Geist Mono', monospace" }}>{notice}</div>}
-          {error && <div style={{ padding: "0.4rem 0.7rem", borderRadius: "0.5rem", backgroundColor: "#F8E9E4", color: "#B53A26", fontSize: "11px", fontFamily: "'Geist Mono', monospace" }}>{error}</div>}
+          {notice && <div style={{ padding: "0.4rem 0.7rem", borderRadius: "0.5rem", backgroundColor: "var(--accent-safe-bg)", color: "var(--accent-safe)", fontSize: "11px", fontFamily: "var(--font-mono)" }}>{notice}</div>}
+          {error && <div style={{ padding: "0.4rem 0.7rem", borderRadius: "0.5rem", backgroundColor: "var(--accent-risk-bg)", color: "var(--accent-risk)", fontSize: "11px", fontFamily: "var(--font-mono)" }}>{error}</div>}
 
           {/* Search & Filters */}
           <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem", alignItems: "center" }}>
@@ -166,21 +166,21 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleSearch()}
               placeholder="Search memories..."
-              style={{ flex: "1 1 14rem", border: "1px solid #C8C2B5", borderRadius: "9999px", padding: "0.35rem 0.8rem", fontSize: "12px", backgroundColor: "#FFFFFF" }}
+              style={{ flex: "1 1 14rem", border: "1px solid var(--border-hairline)", borderRadius: "9999px", padding: "0.35rem 0.8rem", fontSize: "12px", backgroundColor: "var(--bg-surface)" }}
             />
             <select
               aria-label="Search mode"
               value={searchMode}
               onChange={(e) => setSearchMode(e.target.value as "keyword" | "meaning")}
-              style={{ border: "1px solid #C8C2B5", borderRadius: "9999px", padding: "0.3rem 0.6rem", fontSize: "11px", backgroundColor: "#FFFFFF" }}
+              style={{ border: "1px solid var(--border-hairline)", borderRadius: "9999px", padding: "0.3rem 0.6rem", fontSize: "11px", backgroundColor: "var(--bg-surface)" }}
             >
               <option value="keyword">Keyword (FTS5)</option>
               <option value="meaning">Meaning (Hybrid)</option>
             </select>
-            <button type="button" onClick={handleSearch} style={{ borderRadius: "9999px", backgroundColor: "#16181D", color: "#F5F3EE", padding: "0.3rem 0.8rem", fontSize: "11px", fontFamily: "'Geist Mono', monospace" }}>
+            <button type="button" onClick={handleSearch} style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", padding: "0.3rem 0.8rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}>
               Search
             </button>
-            <select aria-label="Filter by kind" value={kindFilter} onChange={(e) => setKindFilter(e.target.value)} style={{ border: "1px solid #C8C2B5", borderRadius: "9999px", padding: "0.3rem 0.6rem", fontSize: "11px", backgroundColor: "#FFFFFF" }}>
+            <select aria-label="Filter by kind" value={kindFilter} onChange={(e) => setKindFilter(e.target.value)} style={{ border: "1px solid var(--border-hairline)", borderRadius: "9999px", padding: "0.3rem 0.6rem", fontSize: "11px", backgroundColor: "var(--bg-surface)" }}>
               <option value="">All kinds</option>
               <option value="preference">Preference</option>
               <option value="fact">Fact</option>
@@ -189,7 +189,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
               <option value="routine">Routine</option>
               <option value="other">Other</option>
             </select>
-            <select aria-label="Filter by source" value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)} style={{ border: "1px solid #C8C2B5", borderRadius: "9999px", padding: "0.3rem 0.6rem", fontSize: "11px", backgroundColor: "#FFFFFF" }}>
+            <select aria-label="Filter by source" value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)} style={{ border: "1px solid var(--border-hairline)", borderRadius: "9999px", padding: "0.3rem 0.6rem", fontSize: "11px", backgroundColor: "var(--bg-surface)" }}>
               <option value="">All sources</option>
               <option value="user_said">user_said</option>
               <option value="proposed_accepted">proposed_accepted</option>
@@ -197,7 +197,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
               <option value="dictation">dictation</option>
               <option value="imported">imported</option>
             </select>
-            <label style={{ display: "flex", alignItems: "center", gap: "0.25rem", fontSize: "11px", fontFamily: "'Geist Mono', monospace" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: "0.25rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}>
               <input type="checkbox" checked={pinnedOnly} onChange={(e) => setPinnedOnly(e.target.checked)} />
               Pinned
             </label>
@@ -210,9 +210,9 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
               value={newText}
               onChange={(e) => setNewText(e.target.value)}
               placeholder="Add memory manually..."
-              style={{ flex: 1, border: "1px solid #C8C2B5", borderRadius: "0.5rem", padding: "0.35rem 0.6rem", fontSize: "12px", backgroundColor: "#FFFFFF" }}
+              style={{ flex: 1, border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.35rem 0.6rem", fontSize: "12px", backgroundColor: "var(--bg-surface)" }}
             />
-            <select value={newKind} onChange={(e) => setNewKind(e.target.value)} style={{ border: "1px solid #C8C2B5", borderRadius: "0.5rem", padding: "0.35rem", fontSize: "11px", backgroundColor: "#FFFFFF" }}>
+            <select value={newKind} onChange={(e) => setNewKind(e.target.value)} style={{ border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.35rem", fontSize: "11px", backgroundColor: "var(--bg-surface)" }}>
               <option value="fact">fact</option>
               <option value="preference">preference</option>
               <option value="person">person</option>
@@ -233,7 +233,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                   setError(String(e));
                 }
               }}
-              style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.3rem 0.8rem", fontSize: "11px", fontFamily: "'Geist Mono', monospace" }}
+              style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.3rem 0.8rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}
             >
               Add
             </button>
@@ -244,7 +244,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                   const res = await invoke<{ code: string }>("bulk_delete_memories_cmd", { ids: selectedIds });
                   setDeleteCodePrompt({ code: res.code, ids: selectedIds });
                 }}
-                style={{ borderRadius: "9999px", border: "1px solid #B53A26", color: "#B53A26", backgroundColor: "#FFFFFF", padding: "0.3rem 0.8rem", fontSize: "11px", fontFamily: "'Geist Mono', monospace" }}
+                style={{ borderRadius: "9999px", border: "1px solid var(--accent-risk)", color: "var(--accent-risk)", backgroundColor: "var(--bg-surface)", padding: "0.3rem 0.8rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}
               >
                 Delete Selected ({selectedIds.length})
               </button>
@@ -253,13 +253,13 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
 
           {/* Delete confirmation box */}
           {deleteCodePrompt && (
-            <div style={{ padding: "0.6rem", borderRadius: "0.5rem", border: "1px solid #B53A26", backgroundColor: "#F8E9E4", display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "12px" }}>
+            <div style={{ padding: "0.6rem", borderRadius: "0.5rem", border: "1px solid var(--accent-risk)", backgroundColor: "var(--accent-risk-bg)", display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "12px" }}>
               <span>Confirm deleting {deleteCodePrompt.ids.length} memory item(s). Enter code <strong>{deleteCodePrompt.code}</strong>:</span>
               <input
                 aria-label="Delete confirmation code"
                 value={deleteCodeInput}
                 onChange={(e) => setDeleteCodeInput(e.target.value)}
-                style={{ border: "1px solid #C8C2B5", borderRadius: "0.4rem", padding: "0.2rem 0.4rem", fontFamily: "'Geist Mono', monospace", width: "6rem" }}
+                style={{ border: "1px solid var(--border-hairline)", borderRadius: "0.4rem", padding: "0.2rem 0.4rem", fontFamily: "var(--font-mono)", width: "6rem" }}
               />
               <button
                 type="button"
@@ -278,7 +278,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                     setError(String(e));
                   }
                 }}
-                style={{ borderRadius: "9999px", backgroundColor: "#B53A26", color: "#FFFFFF", padding: "0.25rem 0.7rem", fontSize: "11px" }}
+                style={{ borderRadius: "9999px", backgroundColor: "var(--accent-risk)", color: "var(--text-on-accent)", padding: "0.25rem 0.7rem", fontSize: "11px" }}
               >
                 Confirm Delete
               </button>
@@ -289,10 +289,10 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
           {/* Memory List */}
           <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
             {memories.length === 0 ? (
-              <div style={{ fontSize: "12px", color: "#5F626A", padding: "1rem", textAlign: "center" }}>No memories match.</div>
+              <div style={{ fontSize: "12px", color: "var(--text-muted)", padding: "1rem", textAlign: "center" }}>No memories match.</div>
             ) : (
               memories.map((m) => (
-                <div key={m.id} style={{ backgroundColor: "#FFFFFF", border: "1px solid #C8C2B5", borderRadius: "0.75rem", padding: "0.6rem 0.8rem", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.5rem" }}>
+                <div key={m.id} style={{ backgroundColor: "var(--bg-surface)", border: "1px solid var(--border-hairline)", borderRadius: "0.75rem", padding: "0.6rem 0.8rem", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "0.5rem" }}>
                   <div style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start", flex: 1 }}>
                     <input
                       type="checkbox"
@@ -310,7 +310,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                             aria-label="Edit memory text"
                             value={editingText}
                             onChange={(e) => setEditingText(e.target.value)}
-                            style={{ flex: 1, border: "1px solid #C8C2B5", borderRadius: "0.4rem", padding: "0.2rem 0.4rem", fontSize: "12px" }}
+                            style={{ flex: 1, border: "1px solid var(--border-hairline)", borderRadius: "0.4rem", padding: "0.2rem 0.4rem", fontSize: "12px" }}
                           />
                           <button
                             type="button"
@@ -319,16 +319,16 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                               setEditingId(null);
                               refresh();
                             }}
-                            style={{ borderRadius: "9999px", backgroundColor: "#16181D", color: "#F5F3EE", padding: "0.15rem 0.6rem", fontSize: "11px" }}
+                            style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", padding: "0.15rem 0.6rem", fontSize: "11px" }}
                           >
                             Save
                           </button>
                           <button type="button" onClick={() => setEditingId(null)} style={{ fontSize: "11px" }}>Cancel</button>
                         </div>
                       ) : (
-                        <div style={{ fontSize: "13px", color: "#16181D" }}>{m.text}</div>
+                        <div style={{ fontSize: "13px", color: "var(--text-primary)" }}>{m.text}</div>
                       )}
-                      <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: "10px", color: "#5F626A", marginTop: "0.2rem" }}>
+                      <div style={{ fontFamily: "var(--font-mono)", fontSize: "10px", color: "var(--text-muted)", marginTop: "0.2rem" }}>
                         {m.kind || m.category} · {m.source || "user_said"} · {m.created_at.slice(0, 10)}
                       </div>
                     </div>
@@ -341,7 +341,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                         await invoke("pin_memory_cmd", { id: m.id, pinned: !m.pinned });
                         refresh();
                       }}
-                      style={{ border: "1px solid #C8C2B5", borderRadius: "9999px", padding: "0.1rem 0.45rem", fontSize: "11px", backgroundColor: m.pinned ? "#E3EFE8" : "#FFFFFF" }}
+                      style={{ border: "1px solid var(--border-hairline)", borderRadius: "9999px", padding: "0.1rem 0.45rem", fontSize: "11px", backgroundColor: m.pinned ? "var(--accent-safe-bg)" : "var(--bg-surface)" }}
                     >
                       {m.pinned ? "★" : "☆"}
                     </button>
@@ -351,7 +351,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                         setEditingId(m.id);
                         setEditingText(m.text);
                       }}
-                      style={{ border: "1px solid #C8C2B5", borderRadius: "9999px", padding: "0.1rem 0.5rem", fontSize: "10px", backgroundColor: "#FFFFFF" }}
+                      style={{ border: "1px solid var(--border-hairline)", borderRadius: "9999px", padding: "0.1rem 0.5rem", fontSize: "10px", backgroundColor: "var(--bg-surface)" }}
                     >
                       Edit
                     </button>
@@ -361,7 +361,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                         const h = await invoke<MemoryEntryItem[]>("get_memory_history_cmd", { id: m.id });
                         setHistoryRows(h);
                       }}
-                      style={{ border: "1px solid #C8C2B5", borderRadius: "9999px", padding: "0.1rem 0.5rem", fontSize: "10px", backgroundColor: "#FFFFFF" }}
+                      style={{ border: "1px solid var(--border-hairline)", borderRadius: "9999px", padding: "0.1rem 0.5rem", fontSize: "10px", backgroundColor: "var(--bg-surface)" }}
                     >
                       History
                     </button>
@@ -371,7 +371,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                         const res = await invoke<{ code: string }>("bulk_delete_memories_cmd", { ids: [m.id] });
                         setDeleteCodePrompt({ code: res.code, ids: [m.id] });
                       }}
-                      style={{ border: "1px solid #B53A26", color: "#B53A26", borderRadius: "9999px", padding: "0.1rem 0.5rem", fontSize: "10px", backgroundColor: "#FFFFFF" }}
+                      style={{ border: "1px solid var(--accent-risk)", color: "var(--accent-risk)", borderRadius: "9999px", padding: "0.1rem 0.5rem", fontSize: "10px", backgroundColor: "var(--bg-surface)" }}
                     >
                       Delete
                     </button>
@@ -382,13 +382,13 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
           </div>
 
           {historyRows && (
-            <div style={{ padding: "0.6rem", border: "1px solid #C8C2B5", borderRadius: "0.5rem", backgroundColor: "#FFFFFF", fontSize: "11px" }}>
+            <div style={{ padding: "0.6rem", border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", backgroundColor: "var(--bg-surface)", fontSize: "11px" }}>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <strong>Superseded History</strong>
                 <button type="button" onClick={() => setHistoryRows(null)}>Close</button>
               </div>
               {historyRows.map((h) => (
-                <div key={h.id} style={{ marginTop: "0.25rem", fontFamily: "'Geist Mono', monospace" }}>
+                <div key={h.id} style={{ marginTop: "0.25rem", fontFamily: "var(--font-mono)" }}>
                   #{h.id} ({h.created_at.slice(0, 10)}): {h.text} {h.superseded_by ? `[superseded by #${h.superseded_by}]` : "[active]"}
                 </div>
               ))}
@@ -396,7 +396,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
           )}
 
           {/* Export / Import */}
-          <div style={{ borderTop: "1px solid #C8C2B5", paddingTop: "0.75rem", display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+          <div style={{ borderTop: "1px solid var(--border-hairline)", paddingTop: "0.75rem", display: "flex", flexDirection: "column", gap: "0.4rem" }}>
             <div style={{ display: "flex", gap: "0.4rem" }}>
               <button
                 type="button"
@@ -404,7 +404,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                   const j = await invoke<string>("export_memories_json_cmd");
                   setExportJson(j);
                 }}
-                style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.25rem 0.7rem", fontSize: "11px", fontFamily: "'Geist Mono', monospace" }}
+                style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.25rem 0.7rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}
               >
                 Export JSON
               </button>
@@ -419,7 +419,7 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                     setError(String(e));
                   }
                 }}
-                style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.25rem 0.7rem", fontSize: "11px", fontFamily: "'Geist Mono', monospace" }}
+                style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.25rem 0.7rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}
               >
                 Preview Import
               </button>
@@ -432,23 +432,23 @@ export const MemoryPanel: React.FC<MemoryPanelProps> = ({ isOpen, onClose }) => 
                     setNotice(`Imported ${count} memories.`);
                     refresh();
                   }}
-                  style={{ borderRadius: "9999px", backgroundColor: "#16181D", color: "#F5F3EE", padding: "0.25rem 0.7rem", fontSize: "11px", fontFamily: "'Geist Mono', monospace" }}
+                  style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", padding: "0.25rem 0.7rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}
                 >
                   Apply Import ({importPreview.to_import})
                 </button>
               )}
             </div>
-            {exportJson && <textarea readOnly value={exportJson} rows={2} style={{ fontSize: "10px", fontFamily: "'Geist Mono', monospace", border: "1px solid #C8C2B5", borderRadius: "0.4rem", padding: "0.3rem" }} />}
+            {exportJson && <textarea readOnly value={exportJson} rows={2} style={{ fontSize: "10px", fontFamily: "var(--font-mono)", border: "1px solid var(--border-hairline)", borderRadius: "0.4rem", padding: "0.3rem" }} />}
             <textarea
               aria-label="Import memories JSON"
               value={importJson}
               onChange={(e) => setImportJson(e.target.value)}
               placeholder="Paste exported memory JSON to preview & import..."
               rows={2}
-              style={{ fontSize: "10px", fontFamily: "'Geist Mono', monospace", border: "1px solid #C8C2B5", borderRadius: "0.4rem", padding: "0.3rem", backgroundColor: "#FFFFFF" }}
+              style={{ fontSize: "10px", fontFamily: "var(--font-mono)", border: "1px solid var(--border-hairline)", borderRadius: "0.4rem", padding: "0.3rem", backgroundColor: "var(--bg-surface)" }}
             />
             {importPreview && (
-              <div style={{ fontSize: "11px", fontFamily: "'Geist Mono', monospace", color: "#1D6B52" }}>
+              <div style={{ fontSize: "11px", fontFamily: "var(--font-mono)", color: "var(--accent-safe)" }}>
                 Ready to import: {importPreview.to_import} · Skipped duplicates: {importPreview.skipped_duplicates} · Skipped secrets: {importPreview.skipped_refused}
               </div>
             )}

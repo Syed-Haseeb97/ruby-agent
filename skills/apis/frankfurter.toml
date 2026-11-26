@@ -1,0 +1,52 @@
+id = "frankfurter"
+name = "Frankfurter Currency"
+description = "Convert currencies using live European Central Bank exchange rates."
+trigger_phrases = [
+    "convert",
+    "currency",
+    "exchange rate",
+    "usd to inr",
+    "eur to inr",
+    "to inr",
+    "to usd",
+    "kitne rupaye",
+    "rupaye mein",
+]
+base_url = "https://api.frankfurter.app"
+allowed_domain = "api.frankfurter.app"
+summary_template = "{amount} {from} is {converted} {to} as of {date}."
+cache_ttl_secs = 900
+rate_limit_per_min = 30
+timeout_secs = 8
+max_body_bytes = 65536
+smoke_url = "https://api.frankfurter.app/latest?amount=100&from=USD&to=INR"
+
+[auth]
+kind = "none"
+
+[[endpoints]]
+name = "latest"
+method = "GET"
+path = "/latest"
+description = "Convert an amount from one currency to another."
+
+[[endpoints.params]]
+name = "amount"
+param_type = "number"
+required = false
+default = "1"
+description = "Amount to convert"
+
+[[endpoints.params]]
+name = "from"
+param_type = "string"
+required = true
+default = "USD"
+description = "Source ISO 4217 currency code"
+
+[[endpoints.params]]
+name = "to"
+param_type = "string"
+required = true
+default = "INR"
+description = "Target ISO 4217 currency code"

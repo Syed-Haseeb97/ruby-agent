@@ -112,6 +112,37 @@ pub trait DictationEngine: Send + Sync {
     fn current_state(&self) -> DictationState;
 }
 
+/// Formats a user-facing dictation route notice `(destination_notice, backend_label)`
+/// without ever logging or embedding transcript text.
+///
+/// - `destination_notice`: `"Dictation -> pasted into <app>"` when `pasted_to_app` is `Some(non_empty)`,
+///   or `"Dictation -> sent to Ruby chat"` otherwise.
+/// - `backend_label`: normalized to `"gemini primary"`, `"fallback"`, `"freellmapi"`, or `"whisper"`.
+pub fn format_dictation_route_notice(
+    pasted_to_app: Option<&str>,
+    served_backend: &str,
+) -> (String, String) {
+    let destination = match pasted_to_app.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(app) => format!("Dictation -> pasted into {}", app),
+        None => "Dictation -> sent to Ruby chat".to_string(),
+    };
+
+    let b = served_backend.trim().to_ascii_lowercase();
+    let backend = if b.starts_with("freellmapi") {
+        "freellmapi"
+    } else if b.contains("whisper") {
+        "whisper"
+    } else if b.contains("fallback") || b.contains("flash-lite") || b.contains("3.5") {
+        "fallback"
+    } else if b.contains("primary") || b.contains("gemini") || b.contains("3.8") {
+        "gemini primary"
+    } else {
+        "fallback"
+    };
+
+    (destination, backend.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,5 +533,51 @@ mod tests {
             assert!(!snap.is_recording);
         }
         assert_eq!(engine.current_state().await, DictationState::Idle);
+    }
+
+    #[test]
+    fn test_format_dictation_route_notice() {
+        assert_eq!(
+            format_dictation_route_notice(Some("notepad.exe"), "gemini:gemini-3.8-flash"),
+            (
+                "Dictation -> pasted into notepad.exe".to_string(),
+                "gemini primary".to_string()
+            )
+        );
+        assert_eq!(
+            format_dictation_route_notice(Some("Code.exe"), "gemini:gemini-3.5-flash-lite"),
+            (
+                "Dictation -> pasted into Code.exe".to_string(),
+                "fallback".to_string()
+            )
+        );
+        assert_eq!(
+            format_dictation_route_notice(None, "freellmapi:chat_audio"),
+            (
+                "Dictation -> sent to Ruby chat".to_string(),
+                "freellmapi".to_string()
+            )
+        );
+        assert_eq!(
+            format_dictation_route_notice(Some("   "), "offline_whisper"),
+            (
+                "Dictation -> sent to Ruby chat".to_string(),
+                "whisper".to_string()
+            )
+        );
+        assert_eq!(
+            format_dictation_route_notice(Some("winword.exe"), "gemini primary"),
+            (
+                "Dictation -> pasted into winword.exe".to_string(),
+                "gemini primary".to_string()
+            )
+        );
+        assert_eq!(
+            format_dictation_route_notice(None, "fallback"),
+            (
+                "Dictation -> sent to Ruby chat".to_string(),
+                "fallback".to_string()
+            )
+        );
     }
 }

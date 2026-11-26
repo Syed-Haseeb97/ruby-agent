@@ -109,7 +109,10 @@ impl RubyDoctor {
         // 6. Disk Space
         Self::check_disk_space(&mut report);
 
-        // 7. Optional Network Diagnostics
+        // 7. Declarative API Skills Manifests
+        Self::check_api_skills(&mut report);
+
+        // 8. Optional Network Diagnostics
         if opt_in_network {
             Self::check_network_connectivity(&mut report).await;
         } else {
@@ -430,6 +433,42 @@ impl RubyDoctor {
             status: DiagnosticStatus::Pass,
             message: "Ruby data directory is accessible and writable".into(),
             remedy: None,
+        });
+    }
+
+    fn check_api_skills(report: &mut DoctorReport) {
+        let reg = crate::api_skills::ApiSkillRegistry::load_default();
+        let valid_count = reg.len();
+        let err_count = reg.load_errors().len();
+
+        let (status, msg, remedy) = if valid_count == 0 && err_count == 0 {
+            (
+                DiagnosticStatus::Warn,
+                "No API skill manifests found in skills/apis or %APPDATA%\\Ruby\\skills".into(),
+                Some("Ensure bundled skills/apis/*.toml manifests are present".into()),
+            )
+        } else if err_count > 0 {
+            (
+                DiagnosticStatus::Warn,
+                format!(
+                    "{valid_count} valid API skill(s) loaded, {err_count} manifest(s) failed validation"
+                ),
+                Some("Inspect invalid TOML manifests in skills/apis or %APPDATA%\\Ruby\\skills".into()),
+            )
+        } else {
+            (
+                DiagnosticStatus::Pass,
+                format!("{valid_count} declarative API skill(s) loaded and validated (HTTPS GET + JSON)"),
+                None,
+            )
+        };
+
+        report.add(DiagnosticItem {
+            category: "Skills".into(),
+            name: "Declarative API Skills".into(),
+            status,
+            message: msg,
+            remedy,
         });
     }
 

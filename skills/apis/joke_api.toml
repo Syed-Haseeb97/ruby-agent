@@ -1,0 +1,34 @@
+id = "joke_api"
+name = "JokeAPI"
+description = "Fetch a safe-mode joke."
+trigger_phrases = [
+    "tell me a joke",
+    "joke",
+    "make me laugh",
+    "chutkula",
+    "hansao",
+]
+base_url = "https://v2.jokeapi.dev"
+allowed_domain = "v2.jokeapi.dev"
+summary_template = "{joke}"
+cache_ttl_secs = 0
+rate_limit_per_min = 30
+timeout_secs = 8
+max_body_bytes = 65536
+smoke_url = "https://v2.jokeapi.dev/joke/Any?safe-mode"
+
+[auth]
+kind = "none"
+
+[[endpoints]]
+name = "any_safe"
+method = "GET"
+path = "/joke/Any"
+description = "Fetch a random safe-mode joke."
+
+[[endpoints.params]]
+name = "safe-mode"
+param_type = "string"
+required = false
+default = ""
+description = "Enable safe-mode filtering"

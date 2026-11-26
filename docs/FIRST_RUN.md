@@ -93,7 +93,7 @@ Execute manual tests in this strict order. Record outcomes in `docs/RESULTS_TEMP
 - **Actions**:
   1. Inspect the desktop overlay.
   2. Verify the orb window renders on a transparent, borderless canvas with zero standard window drop-shadows or taskbar buttons.
-  3. Verify the liquid orb visual animation is calm and has no blinking/pulsing badges.
+  3. Verify the liquid orb visual animation is smooth and respects `prefers-reduced-motion`.
   4. Toggle click-through in the tray/console and verify mouse clicks pass directly through to desktop windows underneath.
 
 ### Step 2: M1 Dictation Engine (`--diagnostic`)
@@ -140,7 +140,7 @@ Execute manual tests in this strict order. Record outcomes in `docs/RESULTS_TEMP
 ### Step 7: V1 Voice Live Streaming
 - **Actions**:
   1. In Console, click **Start Live**.
-  2. Verify static, calm "Mic Open" status indicator appears (no pulsing/flashing animations).
+  2. Verify the "Mic Open" status indicator appears cleanly.
   3. Speak a conversational question. Verify real-time bidirectional audio response plays back.
   4. Press **Esc** or click **Stop Live**. Verify session immediately halts and transitions to Idle.
 

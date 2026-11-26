@@ -1,0 +1,41 @@
+id = "open_trivia"
+name = "Open Trivia DB"
+description = "Fetch a multiple-choice trivia question."
+trigger_phrases = [
+    "trivia",
+    "quiz question",
+    "ask me a question",
+    "paheli",
+    "sawal",
+]
+base_url = "https://opentdb.com"
+allowed_domain = "opentdb.com"
+summary_template = "Trivia ({category}): {question} (Answer: {correct_answer})"
+cache_ttl_secs = 0
+rate_limit_per_min = 12
+timeout_secs = 8
+max_body_bytes = 65536
+smoke_url = "https://opentdb.com/api.php?amount=1&type=multiple"
+
+[auth]
+kind = "none"
+
+[[endpoints]]
+name = "question"
+method = "GET"
+path = "/api.php"
+description = "Fetch a random multiple-choice trivia question."
+
+[[endpoints.params]]
+name = "amount"
+param_type = "integer"
+required = false
+default = "1"
+description = "Number of questions"
+
+[[endpoints.params]]
+name = "type"
+param_type = "string"
+required = false
+default = "multiple"
+description = "Question type"

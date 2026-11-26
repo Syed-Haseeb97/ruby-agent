@@ -20,6 +20,7 @@ export const OrbView: React.FC = () => {
   });
   const [orbSize, setOrbSize] = useState<number>(72);
   const [dictationError, setDictationError] = useState<string | null>(null);
+  const [ttsRms, setTtsRms] = useState<number>(0);
 
   const dragRef = useRef<{
     active: boolean;
@@ -43,6 +44,7 @@ export const OrbView: React.FC = () => {
     let unlistenState: (() => void) | undefined;
     let unlistenSize: (() => void) | undefined;
     let unlistenErr: (() => void) | undefined;
+    let unlistenRms: (() => void) | undefined;
 
     invoke<SequencedOrbEvent>("get_orb_state")
       .then((res) => {
@@ -89,10 +91,21 @@ export const OrbView: React.FC = () => {
       })
       .catch(() => {});
 
+    listen<{ rms: number }>("orb_tts_rms", (ev) => {
+      if (typeof ev.payload?.rms === "number") {
+        setTtsRms(ev.payload.rms);
+      }
+    })
+      .then((u) => {
+        unlistenRms = u;
+      })
+      .catch(() => {});
+
     return () => {
       unlistenState?.();
       unlistenSize?.();
       unlistenErr?.();
+      unlistenRms?.();
     };
   }, []);
 
@@ -197,7 +210,7 @@ export const OrbView: React.FC = () => {
         boxShadow: "none",
       }}
     >
-      <LiquidOrbCanvas state={orbState} width={orbSize} height={orbSize} />
+      <LiquidOrbCanvas state={orbState} width={orbSize} height={orbSize} ttsRms={ttsRms} />
       {dictationError && (
         <div
           data-testid="orb-dictation-error"
@@ -207,9 +220,9 @@ export const OrbView: React.FC = () => {
             left: "50%",
             transform: "translateX(-50%)",
             borderRadius: "9999px",
-            backgroundColor: "#B53A26",
-            color: "#FFFFFF",
-            fontFamily: "Geist Mono, monospace",
+            backgroundColor: "var(--accent-risk)",
+            color: "var(--text-on-accent)",
+            fontFamily: "var(--font-mono)",
             fontSize: "9px",
             fontWeight: 600,
             padding: "1px 5px",

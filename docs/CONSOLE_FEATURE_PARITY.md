@@ -11,7 +11,7 @@
 | Auto-growing input (max 6 lines), Enter send, Shift+Enter newline | [x] | `ConsoleView.tsx`, `console.test.tsx` (`supports Enter to send...`) |
 | Very long messages (50k+ chars) & small window resize (`320x240`) | [x] | `ConsoleView.tsx`, `console.test.tsx` (`renders very long messages...`) |
 | Keyboard focus, tab order, & 100/125/150% DPI flex layout | [x] | `ConsoleView.tsx`, `console.test.tsx` (`supports keyboard focus...`) |
-| Editorial palette (`#F5F3EE`, `#FFFFFF`, `#C8C2B5`), local fonts (no CDN), zero pulsing/blinking | [x] | `fonts.css`, `index.html`, `ConsoleView.tsx`, `console.test.tsx`, `lib.rs::test_tauri_conf_orb_flags` |
+| Windows light/dark theme via CSS variables, local system fonts (no CDN), `prefers-reduced-motion` support | [x] | `theme.css`, `main.tsx`, `index.html`, `ConsoleView.tsx`, `console.test.tsx`, `lib.rs::test_tauri_conf_orb_flags` |
 | Task suggestion chips (`computer_use`, `mission`, `background_task`, never auto-started) | [x] | `ConsoleView.tsx` (`pendingSuggestion`), `commands.rs::test_send_chat_message_suggestion_never_launches_agent_loop_or_supervisor` |
 | Dictation mode documentation (`Ctrl+Win` external vs Ruby console) & error banner | [x] | `ConsoleView.tsx` (`console-help-panel`, `dictation_chat_message`, `dictation_error`), `console.test.tsx` |
 | TTS engine selector & Stop Speech button (`cancel_speech`) | [x] | `ConsoleView.tsx` |

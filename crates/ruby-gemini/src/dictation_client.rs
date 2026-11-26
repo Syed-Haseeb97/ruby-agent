@@ -1435,7 +1435,7 @@ mod tests {
 
                     if req_str.contains("chat/completions") && req_str.contains("input_audio") {
                         c_hits.fetch_add(1, Ordering::SeqCst);
-                        let body = r#"{"id":"chatcmpl-1","choices":[{"message":{"role":"assistant","content":"Clean transcription from audio path"}}],"model":"auto"}"#;
+                        let body = r#"{"id":"chatcmpl-1","choices":[{"message":{"role":"assistant","content":"{\"transcript\":\"Clean transcription from audio path\"}"}}],"model":"auto"}"#;
                         let resp = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                             body.len(),
@@ -1453,7 +1453,7 @@ mod tests {
             Some("auto".to_string()),
         );
 
-        let wav = vec![0u8; 44 + 16000];
+        let wav = vec![0u8; 44 + 32000];
         let res = client
             .transcribe_and_cleanup(&wav, Some("notepad.exe"))
             .await;
@@ -1527,7 +1527,7 @@ mod tests {
                     {
                         // 3. Path 2b: Text-only chat cleanup
                         tc_hits.fetch_add(1, Ordering::SeqCst);
-                        let body = r#"{"id":"chatcmpl-2","choices":[{"message":{"role":"assistant","content":"Hello world, this is raw speech."}}],"model":"auto"}"#;
+                        let body = r#"{"id":"chatcmpl-2","choices":[{"message":{"role":"assistant","content":"{\"transcript\":\"Hello world, this is raw speech.\"}"}}],"model":"auto"}"#;
                         let resp = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                             body.len(),
@@ -1545,7 +1545,7 @@ mod tests {
             Some("auto".to_string()),
         );
 
-        let wav = vec![0u8; 44 + 16000];
+        let wav = vec![0u8; 44 + 32000];
         let res = client
             .transcribe_and_cleanup(&wav, Some("notepad.exe"))
             .await;
@@ -1606,7 +1606,7 @@ mod tests {
                     } else if req_str.contains("chat/completions")
                         && req_str.contains("Raw transcription")
                     {
-                        let body = r#"{"choices":[{"message":{"content":"Clean 415 fallback"}}]}"#;
+                        let body = r#"{"choices":[{"message":{"content":"{\"transcript\":\"Clean 415 fallback\"}"}}]}"#;
                         let resp = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                             body.len(),
@@ -1624,7 +1624,7 @@ mod tests {
             Some("auto".to_string()),
         );
 
-        let wav = vec![0u8; 44 + 16000];
+        let wav = vec![0u8; 44 + 32000];
         let res = client
             .transcribe_and_cleanup(&wav, Some("notepad.exe"))
             .await;
@@ -1680,7 +1680,7 @@ mod tests {
             Some("auto".to_string()),
         );
 
-        let wav = vec![0u8; 44 + 16000];
+        let wav = vec![0u8; 44 + 32000];
         let res = client
             .transcribe_and_cleanup(&wav, Some("notepad.exe"))
             .await;
@@ -1961,7 +1961,7 @@ mod tests {
             false, // allow_third_party_fallback = false
         );
 
-        let wav = vec![0u8; 44 + 16000];
+        let wav = vec![0u8; 44 + 32000];
         let res = client
             .transcribe_and_cleanup(&wav, Some("notepad.exe"))
             .await;
@@ -2034,7 +2034,7 @@ mod tests {
             true, // allow_third_party_fallback is true
         );
 
-        let wav = vec![0u8; 44 + 16000];
+        let wav = vec![0u8; 44 + 32000];
         let res = client
             .transcribe_and_cleanup(&wav, Some("notepad.exe"))
             .await;
@@ -2115,7 +2115,7 @@ mod tests {
             false,
         );
 
-        let wav = vec![0u8; 44 + 16000];
+        let wav = vec![0u8; 44 + 32000];
         let res = client
             .transcribe_and_cleanup(&wav, Some("notepad.exe"))
             .await;
@@ -2363,7 +2363,7 @@ mod tests {
             false,
         );
 
-        let wav = vec![0u8; 44 + 16000];
+        let wav = vec![0u8; 44 + 32000];
         let res = client
             .transcribe_and_cleanup(&wav, Some("notepad.exe"))
             .await;

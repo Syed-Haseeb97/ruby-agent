@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import "./fonts.css";
+import "./theme.css";
 import { ConsoleMarkdown } from "./ConsoleMarkdown";
 import { MorningBriefingCard, MorningBriefingReport } from "./MorningBriefingCard";
 import { SettingsPanel } from "./SettingsPanel";
@@ -486,9 +486,9 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
         display: "flex",
         flexDirection: "column",
         overflow: "hidden",
-        backgroundColor: "#F5F3EE",
-        color: "#16181D",
-        fontFamily: "'Geist', sans-serif",
+        backgroundColor: "var(--bg-canvas)",
+        color: "var(--text-primary)",
+        fontFamily: "var(--font-sans)",
       }}
     >
       {/* ── Fixed Header ──────────────────────────────────────────────────── */}
@@ -502,14 +502,14 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
           justifyContent: "space-between",
           gap: "0.5rem",
           padding: "0.625rem 1rem",
-          backgroundColor: "#FFFFFF",
-          borderBottom: "1px solid #C8C2B5",
+          backgroundColor: "var(--bg-surface)",
+          borderBottom: "1px solid var(--border-hairline)",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
           <h1
             style={{
-              fontFamily: "'Instrument Serif', serif",
+              fontFamily: "var(--font-display)",
               fontSize: "1.35rem",
               fontWeight: 400,
               margin: 0,
@@ -522,11 +522,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             data-testid="provider-badge"
             style={{
               borderRadius: "9999px",
-              border: "1px solid #C8C2B5",
-              backgroundColor: "#E3EFE8",
-              color: "#1D6B52",
+              border: "1px solid var(--border-hairline)",
+              backgroundColor: "var(--accent-safe-bg)",
+              color: "var(--accent-safe)",
               padding: "0.125rem 0.625rem",
-              fontFamily: "'Geist Mono', monospace",
+              fontFamily: "var(--font-mono)",
               fontSize: "11px",
               fontWeight: 600,
             }}
@@ -539,12 +539,12 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             onChange={(e) => setSelectedTts(e.target.value)}
             style={{
               borderRadius: "9999px",
-              border: "1px solid #C8C2B5",
-              backgroundColor: "#FFFFFF",
+              border: "1px solid var(--border-hairline)",
+              backgroundColor: "var(--bg-surface)",
               padding: "0.125rem 0.5rem",
-              fontFamily: "'Geist Mono', monospace",
+              fontFamily: "var(--font-mono)",
               fontSize: "11px",
-              color: "#16181D",
+              color: "var(--text-primary)",
             }}
           >
             <option value="Edge-TTS">Edge-TTS</option>
@@ -564,11 +564,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                 onClick={() => setActiveDrawer(active ? "none" : tab)}
                 style={{
                   borderRadius: "9999px",
-                  border: "1px solid #C8C2B5",
-                  backgroundColor: active ? "#16181D" : "#FFFFFF",
-                  color: active ? "#F5F3EE" : "#16181D",
+                  border: "1px solid var(--border-hairline)",
+                  backgroundColor: active  ? "var(--bg-ink)" : "var(--bg-surface)",
+                  color: active  ? "var(--text-on-ink)" : "var(--text-primary)",
                   padding: "0.25rem 0.625rem",
-                  fontFamily: "'Geist Mono', monospace",
+                  fontFamily: "var(--font-mono)",
                   fontSize: "11px",
                   textTransform: "uppercase",
                   cursor: "pointer",
@@ -583,11 +583,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             onClick={() => setIsHelpOpen((v) => !v)}
             style={{
               borderRadius: "9999px",
-              border: "1px solid #C8C2B5",
-              backgroundColor: isHelpOpen ? "#16181D" : "#FFFFFF",
-              color: isHelpOpen ? "#F5F3EE" : "#16181D",
+              border: "1px solid var(--border-hairline)",
+              backgroundColor: isHelpOpen  ? "var(--bg-ink)" : "var(--bg-surface)",
+              color: isHelpOpen  ? "var(--text-on-ink)" : "var(--text-primary)",
               padding: "0.25rem 0.625rem",
-              fontFamily: "'Geist Mono', monospace",
+              fontFamily: "var(--font-mono)",
               fontSize: "11px",
               cursor: "pointer",
             }}
@@ -599,11 +599,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             onClick={() => setIsDoctorOpen(true)}
             style={{
               borderRadius: "9999px",
-              border: "1px solid #C8C2B5",
-              backgroundColor: "#FFFFFF",
-              color: "#16181D",
+              border: "1px solid var(--border-hairline)",
+              backgroundColor: "var(--bg-surface)",
+              color: "var(--text-primary)",
               padding: "0.25rem 0.625rem",
-              fontFamily: "'Geist Mono', monospace",
+              fontFamily: "var(--font-mono)",
               fontSize: "11px",
               cursor: "pointer",
             }}
@@ -623,11 +623,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             data-testid="awareness-toggle"
             style={{
               borderRadius: "9999px",
-              border: `1px solid ${awarenessOn ? "#1D6B52" : "#B53A26"}`,
-              backgroundColor: awarenessOn ? "#E3EFE8" : "#F8E9E4",
-              color: awarenessOn ? "#1D6B52" : "#B53A26",
+              border: `1px solid ${awarenessOn ? "var(--accent-safe)" : "var(--accent-risk)"}`,
+              backgroundColor: awarenessOn ? "var(--accent-safe-bg)" : "var(--accent-risk-bg)",
+              color: awarenessOn ? "var(--accent-safe)" : "var(--accent-risk)",
               padding: "0.25rem 0.625rem",
-              fontFamily: "'Geist Mono', monospace",
+              fontFamily: "var(--font-mono)",
               fontSize: "11px",
               cursor: "pointer",
             }}
@@ -651,11 +651,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             }}
             style={{
               borderRadius: "9999px",
-              border: "1px solid #C8C2B5",
-              backgroundColor: "#FFFFFF",
-              color: "#16181D",
+              border: "1px solid var(--border-hairline)",
+              backgroundColor: "var(--bg-surface)",
+              color: "var(--text-primary)",
               padding: "0.25rem 0.625rem",
-              fontFamily: "'Geist Mono', monospace",
+              fontFamily: "var(--font-mono)",
               fontSize: "11px",
               cursor: "pointer",
             }}
@@ -675,11 +675,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             data-testid="private-chat-toggle"
             style={{
               borderRadius: "9999px",
-              border: `1px solid ${privateChat ? "#86560D" : "#C8C2B5"}`,
-              backgroundColor: privateChat ? "#F6ECD9" : "#FFFFFF",
-              color: privateChat ? "#86560D" : "#16181D",
+              border: `1px solid ${privateChat ? "var(--accent-warn)" : "var(--border-hairline)"}`,
+              backgroundColor: privateChat ? "var(--accent-warn-bg)" : "var(--bg-surface)",
+              color: privateChat ? "var(--accent-warn)" : "var(--text-primary)",
               padding: "0.25rem 0.625rem",
-              fontFamily: "'Geist Mono', monospace",
+              fontFamily: "var(--font-mono)",
               fontSize: "11px",
               cursor: "pointer",
             }}
@@ -691,11 +691,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             onClick={() => setIsMemoryOpen(true)}
             style={{
               borderRadius: "9999px",
-              border: "1px solid #C8C2B5",
-              backgroundColor: "#FFFFFF",
-              color: "#16181D",
+              border: "1px solid var(--border-hairline)",
+              backgroundColor: "var(--bg-surface)",
+              color: "var(--text-primary)",
               padding: "0.25rem 0.625rem",
-              fontFamily: "'Geist Mono', monospace",
+              fontFamily: "var(--font-mono)",
               fontSize: "11px",
               cursor: "pointer",
             }}
@@ -707,11 +707,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             onClick={() => setIsSettingsOpen(true)}
             style={{
               borderRadius: "9999px",
-              border: "1px solid #16181D",
-              backgroundColor: "#16181D",
-              color: "#F5F3EE",
+              border: "1px solid var(--bg-ink)",
+              backgroundColor: "var(--bg-ink)",
+              color: "var(--text-on-ink)",
               padding: "0.25rem 0.75rem",
-              fontFamily: "'Geist Mono', monospace",
+              fontFamily: "var(--font-mono)",
               fontSize: "11px",
               cursor: "pointer",
             }}
@@ -728,11 +728,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
           style={{
             flexShrink: 0,
             padding: "0.375rem 1rem",
-            backgroundColor: "#E3EFE8",
-            borderBottom: "1px solid #C8C2B5",
-            fontFamily: "'Geist Mono', monospace",
+            backgroundColor: "var(--accent-safe-bg)",
+            borderBottom: "1px solid var(--border-hairline)",
+            fontFamily: "var(--font-mono)",
             fontSize: "11px",
-            color: "#1D6B52",
+            color: "var(--accent-safe)",
             display: "flex",
             justifyContent: "space-between",
           }}
@@ -750,11 +750,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
           style={{
             flexShrink: 0,
             padding: "0.375rem 1rem",
-            backgroundColor: "#F8E9E4",
-            borderBottom: "1px solid #C8C2B5",
-            fontFamily: "'Geist Mono', monospace",
+            backgroundColor: "var(--accent-risk-bg)",
+            borderBottom: "1px solid var(--border-hairline)",
+            fontFamily: "var(--font-mono)",
             fontSize: "11px",
-            color: "#B53A26",
+            color: "var(--accent-risk)",
             display: "flex",
             justifyContent: "space-between",
           }}
@@ -774,8 +774,8 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
           style={{
             flexShrink: 0,
             padding: "0.625rem 1rem",
-            backgroundColor: "#F6ECD9",
-            borderBottom: "1px solid #86560D",
+            backgroundColor: "var(--accent-warn-bg)",
+            borderBottom: "1px solid var(--accent-warn)",
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
@@ -783,7 +783,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             flexWrap: "wrap",
           }}
         >
-          <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: "12px", fontWeight: 600, color: "#86560D" }}>
+          <span style={{ fontFamily: "var(--font-mono)", fontSize: "12px", fontWeight: 600, color: "var(--accent-warn)" }}>
             ALARM RINGING: {ringingAlarm.label} ({ringingAlarm.formatted_time})
           </span>
           <div style={{ display: "flex", gap: "0.375rem" }}>
@@ -793,7 +793,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                 await invoke("snooze_alarm_cmd", { id: ringingAlarm.id, minutes: 5 }).catch(() => {});
                 setRingingAlarm(null);
               }}
-              style={{ borderRadius: "9999px", border: "1px solid #86560D", backgroundColor: "#FFFFFF", color: "#86560D", padding: "0.25rem 0.65rem", fontFamily: "'Geist Mono', monospace", fontSize: "11px", cursor: "pointer" }}
+              style={{ borderRadius: "9999px", border: "1px solid var(--accent-warn)", backgroundColor: "var(--bg-surface)", color: "var(--accent-warn)", padding: "0.25rem 0.65rem", fontFamily: "var(--font-mono)", fontSize: "11px", cursor: "pointer" }}
             >
               Snooze 5m
             </button>
@@ -803,7 +803,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                 await invoke("snooze_alarm_cmd", { id: ringingAlarm.id, minutes: 10 }).catch(() => {});
                 setRingingAlarm(null);
               }}
-              style={{ borderRadius: "9999px", border: "1px solid #86560D", backgroundColor: "#FFFFFF", color: "#86560D", padding: "0.25rem 0.65rem", fontFamily: "'Geist Mono', monospace", fontSize: "11px", cursor: "pointer" }}
+              style={{ borderRadius: "9999px", border: "1px solid var(--accent-warn)", backgroundColor: "var(--bg-surface)", color: "var(--accent-warn)", padding: "0.25rem 0.65rem", fontFamily: "var(--font-mono)", fontSize: "11px", cursor: "pointer" }}
             >
               Snooze 10m
             </button>
@@ -813,7 +813,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                 await invoke("dismiss_alarm_cmd", { id: ringingAlarm.id }).catch(() => {});
                 setRingingAlarm(null);
               }}
-              style={{ borderRadius: "9999px", border: "none", backgroundColor: "#16181D", color: "#F5F3EE", padding: "0.25rem 0.75rem", fontFamily: "'Geist Mono', monospace", fontSize: "11px", cursor: "pointer" }}
+              style={{ borderRadius: "9999px", border: "none", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", padding: "0.25rem 0.75rem", fontFamily: "var(--font-mono)", fontSize: "11px", cursor: "pointer" }}
             >
               Dismiss
             </button>
@@ -828,15 +828,15 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
           style={{
             flexShrink: 0,
             padding: "0.75rem 1rem",
-            backgroundColor: "#FFFFFF",
-            borderBottom: "1px solid #C8C2B5",
+            backgroundColor: "var(--bg-surface)",
+            borderBottom: "1px solid var(--border-hairline)",
             fontSize: "12px",
           }}
         >
-          <strong style={{ fontFamily: "'Geist Mono', monospace", textTransform: "uppercase", fontSize: "11px" }}>
+          <strong style={{ fontFamily: "var(--font-mono)", textTransform: "uppercase", fontSize: "11px" }}>
             Dictation Modes (Ctrl+Win)
           </strong>
-          <ul style={{ margin: "0.35rem 0 0", paddingLeft: "1.25rem", color: "#5F626A" }}>
+          <ul style={{ margin: "0.35rem 0 0", paddingLeft: "1.25rem", color: "var(--text-muted)" }}>
             <li>
               <strong>External App Focused:</strong> Holding <code>Ctrl+Win</code> transcribes speech only and pastes/types it directly into the focused app (Notepad, browser, IDE).
             </li>
@@ -859,8 +859,8 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             maxHeight: "48vh",
             overflowY: "auto",
             padding: "0.75rem 1rem",
-            backgroundColor: "#FFFFFF",
-            borderBottom: "1px solid #C8C2B5",
+            backgroundColor: "var(--bg-surface)",
+            borderBottom: "1px solid var(--border-hairline)",
           }}
         >
           {activeDrawer === "briefing" && (
@@ -882,22 +882,22 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
           {activeDrawer === "alarms" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <strong style={{ fontFamily: "'Geist Mono', monospace", fontSize: "11px", textTransform: "uppercase" }}>
+                <strong style={{ fontFamily: "var(--font-mono)", fontSize: "11px", textTransform: "uppercase" }}>
                   Alarms &amp; Reminders ({alarmsList.length})
                 </strong>
                 <button
                   type="button"
                   onClick={async () => setAlarmsList(await invoke("list_alarms"))}
-                  style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.15rem 0.6rem", fontSize: "11px", fontFamily: "'Geist Mono', monospace" }}
+                  style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.15rem 0.6rem", fontSize: "11px", fontFamily: "var(--font-mono)" }}
                 >
                   Refresh
                 </button>
               </div>
               {alarmsList.length === 0 ? (
-                <span style={{ fontSize: "12px", color: "#5F626A" }}>No active alarms. Try &ldquo;set an alarm for 4 pm&rdquo;.</span>
+                <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>No active alarms. Try &ldquo;set an alarm for 4 pm&rdquo;.</span>
               ) : (
                 alarmsList.map((a) => (
-                  <div key={a.id} style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", borderTop: "1px solid #C8C2B5", paddingTop: "0.25rem" }}>
+                  <div key={a.id} style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", borderTop: "1px solid var(--border-hairline)", paddingTop: "0.25rem" }}>
                     <span>
                       <strong>{a.label}</strong> — {new Date(a.fire_at_utc).toLocaleString()} ({a.repeat_rule}, {a.status})
                     </span>
@@ -907,7 +907,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                         await invoke("cancel_alarm_cmd", { id: a.id });
                         setAlarmsList(await invoke("list_alarms"));
                       }}
-                      style={{ borderRadius: "9999px", border: "1px solid #B53A26", color: "#B53A26", backgroundColor: "#FFFFFF", padding: "0.1rem 0.5rem", fontSize: "10px" }}
+                      style={{ borderRadius: "9999px", border: "1px solid var(--accent-risk)", color: "var(--accent-risk)", backgroundColor: "var(--bg-surface)", padding: "0.1rem 0.5rem", fontSize: "10px" }}
                     >
                       Cancel
                     </button>
@@ -915,8 +915,8 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                 ))
               )}
 
-              <div style={{ borderTop: "1px solid #C8C2B5", paddingTop: "0.5rem" }}>
-                <strong style={{ fontFamily: "'Geist Mono', monospace", fontSize: "11px", textTransform: "uppercase" }}>
+              <div style={{ borderTop: "1px solid var(--border-hairline)", paddingTop: "0.5rem" }}>
+                <strong style={{ fontFamily: "var(--font-mono)", fontSize: "11px", textTransform: "uppercase" }}>
                   Ruby To-Dos ({todosList.length})
                 </strong>
                 <form
@@ -933,9 +933,9 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                     value={newTodoTitle}
                     onChange={(e) => setNewTodoTitle(e.target.value)}
                     placeholder="Add a local to-do..."
-                    style={{ flex: 1, border: "1px solid #C8C2B5", borderRadius: "0.5rem", padding: "0.3rem 0.6rem", fontSize: "12px" }}
+                    style={{ flex: 1, border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.3rem 0.6rem", fontSize: "12px" }}
                   />
-                  <button type="submit" style={{ borderRadius: "9999px", backgroundColor: "#16181D", color: "#F5F3EE", border: "none", padding: "0.3rem 0.75rem", fontSize: "11px" }}>
+                  <button type="submit" style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", border: "none", padding: "0.3rem 0.75rem", fontSize: "11px" }}>
                     Add
                   </button>
                 </form>
@@ -958,7 +958,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                         await invoke("delete_todo_cmd", { id: t.id });
                         setTodosList(await invoke("list_todos_cmd"));
                       }}
-                      style={{ background: "none", border: "none", color: "#B53A26", cursor: "pointer", fontSize: "11px" }}
+                      style={{ background: "none", border: "none", color: "var(--accent-risk)", cursor: "pointer", fontSize: "11px" }}
                     >
                       Delete
                     </button>
@@ -976,12 +976,12 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                   onClick={() => setActiveOperatorTab("live")}
                   style={{
                     borderRadius: "9999px",
-                    border: "1px solid #C8C2B5",
+                    border: "1px solid var(--border-hairline)",
                     padding: "0.2rem 0.6rem",
                     fontSize: "11px",
-                    fontFamily: "'Geist Mono', monospace",
-                    backgroundColor: activeOperatorTab === "live" ? "#16181D" : "#F5F3EE",
-                    color: activeOperatorTab === "live" ? "#F5F3EE" : "#16181D",
+                    fontFamily: "var(--font-mono)",
+                    backgroundColor: activeOperatorTab === "live"  ? "var(--bg-ink)" : "var(--bg-canvas)",
+                    color: activeOperatorTab === "live"  ? "var(--text-on-ink)" : "var(--text-primary)",
                   }}
                 >
                   Mode A: Live Computer Use
@@ -991,12 +991,12 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                   onClick={() => setActiveOperatorTab("background")}
                   style={{
                     borderRadius: "9999px",
-                    border: "1px solid #C8C2B5",
+                    border: "1px solid var(--border-hairline)",
                     padding: "0.2rem 0.6rem",
                     fontSize: "11px",
-                    fontFamily: "'Geist Mono', monospace",
-                    backgroundColor: activeOperatorTab === "background" ? "#16181D" : "#F5F3EE",
-                    color: activeOperatorTab === "background" ? "#F5F3EE" : "#16181D",
+                    fontFamily: "var(--font-mono)",
+                    backgroundColor: activeOperatorTab === "background"  ? "var(--bg-ink)" : "var(--bg-canvas)",
+                    color: activeOperatorTab === "background"  ? "var(--text-on-ink)" : "var(--text-primary)",
                   }}
                 >
                   Mode B: Background Jobs
@@ -1008,26 +1008,26 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                     value={cuGoal}
                     onChange={(e) => setCuGoal(e.target.value)}
                     placeholder="Computer Use goal..."
-                    style={{ flex: 1, minWidth: 160, border: "1px solid #C8C2B5", borderRadius: "0.5rem", padding: "0.35rem 0.6rem", fontSize: "12px" }}
+                    style={{ flex: 1, minWidth: 160, border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.35rem 0.6rem", fontSize: "12px" }}
                   />
-                  <label style={{ fontSize: "11px", fontFamily: "'Geist Mono', monospace", display: "flex", alignItems: "center", gap: "0.25rem" }}>
+                  <label style={{ fontSize: "11px", fontFamily: "var(--font-mono)", display: "flex", alignItems: "center", gap: "0.25rem" }}>
                     <input type="checkbox" checked={cuDryRun} onChange={(e) => setCuDryRun(e.target.checked)} />
                     Dry run
                   </label>
-                  <button type="submit" style={{ borderRadius: "9999px", backgroundColor: "#16181D", color: "#F5F3EE", border: "none", padding: "0.35rem 0.75rem", fontSize: "11px" }}>
+                  <button type="submit" style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", border: "none", padding: "0.35rem 0.75rem", fontSize: "11px" }}>
                     Start
                   </button>
                   {cuIsActing && (
                     <button
                       type="button"
                       onClick={() => invoke("stop_computer_use_task")}
-                      style={{ borderRadius: "9999px", backgroundColor: "#B53A26", color: "#FFFFFF", border: "none", padding: "0.35rem 0.75rem", fontSize: "11px" }}
+                      style={{ borderRadius: "9999px", backgroundColor: "var(--accent-risk)", color: "var(--text-on-accent)", border: "none", padding: "0.35rem 0.75rem", fontSize: "11px" }}
                     >
                       Stop ({cuCurrentGoal})
                     </button>
                   )}
                   {cuSteps.length > 0 && (
-                    <div style={{ width: "100%", fontFamily: "'Geist Mono', monospace", fontSize: "11px", color: "#5F626A" }}>
+                    <div style={{ width: "100%", fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-muted)" }}>
                       {cuSteps.slice(-5).map((s) => (
                         <div key={s.step}>
                           #{s.step} [{s.action_type}] {s.target_window_title} — {s.status}
@@ -1052,14 +1052,14 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                       value={bgGoal}
                       onChange={(e) => setBgGoal(e.target.value)}
                       placeholder="Background task goal..."
-                      style={{ flex: 1, border: "1px solid #C8C2B5", borderRadius: "0.5rem", padding: "0.35rem 0.6rem", fontSize: "12px" }}
+                      style={{ flex: 1, border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.35rem 0.6rem", fontSize: "12px" }}
                     />
-                    <button type="submit" style={{ borderRadius: "9999px", backgroundColor: "#16181D", color: "#F5F3EE", border: "none", padding: "0.35rem 0.75rem", fontSize: "11px" }}>
+                    <button type="submit" style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", border: "none", padding: "0.35rem 0.75rem", fontSize: "11px" }}>
                       Queue Job
                     </button>
                   </form>
                   {bgJobs.map((j) => (
-                    <div key={j.id} style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", fontFamily: "'Geist Mono', monospace", borderTop: "1px solid #C8C2B5", paddingTop: "0.25rem" }}>
+                    <div key={j.id} style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", fontFamily: "var(--font-mono)", borderTop: "1px solid var(--border-hairline)", paddingTop: "0.25rem" }}>
                       <span>[{j.status}] {j.goal}</span>
                       <div style={{ display: "flex", gap: "0.35rem" }}>
                         <button type="button" onClick={async () => setSelectedJobLogs({ id: j.id, logs: await invoke<string[]>("get_background_job_logs", { id: j.id }) })}>Logs</button>
@@ -1068,7 +1068,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                     </div>
                   ))}
                   {selectedJobLogs && (
-                    <pre style={{ fontSize: "11px", backgroundColor: "#F5F3EE", padding: "0.5rem", borderRadius: "0.5rem", overflowX: "auto" }}>
+                    <pre style={{ fontSize: "11px", backgroundColor: "var(--bg-canvas)", padding: "0.5rem", borderRadius: "0.5rem", overflowX: "auto" }}>
                       {selectedJobLogs.logs.join("\n")}
                     </pre>
                   )}
@@ -1084,26 +1084,26 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                   value={missionGoal}
                   onChange={(e) => setMissionGoal(e.target.value)}
                   placeholder="Mission goal (supervised coding loop)..."
-                  style={{ flex: 1, minWidth: 160, border: "1px solid #C8C2B5", borderRadius: "0.5rem", padding: "0.35rem 0.6rem", fontSize: "12px" }}
+                  style={{ flex: 1, minWidth: 160, border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.35rem 0.6rem", fontSize: "12px" }}
                 />
                 <input
                   value={missionWorkspace}
                   onChange={(e) => setMissionWorkspace(e.target.value)}
                   placeholder="Workspace root"
-                  style={{ width: 160, border: "1px solid #C8C2B5", borderRadius: "0.5rem", padding: "0.35rem 0.6rem", fontSize: "12px", fontFamily: "'Geist Mono', monospace" }}
+                  style={{ width: 160, border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.35rem 0.6rem", fontSize: "12px", fontFamily: "var(--font-mono)" }}
                 />
-                <label style={{ fontSize: "11px", fontFamily: "'Geist Mono', monospace" }}>
+                <label style={{ fontSize: "11px", fontFamily: "var(--font-mono)" }}>
                   <input type="checkbox" checked={missionDryRun} onChange={(e) => setMissionDryRun(e.target.checked)} /> Dry run
                 </label>
-                <button type="submit" style={{ borderRadius: "9999px", backgroundColor: "#16181D", color: "#F5F3EE", border: "none", padding: "0.35rem 0.75rem", fontSize: "11px" }}>
+                <button type="submit" style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", border: "none", padding: "0.35rem 0.75rem", fontSize: "11px" }}>
                   Start Mission
                 </button>
-                <button type="button" onClick={() => invoke("stop_mission_mode")} style={{ borderRadius: "9999px", border: "1px solid #B53A26", color: "#B53A26", backgroundColor: "#FFFFFF", padding: "0.35rem 0.75rem", fontSize: "11px" }}>
+                <button type="button" onClick={() => invoke("stop_mission_mode")} style={{ borderRadius: "9999px", border: "1px solid var(--accent-risk)", color: "var(--accent-risk)", backgroundColor: "var(--bg-surface)", padding: "0.35rem 0.75rem", fontSize: "11px" }}>
                   Stop
                 </button>
               </div>
               {missionStatus?.summary && (
-                <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: "11px", color: "#5F626A" }}>
+                <div style={{ fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-muted)" }}>
                   Mission {missionStatus.summary.mission_id}: {missionStatus.summary.final_status} ({missionStatus.summary.total_steps} steps, {missionStatus.summary.elapsed_seconds}s)
                 </div>
               )}
@@ -1113,19 +1113,19 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
           {activeDrawer === "voice" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
               <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-                <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: "11px" }}>Status: {liveStatus}</span>
-                <button type="button" onClick={() => invoke("start_voice_live").then(() => setLiveStatus("starting"))} style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", padding: "0.25rem 0.6rem", fontSize: "11px" }}>Start Live</button>
-                <button type="button" onClick={() => invoke("stop_voice_live").then(() => setLiveStatus("idle"))} style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", padding: "0.25rem 0.6rem", fontSize: "11px" }}>Stop Live</button>
-                <button type="button" onClick={async () => setLiveTranscript(await invoke("get_voice_live_transcript"))} style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", padding: "0.25rem 0.6rem", fontSize: "11px" }}>Refresh</button>
+                <span style={{ fontFamily: "var(--font-mono)", fontSize: "11px" }}>Status: {liveStatus}</span>
+                <button type="button" onClick={() => invoke("start_voice_live").then(() => setLiveStatus("starting"))} style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", padding: "0.25rem 0.6rem", fontSize: "11px" }}>Start Live</button>
+                <button type="button" onClick={() => invoke("stop_voice_live").then(() => setLiveStatus("idle"))} style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", padding: "0.25rem 0.6rem", fontSize: "11px" }}>Stop Live</button>
+                <button type="button" onClick={async () => setLiveTranscript(await invoke("get_voice_live_transcript"))} style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", padding: "0.25rem 0.6rem", fontSize: "11px" }}>Refresh</button>
               </div>
               {liveTranscript.map((t, idx) => (
-                <div key={idx} style={{ fontSize: "12px", color: "#5F626A" }}>{t.text}</div>
+                <div key={idx} style={{ fontSize: "12px", color: "var(--text-muted)" }}>{t.text}</div>
               ))}
             </div>
           )}
 
           {activeDrawer === "remote" && (
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontFamily: "'Geist Mono', monospace", fontSize: "11px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontFamily: "var(--font-mono)", fontSize: "11px" }}>
               <span>
                 Telegram Remote: {remoteStatus?.enabled ? (remoteStatus.paired ? `Paired (${remoteStatus.paired_user_id})` : "Enabled, Unpaired") : "Disabled"}
               </span>
@@ -1133,7 +1133,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                 <button
                   type="button"
                   onClick={async () => setRemoteStatus(await invoke<RemoteStatus>("disconnect_remote"))}
-                  style={{ borderRadius: "9999px", border: "1px solid #B53A26", color: "#B53A26", backgroundColor: "#FFFFFF", padding: "0.25rem 0.6rem" }}
+                  style={{ borderRadius: "9999px", border: "1px solid var(--accent-risk)", color: "var(--accent-risk)", backgroundColor: "var(--bg-surface)", padding: "0.25rem 0.6rem" }}
                 >
                   Disconnect
                 </button>
@@ -1174,9 +1174,9 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
               style={{
                 alignSelf: msg.role === "user" ? "flex-end" : "flex-start",
                 maxWidth: "85%",
-                backgroundColor: msg.role === "user" ? "#16181D" : "#FFFFFF",
-                color: msg.role === "user" ? "#F5F3EE" : "#16181D",
-                border: "1px solid #C8C2B5",
+                backgroundColor: msg.role === "user"  ? "var(--bg-ink)" : "var(--bg-surface)",
+                color: msg.role === "user"  ? "var(--text-on-ink)" : "var(--text-primary)",
+                border: "1px solid var(--border-hairline)",
                 borderRadius: "1rem",
                 padding: "0.75rem 1rem",
               }}
@@ -1187,10 +1187,10 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                   justifyContent: "space-between",
                   gap: "1rem",
                   marginBottom: "0.25rem",
-                  fontFamily: "'Geist Mono', monospace",
+                  fontFamily: "var(--font-mono)",
                   fontSize: "10px",
                   textTransform: "uppercase",
-                  color: msg.role === "user" ? "#C8C2B5" : "#5F626A",
+                  color: msg.role === "user"  ? "var(--border-hairline)" : "var(--text-muted)",
                 }}
               >
                 <span>{msg.role === "user" ? "You" : `Ruby${msg.emotion ? ` · ${msg.emotion}` : ""}`}</span>
@@ -1198,8 +1198,8 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
               </div>
               <ConsoleMarkdown content={msg.text} />
               {msg.role === "assistant" && msg.memoriesUsed && msg.memoriesUsed.length > 0 && (
-                <details data-testid="memories-used-disclosure" style={{ marginTop: "0.5rem", borderTop: "1px solid #E5E0D5", paddingTop: "0.35rem", fontSize: "11px", color: "#5F626A" }}>
-                  <summary style={{ cursor: "pointer", fontFamily: "'Geist Mono', monospace", fontSize: "10px" }}>
+                <details data-testid="memories-used-disclosure" style={{ marginTop: "0.5rem", borderTop: "1px solid var(--border-subtle)", paddingTop: "0.35rem", fontSize: "11px", color: "var(--text-muted)" }}>
+                  <summary style={{ cursor: "pointer", fontFamily: "var(--font-mono)", fontSize: "10px" }}>
                     Memories used ({msg.memoriesUsed.length})
                   </summary>
                   <ul style={{ margin: "0.35rem 0 0 1rem", padding: 0 }}>
@@ -1219,18 +1219,18 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
 
           {/* Static Memory Proposal Card (B2) */}
           {pendingProposals.length > 0 && (
-            <div data-testid="memory-proposal-card" style={{ alignSelf: "flex-start", maxWidth: "85%", backgroundColor: "#FFFFFF", border: "1px solid #C8C2B5", borderRadius: "0.875rem", padding: "0.65rem 0.9rem", fontSize: "12px" }}>
-              <div style={{ fontFamily: "'Geist Mono', monospace", fontSize: "10px", textTransform: "uppercase", color: "#5F626A" }}>
+            <div data-testid="memory-proposal-card" style={{ alignSelf: "flex-start", maxWidth: "85%", backgroundColor: "var(--bg-surface)", border: "1px solid var(--border-hairline)", borderRadius: "0.875rem", padding: "0.65rem 0.9rem", fontSize: "12px" }}>
+              <div style={{ fontFamily: "var(--font-mono)", fontSize: "10px", textTransform: "uppercase", color: "var(--text-muted)" }}>
                 {pendingProposals[0].supersedes_text ? "Memory Update Proposal" : "Memory Proposal"}
               </div>
               {pendingProposals[0].supersedes_text && (
-                <div style={{ fontSize: "11px", color: "#86560D", marginTop: "0.2rem" }}>
+                <div style={{ fontSize: "11px", color: "var(--accent-warn)", marginTop: "0.2rem" }}>
                   Replaces: &ldquo;{pendingProposals[0].supersedes_text}&rdquo;
                 </div>
               )}
               {editingProposalId === pendingProposals[0].id ? (
                 <div style={{ display: "flex", gap: "0.4rem", marginTop: "0.35rem" }}>
-                  <input value={editingProposalText} onChange={(e) => setEditingProposalText(e.target.value)} style={{ flex: 1, border: "1px solid #C8C2B5", borderRadius: "0.4rem", padding: "0.2rem 0.4rem", fontSize: "12px" }} />
+                  <input value={editingProposalText} onChange={(e) => setEditingProposalText(e.target.value)} style={{ flex: 1, border: "1px solid var(--border-hairline)", borderRadius: "0.4rem", padding: "0.2rem 0.4rem", fontSize: "12px" }} />
                   <button
                     type="button"
                     onClick={async () => {
@@ -1239,13 +1239,13 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                       setEditingProposalId(null);
                       setPendingProposals((prev) => prev.slice(1));
                     }}
-                    style={{ borderRadius: "9999px", backgroundColor: "#16181D", color: "#F5F3EE", padding: "0.2rem 0.6rem", fontSize: "11px" }}
+                    style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", padding: "0.2rem 0.6rem", fontSize: "11px" }}
                   >
                     Save
                   </button>
                 </div>
               ) : (
-                <div style={{ marginTop: "0.25rem", color: "#16181D" }}>
+                <div style={{ marginTop: "0.25rem", color: "var(--text-primary)" }}>
                   Remember: <strong>{pendingProposals[0].text}</strong>?
                 </div>
               )}
@@ -1257,7 +1257,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                     await invoke("accept_proposal_cmd", { proposalId: p.id, editedText: null });
                     setPendingProposals((prev) => prev.slice(1));
                   }}
-                  style={{ borderRadius: "9999px", backgroundColor: "#1D6B52", color: "#FFFFFF", padding: "0.2rem 0.65rem", fontSize: "11px" }}
+                  style={{ borderRadius: "9999px", backgroundColor: "var(--accent-safe)", color: "var(--text-on-accent)", padding: "0.2rem 0.65rem", fontSize: "11px" }}
                 >
                   Save
                 </button>
@@ -1267,7 +1267,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                     setEditingProposalId(pendingProposals[0].id);
                     setEditingProposalText(pendingProposals[0].text);
                   }}
-                  style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.2rem 0.65rem", fontSize: "11px" }}
+                  style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.2rem 0.65rem", fontSize: "11px" }}
                 >
                   Edit
                 </button>
@@ -1278,7 +1278,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                     await invoke("reject_proposal_cmd", { proposalId: p.id });
                     setPendingProposals((prev) => prev.slice(1));
                   }}
-                  style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.2rem 0.65rem", fontSize: "11px" }}
+                  style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.2rem 0.65rem", fontSize: "11px" }}
                 >
                   No
                 </button>
@@ -1289,7 +1289,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                     await invoke("suppress_proposal_cmd", { proposalId: p.id, pattern: p.text });
                     setPendingProposals((prev) => prev.slice(1));
                   }}
-                  style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.2rem 0.65rem", fontSize: "11px" }}
+                  style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.2rem 0.65rem", fontSize: "11px" }}
                 >
                   Never ask about this
                 </button>
@@ -1303,12 +1303,12 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
               style={{
                 alignSelf: "flex-start",
                 borderRadius: "9999px",
-                border: "1px solid #C8C2B5",
-                backgroundColor: "#FFFFFF",
+                border: "1px solid var(--border-hairline)",
+                backgroundColor: "var(--bg-surface)",
                 padding: "0.35rem 0.875rem",
-                fontFamily: "'Geist Mono', monospace",
+                fontFamily: "var(--font-mono)",
                 fontSize: "11px",
-                color: "#5F626A",
+                color: "var(--text-muted)",
               }}
             >
               Ruby is thinking...
@@ -1326,11 +1326,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
               bottom: "0.75rem",
               right: "1.25rem",
               borderRadius: "9999px",
-              border: "1px solid #16181D",
-              backgroundColor: "#FFFFFF",
-              color: "#16181D",
+              border: "1px solid var(--bg-ink)",
+              backgroundColor: "var(--bg-surface)",
+              color: "var(--text-primary)",
               padding: "0.35rem 0.875rem",
-              fontFamily: "'Geist Mono', monospace",
+              fontFamily: "var(--font-mono)",
               fontSize: "11px",
               fontWeight: 600,
               cursor: "pointer",
@@ -1346,8 +1346,8 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
         data-testid="console-composer"
         style={{
           flexShrink: 0,
-          backgroundColor: "#FFFFFF",
-          borderTop: "1px solid #C8C2B5",
+          backgroundColor: "var(--bg-surface)",
+          borderTop: "1px solid var(--border-hairline)",
           padding: "0.75rem 1rem",
           display: "flex",
           flexDirection: "column",
@@ -1364,11 +1364,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
               gap: "0.5rem",
               padding: "0.375rem 0.75rem",
               borderRadius: "0.75rem",
-              border: "1px solid #C8C2B5",
-              backgroundColor: "#F6ECD9",
-              fontFamily: "'Geist Mono', monospace",
+              border: "1px solid var(--border-hairline)",
+              backgroundColor: "var(--accent-warn-bg)",
+              fontFamily: "var(--font-mono)",
               fontSize: "11px",
-              color: "#86560D",
+              color: "var(--accent-warn)",
             }}
           >
             <span>Suggested action: {pendingSuggestion.action}</span>
@@ -1392,9 +1392,9 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                 }}
                 style={{
                   borderRadius: "9999px",
-                  border: "1px solid #86560D",
-                  backgroundColor: "#FFFFFF",
-                  color: "#86560D",
+                  border: "1px solid var(--accent-warn)",
+                  backgroundColor: "var(--bg-surface)",
+                  color: "var(--accent-warn)",
                   padding: "0.125rem 0.625rem",
                   cursor: "pointer",
                 }}
@@ -1426,13 +1426,13 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
               flex: 1,
               resize: "none",
               borderRadius: "1rem",
-              border: "1px solid #C8C2B5",
-              backgroundColor: "#F5F3EE",
+              border: "1px solid var(--border-hairline)",
+              backgroundColor: "var(--bg-canvas)",
               padding: "0.5rem 0.875rem",
-              fontFamily: "'Geist', sans-serif",
+              fontFamily: "var(--font-sans)",
               fontSize: "14px",
               lineHeight: "20px",
-              color: "#16181D",
+              color: "var(--text-primary)",
               outline: "none",
             }}
           />
@@ -1448,10 +1448,10 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             style={{
               borderRadius: "9999px",
               border: "none",
-              backgroundColor: "#16181D",
-              color: "#F5F3EE",
+              backgroundColor: "var(--bg-ink)",
+              color: "var(--text-on-ink)",
               padding: "0.5rem 1.25rem",
-              fontFamily: "'Geist', sans-serif",
+              fontFamily: "var(--font-sans)",
               fontSize: "13px",
               fontWeight: 500,
               cursor: "pointer",
@@ -1465,11 +1465,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             onClick={() => invoke("cancel_speech").catch(() => {})}
             style={{
               borderRadius: "9999px",
-              border: "1px solid #C8C2B5",
-              backgroundColor: "#FFFFFF",
-              color: "#16181D",
+              border: "1px solid var(--border-hairline)",
+              backgroundColor: "var(--bg-surface)",
+              color: "var(--text-primary)",
               padding: "0.5rem 0.875rem",
-              fontFamily: "'Geist Mono', monospace",
+              fontFamily: "var(--font-mono)",
               fontSize: "11px",
               cursor: "pointer",
             }}
@@ -1495,23 +1495,23 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
         >
           <div
             style={{
-              backgroundColor: "#FFFFFF",
-              border: "1px solid #B53A26",
+              backgroundColor: "var(--bg-surface)",
+              border: "1px solid var(--accent-risk)",
               borderRadius: "1rem",
               padding: "1.25rem",
               maxWidth: 420,
               width: "90%",
             }}
           >
-            <h3 style={{ fontFamily: "'Instrument Serif', serif", margin: 0 }}>
+            <h3 style={{ fontFamily: "var(--font-display)", margin: 0 }}>
               Confirm Tool Execution: {cuConfirmation.tool_name}
             </h3>
-            <p style={{ fontSize: "12px", color: "#5F626A" }}>{cuConfirmation.description}</p>
+            <p style={{ fontSize: "12px", color: "var(--text-muted)" }}>{cuConfirmation.description}</p>
             <input
               value={cuConfirmCodeInput}
               onChange={(e) => setCuConfirmCodeInput(e.target.value)}
               placeholder={`Enter code (${cuConfirmation.code})`}
-              style={{ width: "100%", border: "1px solid #C8C2B5", borderRadius: "0.5rem", padding: "0.4rem", fontFamily: "'Geist Mono', monospace", fontSize: "12px" }}
+              style={{ width: "100%", border: "1px solid var(--border-hairline)", borderRadius: "0.5rem", padding: "0.4rem", fontFamily: "var(--font-mono)", fontSize: "12px" }}
             />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.5rem", marginTop: "0.75rem" }}>
               <button type="button" onClick={() => setCuConfirmation(null)}>Cancel</button>
@@ -1541,22 +1541,22 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             right: "1.5rem",
             width: "26rem",
             maxWidth: "92vw",
-            backgroundColor: "#FFFFFF",
-            border: "1px solid #C8C2B5",
+            backgroundColor: "var(--bg-surface)",
+            border: "1px solid var(--border-hairline)",
             borderRadius: "1rem",
             padding: "1rem",
             zIndex: 50,
           }}
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
-            <span style={{ fontFamily: "'Geist Mono', monospace", fontSize: "10px", textTransform: "uppercase", color: "#5F626A" }}>
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "10px", textTransform: "uppercase", color: "var(--text-muted)" }}>
               Selected Text ({selWindow || "Active Window"})
             </span>
             <button type="button" onClick={() => setSelPopupOpen(false)} style={{ background: "none", border: "none", cursor: "pointer", fontSize: "13px" }}>
               Dismiss
             </button>
           </div>
-          <div style={{ fontSize: "11px", color: "#5F626A", backgroundColor: "#F5F3EE", padding: "0.4rem 0.6rem", borderRadius: "0.5rem", maxHeight: "4.5rem", overflowY: "auto", marginBottom: "0.5rem" }}>
+          <div style={{ fontSize: "11px", color: "var(--text-muted)", backgroundColor: "var(--bg-canvas)", padding: "0.4rem 0.6rem", borderRadius: "0.5rem", maxHeight: "4.5rem", overflowY: "auto", marginBottom: "0.5rem" }}>
             {selText || "(No text captured)"}
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", marginBottom: "0.6rem" }}>
@@ -1591,11 +1591,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                 }}
                 style={{
                   borderRadius: "9999px",
-                  border: "1px solid #C8C2B5",
-                  backgroundColor: "#FFFFFF",
+                  border: "1px solid var(--border-hairline)",
+                  backgroundColor: "var(--bg-surface)",
                   padding: "0.2rem 0.55rem",
                   fontSize: "11px",
-                  fontFamily: "'Geist Mono', monospace",
+                  fontFamily: "var(--font-mono)",
                   cursor: "pointer",
                 }}
               >
@@ -1604,8 +1604,8 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             ))}
           </div>
           {selResult && (
-            <div style={{ borderTop: "1px solid #C8C2B5", paddingTop: "0.5rem" }}>
-              <div style={{ fontSize: "12px", color: "#16181D", whiteSpace: "pre-wrap", maxHeight: "8rem", overflowY: "auto", marginBottom: "0.5rem" }}>
+            <div style={{ borderTop: "1px solid var(--border-hairline)", paddingTop: "0.5rem" }}>
+              <div style={{ fontSize: "12px", color: "var(--text-primary)", whiteSpace: "pre-wrap", maxHeight: "8rem", overflowY: "auto", marginBottom: "0.5rem" }}>
                 {selResult.output_text}
               </div>
               <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.4rem" }}>
@@ -1616,7 +1616,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                       await invoke("replace_selected_text_cmd", { text: selResult.output_text });
                       setSelPopupOpen(false);
                     }}
-                    style={{ borderRadius: "9999px", backgroundColor: "#16181D", color: "#F5F3EE", padding: "0.25rem 0.7rem", fontSize: "11px" }}
+                    style={{ borderRadius: "9999px", backgroundColor: "var(--bg-ink)", color: "var(--text-on-ink)", padding: "0.25rem 0.7rem", fontSize: "11px" }}
                   >
                     Replace
                   </button>
@@ -1627,14 +1627,14 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                     navigator.clipboard?.writeText(selResult.output_text);
                     setNotice("Copied to clipboard");
                   }}
-                  style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.25rem 0.7rem", fontSize: "11px" }}
+                  style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.25rem 0.7rem", fontSize: "11px" }}
                 >
                   Copy
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelPopupOpen(false)}
-                  style={{ borderRadius: "9999px", border: "1px solid #C8C2B5", backgroundColor: "#FFFFFF", padding: "0.25rem 0.7rem", fontSize: "11px" }}
+                  style={{ borderRadius: "9999px", border: "1px solid var(--border-hairline)", backgroundColor: "var(--bg-surface)", padding: "0.25rem 0.7rem", fontSize: "11px" }}
                 >
                   Dismiss
                 </button>

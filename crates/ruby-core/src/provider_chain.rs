@@ -610,13 +610,30 @@ impl ModelProvider for GeminiProvider {
 
         parts.push(json!({ "text": &request.prompt }));
 
+        let mut gen_cfg = json!({
+            "thinkingConfig": {
+                "thinkingLevel": ruby_gemini::thinking_level_for_model(&self.model)
+            }
+        });
+        if request
+            .system_instruction
+            .as_deref()
+            .map(|s| s.contains(r#""transcript""#))
+            .unwrap_or(false)
+        {
+            gen_cfg["responseMimeType"] = json!("application/json");
+            gen_cfg["responseSchema"] = json!({
+                "type": "OBJECT",
+                "properties": {
+                    "transcript": { "type": "STRING" }
+                },
+                "required": ["transcript"]
+            });
+            gen_cfg["temperature"] = json!(request.temperature.unwrap_or(0.0));
+        }
         let mut body = json!({
             "contents": [{ "parts": parts }],
-            "generationConfig": {
-                "thinkingConfig": {
-                    "thinkingLevel": ruby_gemini::thinking_level_for_model(&self.model)
-                }
-            }
+            "generationConfig": gen_cfg
         });
 
         if let Some(sys) = &request.system_instruction {
@@ -687,8 +704,16 @@ impl ModelProvider for GeminiProvider {
             ProviderError::Other(format!("Failed to parse Gemini response JSON: {e}"))
         })?;
 
-        let text = parsed["candidates"][0]["content"]["parts"][0]["text"]
-            .as_str()
+        let text = parsed["candidates"][0]["content"]["parts"]
+            .as_array()
+            .and_then(|parts| {
+                parts.iter().find_map(|p| {
+                    if p.get("thought").and_then(|t| t.as_bool()).unwrap_or(false) {
+                        return None;
+                    }
+                    p.get("text").and_then(|t| t.as_str())
+                })
+            })
             .unwrap_or("")
             .to_string();
 
@@ -1176,9 +1201,19 @@ impl ruby_gemini::DictationClient for ProviderChainDictationClient {
             ))
         })?;
 
+        let parsed_text =
+            ruby_gemini::dictation_client::parse_dictation_transcript_json(resp.text.trim())
+                .map_err(|reason| {
+                    tracing::warn!(
+                        reason = %reason,
+                        raw_len = resp.text.len(),
+                        "provider_chain_dictation_json_parse_failed"
+                    );
+                    ruby_gemini::GeminiError::Serialization(reason)
+                })?;
         let audio_secs = ruby_gemini::dictation_client::calculate_audio_duration_secs(wav_data);
-        ruby_gemini::dictation_client::sanity_check_transcription(resp.text.trim(), audio_secs)
-            .map_err(|reason| {
+        ruby_gemini::dictation_client::sanity_check_transcription(&parsed_text, audio_secs).map_err(
+            |reason| {
                 tracing::warn!(
                     reason = %reason,
                     raw_len = resp.text.len(),
@@ -1188,7 +1223,8 @@ impl ruby_gemini::DictationClient for ProviderChainDictationClient {
                 ruby_gemini::GeminiError::Api(format!(
                     "Dictation rejected by sanity guard ({reason})"
                 ))
-            })
+            },
+        )
     }
 
     fn last_served_backend(&self) -> Option<String> {

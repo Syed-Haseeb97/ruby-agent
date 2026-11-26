@@ -1,0 +1,109 @@
+:root {
+  --bg-canvas: #F5F3EE;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #FAF9F6;
+  --bg-muted: #EFECE6;
+  --bg-ink: #16181D;
+  --text-on-ink: #F5F3EE;
+
+  --border-hairline: #C8C2B5;
+  --border-subtle: #E5E0D5;
+
+  --text-primary: #16181D;
+  --text-muted: #5F626A;
+  --text-on-accent: #FFFFFF;
+
+  --accent-safe: #1D6B52;
+  --accent-safe-bg: #E3EFE8;
+  --accent-warn: #86560D;
+  --accent-warn-bg: #F6ECD9;
+  --accent-risk: #B53A26;
+  --accent-risk-bg: #F8E9E4;
+
+  --overlay-backdrop: rgba(22, 24, 29, 0.4);
+  --selection-bg: #E3EFE8;
+  --selection-text: #16181D;
+
+  --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "Cascadia Mono", "Consolas", ui-monospace, monospace;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg-canvas: #F5F3EE;
+    --bg-surface: #FFFFFF;
+    --bg-elevated: #FAF9F6;
+    --bg-muted: #EFECE6;
+    --bg-ink: #16181D;
+    --text-on-ink: #F5F3EE;
+
+    --border-hairline: #C8C2B5;
+    --border-subtle: #E5E0D5;
+
+    --text-primary: #16181D;
+    --text-muted: #5F626A;
+    --text-on-accent: #FFFFFF;
+
+    --accent-safe: #1D6B52;
+    --accent-safe-bg: #E3EFE8;
+    --accent-warn: #86560D;
+    --accent-warn-bg: #F6ECD9;
+    --accent-risk: #B53A26;
+    --accent-risk-bg: #F8E9E4;
+
+    --overlay-backdrop: rgba(22, 24, 29, 0.4);
+    --selection-bg: #E3EFE8;
+    --selection-text: #16181D;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-canvas: #141619;
+    --bg-surface: #1C1F24;
+    --bg-elevated: #242830;
+    --bg-muted: #20242B;
+    --bg-ink: #ECEEF2;
+    --text-on-ink: #141619;
+
+    --border-hairline: #343A44;
+    --border-subtle: #2A2F38;
+
+    --text-primary: #ECEEF2;
+    --text-muted: #9AA2B1;
+    --text-on-accent: #FFFFFF;
+
+    --accent-safe: #4CC38A;
+    --accent-safe-bg: rgba(76, 195, 138, 0.16);
+    --accent-warn: #E5A93B;
+    --accent-warn-bg: rgba(229, 169, 59, 0.16);
+    --accent-risk: #F16A55;
+    --accent-risk-bg: rgba(241, 106, 85, 0.16);
+
+    --overlay-backdrop: rgba(0, 0, 0, 0.65);
+    --selection-bg: rgba(76, 195, 138, 0.28);
+    --selection-text: #ECEEF2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+body {
+  font-family: var(--font-sans);
+  color: var(--text-primary);
+}
+
+::selection {
+  background-color: var(--selection-bg);
+  color: var(--selection-text);
+}

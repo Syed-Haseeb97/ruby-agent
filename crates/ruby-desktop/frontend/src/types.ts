@@ -21,6 +21,7 @@ export interface OrbVisualState {
   emotion: Emotion;
   thinking_spin_active: boolean;
   speaking_active: boolean;
+  ease_progress?: number;
 }
 
 export interface SequencedOrbEvent {

@@ -1,0 +1,73 @@
+id = "open_meteo"
+name = "Open-Meteo Weather"
+description = "Fetch current weather and forecasts for any city using Open-Meteo geocoding and forecast APIs."
+trigger_phrases = [
+    "what's the weather",
+    "whats the weather",
+    "weather in",
+    "weather for",
+    "how is the weather",
+    "temperature in",
+    "forecast for",
+    "mausam",
+    "aaj ka mausam",
+    "barish",
+    "tapman",
+]
+base_url = "https://api.open-meteo.com"
+allowed_domain = "open-meteo.com"
+summary_template = "In {location}, it is currently {temperature_c}°C with wind at {windspeed_kmh} km/h."
+cache_ttl_secs = 600
+rate_limit_per_min = 30
+timeout_secs = 8
+max_body_bytes = 65536
+requires_location = true
+smoke_url = "https://api.open-meteo.com/v1/forecast?latitude=13.0827&longitude=80.2707&current_weather=true"
+
+[auth]
+kind = "none"
+
+[[endpoints]]
+name = "geocode"
+method = "GET"
+base_url_override = "https://geocoding-api.open-meteo.com"
+path = "/v1/search"
+description = "Resolve a city or region name to latitude and longitude."
+
+[[endpoints.params]]
+name = "name"
+param_type = "string"
+required = true
+description = "City or region name"
+
+[[endpoints.params]]
+name = "count"
+param_type = "integer"
+required = false
+default = "1"
+description = "Maximum number of geocoding results"
+
+[[endpoints]]
+name = "forecast"
+method = "GET"
+path = "/v1/forecast"
+description = "Fetch current weather for a latitude and longitude."
+
+[[endpoints.params]]
+name = "latitude"
+param_type = "number"
+required = true
+description = "Latitude in decimal degrees"
+
+[[endpoints.params]]
+name = "longitude"
+param_type = "number"
+required = true
+description = "Longitude in decimal degrees"
+
+[[endpoints.params]]
+name = "current_weather"
+param_type = "boolean"
+required = false
+default = "true"
+description = "Include current weather conditions"

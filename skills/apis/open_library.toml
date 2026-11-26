@@ -1,0 +1,41 @@
+id = "open_library"
+name = "Open Library"
+description = "Search books and authors in the Open Library catalog."
+trigger_phrases = [
+    "book",
+    "author of",
+    "open library",
+    "find book",
+    "kitab",
+    "lekhak",
+]
+base_url = "https://openlibrary.org"
+allowed_domain = "openlibrary.org"
+summary_template = "{title} by {author} (first published {year})."
+cache_ttl_secs = 3600
+rate_limit_per_min = 20
+timeout_secs = 8
+max_body_bytes = 65536
+smoke_url = "https://openlibrary.org/search.json?q=wings+of+fire&limit=1"
+
+[auth]
+kind = "none"
+
+[[endpoints]]
+name = "search"
+method = "GET"
+path = "/search.json"
+description = "Search books by title, author, or keyword."
+
+[[endpoints.params]]
+name = "q"
+param_type = "string"
+required = true
+description = "Book search query"
+
+[[endpoints.params]]
+name = "limit"
+param_type = "integer"
+required = false
+default = "3"
+description = "Maximum number of results"

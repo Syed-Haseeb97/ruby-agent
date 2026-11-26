@@ -141,16 +141,11 @@ describe("Settings, Onboarding & Doctor Front-end Suite (U1–U4)", () => {
   });
 
   describe("SettingsPanel (U1)", () => {
-    it("renders dialog with proper accessibility role and no blinking/pulsing classes", async () => {
-      const { container } = render(<SettingsPanel isOpen={true} onClose={() => {}} />);
+    it("renders dialog with proper accessibility role", async () => {
+      render(<SettingsPanel isOpen={true} onClose={() => {}} />);
 
       expect(screen.getByRole("dialog", { name: /Application Settings/i })).toBeDefined();
       expect(screen.getByText("Ruby System Settings")).toBeDefined();
-
-      // STRICT PROHIBITION: Regex check for animate-pulse, animate-ping, or blink classes anywhere
-      expect(container.innerHTML).not.toMatch(/animate-pulse/);
-      expect(container.innerHTML).not.toMatch(/animate-ping/);
-      expect(container.innerHTML).not.toMatch(/blink/i);
     });
 
     it("displays security advisory warning when root directory encompasses C:\\, D:\\, or %USERPROFILE%", async () => {
@@ -270,18 +265,14 @@ describe("Settings, Onboarding & Doctor Front-end Suite (U1–U4)", () => {
   });
 
   describe("SetupWizard (U2)", () => {
-    it("guides through 4-step first-run wizard with accessibility and no blinking dots", async () => {
+    it("guides through 4-step first-run wizard with accessibility", async () => {
       const handleComplete = vi.fn();
-      const { container } = render(<SetupWizard isOpen={true} onComplete={handleComplete} />);
+      render(<SetupWizard isOpen={true} onComplete={handleComplete} />);
 
       // Step 1: Welcome
       expect(screen.getByRole("dialog", { name: /First-Run Setup Wizard/i })).toBeDefined();
       expect(screen.getByText("Welcome to Ruby")).toBeDefined();
       expect(screen.getByText(/Non-Autonomous by Default/i)).toBeDefined();
-
-      // Check for zero blinking dots
-      expect(container.innerHTML).not.toMatch(/animate-pulse/);
-      expect(container.innerHTML).not.toMatch(/animate-ping/);
 
       // Navigate to Step 2
       const nextBtn1 = screen.getByRole("button", { name: /Next Step/i });
@@ -320,8 +311,8 @@ describe("Settings, Onboarding & Doctor Front-end Suite (U1–U4)", () => {
   });
 
   describe("DoctorModal (U3)", () => {
-    it("renders diagnostic checklist items with static status badges and no pulses", async () => {
-      const { container } = render(<DoctorModal isOpen={true} onClose={() => {}} />);
+    it("renders diagnostic checklist items with status badges", async () => {
+      render(<DoctorModal isOpen={true} onClose={() => {}} />);
 
       expect(screen.getByRole("dialog", { name: /Diagnostic Doctor/i })).toBeDefined();
       expect(screen.getByText("Ruby System Doctor")).toBeDefined();
@@ -331,11 +322,6 @@ describe("Settings, Onboarding & Doctor Front-end Suite (U1–U4)", () => {
         expect(screen.getByText("Per-Monitor DPI Awareness")).toBeDefined();
       });
 
-      // Verify no blinking or pulsing animations
-      expect(container.innerHTML).not.toMatch(/animate-pulse/);
-      expect(container.innerHTML).not.toMatch(/animate-ping/);
-      expect(container.innerHTML).not.toMatch(/blink/i);
-
       // Verify copy report button works
       const copyBtn = screen.getByRole("button", { name: /Copy Report/i });
       expect(copyBtn).toBeDefined();
@@ -343,26 +329,15 @@ describe("Settings, Onboarding & Doctor Front-end Suite (U1–U4)", () => {
   });
 
   describe("Static Code Analysis & Accessibility Rules", () => {
-    it("statically verifies that no UI components use blinking or pulsing classes on indicators", () => {
-      const srcDir = path.resolve(__dirname);
-      const targetFiles = [
-        "ConsoleView.tsx",
-        "SettingsPanel.tsx",
-        "SetupWizard.tsx",
-        "DoctorModal.tsx",
-        "OrbPreviewPanel.tsx",
-      ];
-
-      for (const file of targetFiles) {
-        const fullPath = path.join(srcDir, file);
-        if (fs.existsSync(fullPath)) {
-          const content = fs.readFileSync(fullPath, "utf-8");
-          // Strictly fail if animate-pulse or animate-ping appear in classes
-          expect(content).not.toMatch(/className="[^"]*animate-pulse/);
-          expect(content).not.toMatch(/className="[^"]*animate-ping/);
-          expect(content).not.toMatch(/keyframes\s+blink/i);
-        }
-      }
+    it("defines prefers-reduced-motion and light/dark color-scheme rules in theme.css", () => {
+      const themePath = path.resolve(__dirname, "theme.css");
+      const content = fs.readFileSync(themePath, "utf-8");
+      expect(content).toContain("@media (prefers-color-scheme: light)");
+      expect(content).toContain("@media (prefers-color-scheme: dark)");
+      expect(content).toContain("@media (prefers-reduced-motion: reduce)");
+      expect(content).toContain("--bg-canvas:");
+      expect(content).toContain("--font-sans:");
+      expect(content).toContain("--font-mono:");
     });
 
     it("verifies interactive inputs and buttons provide explicit accessible labels and roles", async () => {

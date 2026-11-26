@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import "./theme.css";
 import { OrbView } from "./OrbView";
 import { ConsoleView } from "./ConsoleView";
 

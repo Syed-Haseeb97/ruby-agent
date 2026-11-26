@@ -4,7 +4,7 @@
 
 Ruby Assistant is an autonomous, privacy-first desktop AI assistant built in Rust and React/Tauri for Windows. It provides:
 - **Speech Dictation (M1)**: Low-level keyboard hook (`WH_KEYBOARD_LL`), Silero VAD, Parakeet/Whisper neural STT, elevation/UIPI check, transient clipboard injection with history exclusion.
-- **Visual Orb & Moods (M0)**: Slint + Canvas shader orb displaying 9 mood states in strict light mode (`#F5F3EE` warm archival paper, white cards, stone hairlines `#C8C2B5`, zero blinking/pulsing animations).
+- **Visual Orb & Moods (M0)**: Canvas shader orb displaying mood states with emotion-driven colors, adaptive Windows light/dark theme via CSS variables, local system fonts, and `prefers-reduced-motion` support (see `docs/DESIGN.md`).
 - **Computer Use / OS Automation (M4)**: Windows input synthesis, UIA/OCR text inspection, 1200ms Esc emergency kill switch, password field refusal, and sensitive window denylisting.
 - **Policy Engine & Model Gating (`ruby-policy`)**: Classifies all model tool requests (`ReadOnly` -> auto-allowed, `Write`/`Destructive`/`Unknown` -> gated by CSPRNG 6-digit confirmation codes). Untrusted inputs are framed strictly as passive `DATA` blocks.
 - **Background Tasks (M5)**: Durable SQLite queue (`%LOCALAPPDATA%\Ruby\jobs.db`) with retry state machine, concurrency limiting, and restart recovery.

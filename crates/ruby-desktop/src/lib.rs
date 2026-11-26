@@ -69,6 +69,8 @@ pub struct AppState {
     pub last_memory_id: Arc<Mutex<Option<i64>>>,
     pub memory_settings: Arc<Mutex<ruby_core::memory_manager::MemorySettings>>,
     pub pending_memory_deletes: Arc<Mutex<std::collections::HashMap<String, Vec<i64>>>>,
+    pub api_skill_executor: Arc<ruby_core::api_skills::ApiSkillExecutor>,
+    pub disabled_api_skills: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -249,7 +251,7 @@ async fn handle_dictation_finish(
     let paste_into_target = !in_ruby_console;
 
     match dictation_engine
-        .finish_and_route(target_proc, paste_into_target)
+        .finish_and_route(target_proc.clone(), paste_into_target)
         .await
     {
         Ok((_budget, transcript)) => {
@@ -260,12 +262,19 @@ async fn handle_dictation_finish(
                     serde_json::json!({ "text": transcript }),
                 );
             }
-            if let Some(backend) = dictation_engine.last_served_backend() {
-                if backend.starts_with("freellmapi") {
-                    let _ = app_handle.emit("console_notice", "served via FreeLLMAPI");
-                    let _ = app_handle.emit("toast_notification", "served via FreeLLMAPI");
-                }
-            }
+            let backend_raw = dictation_engine
+                .last_served_backend()
+                .unwrap_or_else(|| "gemini primary".to_string());
+            let dest_app = if paste_into_target {
+                target_proc.as_deref()
+            } else {
+                None
+            };
+            let (route_notice, backend_label) =
+                ruby_dictation::format_dictation_route_notice(dest_app, &backend_raw);
+            let full_notice = format!("{route_notice} ({backend_label})");
+            let _ = app_handle.emit("console_notice", &full_notice);
+            let _ = app_handle.emit("toast_notification", &full_notice);
         }
         Err(ruby_dictation::DictationError::Insertion(ref s))
             if s.contains("ElevatedTargetBlocked") =>
@@ -589,6 +598,14 @@ pub fn run() {
         last_memory_id: Arc::new(Mutex::new(None)),
         memory_settings: Arc::new(Mutex::new(commands::load_memory_settings_from_disk())),
         pending_memory_deletes: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        api_skill_executor: Arc::new(
+            ruby_core::api_skills::ApiSkillExecutor::new(
+                ruby_core::api_skills::ApiSkillRegistry::load_default(),
+                Arc::new(ruby_core::api_skills::ReqwestApiTransport),
+            )
+            .with_home_city_store(ruby_core::api_skills::HomeCityStore::default_store()),
+        ),
+        disabled_api_skills: Arc::new(Mutex::new(std::collections::HashSet::new())),
     });
 
     #[cfg(feature = "test-capture")]
@@ -709,7 +726,12 @@ pub fn run() {
         commands::save_memory_settings_cmd,
         commands::get_memory_db_info_cmd,
         commands::open_memory_folder_cmd,
-        commands::summarize_session_now_cmd
+        commands::summarize_session_now_cmd,
+        commands::list_api_skills_cmd,
+        commands::toggle_api_skill_cmd,
+        commands::test_api_skill_cmd,
+        commands::set_api_skill_key_cmd,
+        commands::set_home_city_cmd
     ]);
 
     #[cfg(not(feature = "test-capture"))]
@@ -829,7 +851,12 @@ pub fn run() {
         commands::save_memory_settings_cmd,
         commands::get_memory_db_info_cmd,
         commands::open_memory_folder_cmd,
-        commands::summarize_session_now_cmd
+        commands::summarize_session_now_cmd,
+        commands::list_api_skills_cmd,
+        commands::toggle_api_skill_cmd,
+        commands::test_api_skill_cmd,
+        commands::set_api_skill_key_cmd,
+        commands::set_home_city_cmd
     ]);
 
     let remote_adapter_bg = Arc::clone(&remote_adapter);

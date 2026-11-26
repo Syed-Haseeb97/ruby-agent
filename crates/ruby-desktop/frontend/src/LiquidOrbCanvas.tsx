@@ -4,7 +4,7 @@
  * Preserves exact math, constants, wave equations, 30 FPS cap, and black-core rules.
  */
 import React, { useEffect, useRef } from "react";
-import { OrbVisualState } from "./types";
+import { Emotion, OrbVisualState } from "./types";
 
 interface Props {
   state: OrbVisualState;
@@ -15,16 +15,56 @@ interface Props {
   performanceMode?: "balanced" | "performance";
   sessionLocked?: boolean;
   onHoverChange?: (hovered: boolean) => void;
+  ttsRms?: number;
+  replyText?: string;
 }
 
 export function computeOrbFrameIntervalMs(
   operational: OrbVisualState["operational"],
   performanceMode: "balanced" | "performance" = "balanced"
 ): number {
-  if (operational === "Idle") {
-    return performanceMode === "performance" ? 1000 / 8 : 1000 / 12; // 12 fps idle cap (8 fps in performance mode)
+  if (operational === "Thinking" || operational === "Speaking") {
+    return performanceMode === "performance" ? 1000 / 24 : 1000 / 30; // ~30 fps only while Thinking or Speaking
   }
-  return performanceMode === "performance" ? 1000 / 24 : 1000 / 30; // 30 fps active cap
+  return performanceMode === "performance" ? 1000 / 8 : 1000 / 12; // <= 12 fps when idle or non-speaking/non-thinking
+}
+
+/**
+ * Computes a synthetic syllable envelope (~5 syllables/sec) from `replyText`,
+ * pausing on punctuation characters.
+ */
+export function computeSyntheticSyllableEnvelope(
+  replyText: string | undefined,
+  t: number
+): number {
+  const wave = (Math.sin(t * Math.PI * 2 * 5.0) + 1.0) * 0.5;
+  if (!replyText || replyText.length === 0) {
+    return 0.15 + wave * 0.75;
+  }
+  const idx = Math.floor(Math.max(0, t) * 14.0) % replyText.length;
+  const ch = replyText[idx] ?? "";
+  if (/[.,!?;:\-—]/.test(ch)) {
+    return 0.04;
+  }
+  if (/\s/.test(ch)) {
+    return 0.12 + wave * 0.25;
+  }
+  return 0.2 + wave * 0.8;
+}
+
+/**
+ * Returns normalized mouth openness in [0, 1], preferring live `ttsRms` when TTS plays,
+ * otherwise falling back to the synthetic syllable envelope from `replyText`.
+ */
+export function computeMouthOpenness(
+  t: number,
+  ttsRms?: number,
+  replyText?: string
+): number {
+  if (ttsRms !== undefined && ttsRms > 0.005) {
+    return Math.min(1.0, Math.max(0.0, ttsRms));
+  }
+  return computeSyntheticSyllableEnvelope(replyText, t);
 }
 
 // MOOD_COLORS matching ui/liquid_blob.py exactly
@@ -89,6 +129,24 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+function lerpHex(hexA: string, hexB: string, t: number): string {
+  const clamped = Math.min(1, Math.max(0, t));
+  if (clamped <= 0) return hexA;
+  if (clamped >= 1) return hexB;
+  const a = parseInt(hexA.replace("#", ""), 16);
+  const b = parseInt(hexB.replace("#", ""), 16);
+  const ar = (a >> 16) & 255;
+  const ag = (a >> 8) & 255;
+  const ab = a & 255;
+  const br = (b >> 16) & 255;
+  const bg = (b >> 8) & 255;
+  const bb = b & 255;
+  const rr = Math.round(ar + (br - ar) * clamped);
+  const rg = Math.round(ag + (bg - ag) * clamped);
+  const rb = Math.round(ab + (bb - ab) * clamped);
+  return `#${((1 << 24) + (rr << 16) + (rg << 8) + rb).toString(16).slice(1)}`;
+}
+
 function drawBodyPath(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -136,6 +194,120 @@ function drawBodyPath(
   ctx.closePath();
 }
 
+function drawSpeakingMouth(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  emotion: Emotion,
+  openness: number
+) {
+  const open = Math.min(1, Math.max(0.05, openness));
+  ctx.save();
+  ctx.lineCap = "round";
+
+  if (emotion === "Happy") {
+    // Wide smile that opens vertically with openness
+    const w = r * (0.34 + open * 0.05);
+    const h = r * (0.04 + open * 0.11);
+    const y = cy + r * 0.16;
+    ctx.fillStyle = "#5b174e";
+    ctx.strokeStyle = "#f7fbff";
+    ctx.lineWidth = Math.max(1.8, r * 0.024);
+    ctx.beginPath();
+    ctx.moveTo(cx - w / 2, y);
+    ctx.quadraticCurveTo(cx, y + h * 1.4, cx + w / 2, y);
+    ctx.quadraticCurveTo(cx, y + h * 0.35, cx - w / 2, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (emotion === "Sad") {
+    // Down-turned mouth
+    const w = r * 0.24;
+    const h = r * (0.03 + open * 0.07);
+    const y = cy + r * 0.24;
+    ctx.fillStyle = "#2b3a67";
+    ctx.strokeStyle = "rgba(235, 240, 255, 0.85)";
+    ctx.lineWidth = Math.max(1.6, r * 0.022);
+    ctx.beginPath();
+    ctx.moveTo(cx - w / 2, y + h * 0.4);
+    ctx.quadraticCurveTo(cx, y - h * 1.1, cx + w / 2, y + h * 0.4);
+    ctx.quadraticCurveTo(cx, y + h * 0.2, cx - w / 2, y + h * 0.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (emotion === "Curious") {
+    // Asymmetric slanted mouth
+    const w = r * (0.18 + open * 0.05);
+    const h = r * (0.04 + open * 0.09);
+    ctx.fillStyle = "#3f255d";
+    ctx.strokeStyle = "#e0e7ff";
+    ctx.lineWidth = Math.max(1.4, r * 0.02);
+    ctx.beginPath();
+    ctx.ellipse(
+      cx + r * 0.04,
+      cy + r * 0.2 + h * 0.4,
+      w / 2,
+      h / 2,
+      -0.22,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+    ctx.stroke();
+  } else if (emotion === "Surprised") {
+    // Round O shape
+    const radX = r * (0.075 + open * 0.045);
+    const radY = r * (0.085 + open * 0.075);
+    ctx.fillStyle = "#3b1747";
+    ctx.strokeStyle = "#fce7f3";
+    ctx.lineWidth = Math.max(1.5, r * 0.022);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + r * 0.22, radX, radY, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (emotion === "Excited") {
+    // Big open mouth
+    const w = r * (0.3 + open * 0.08);
+    const h = r * (0.1 + open * 0.14);
+    const mouthGrad = ctx.createLinearGradient(cx - w / 2, cy + r * 0.15, cx + w / 2, cy + r * 0.15 + h);
+    mouthGrad.addColorStop(0, "#ffb4d0");
+    mouthGrad.addColorStop(0.5, "#f472b6");
+    mouthGrad.addColorStop(1, "#9d174d");
+    ctx.fillStyle = mouthGrad;
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = Math.max(1.6, r * 0.022);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + r * 0.17 + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (emotion === "Empathetic") {
+    // Soft gentle mouth
+    const w = r * (0.2 + open * 0.04);
+    const h = r * (0.035 + open * 0.065);
+    ctx.fillStyle = "#334155";
+    ctx.strokeStyle = "#eff6ff";
+    ctx.lineWidth = Math.max(1.5, r * 0.02);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + r * 0.21 + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // Neutral: small compact speaking mouth
+    const w = r * (0.14 + open * 0.04);
+    const h = r * (0.035 + open * 0.075);
+    ctx.fillStyle = "#c75aab";
+    ctx.strokeStyle = "#3a1738";
+    ctx.lineWidth = Math.max(1.2, r * 0.018);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + r * 0.19 + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 function drawFace(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -143,7 +315,9 @@ function drawFace(
   r: number,
   t: number,
   mood: string,
-  speakingActive: boolean
+  speakingActive: boolean,
+  emotion: Emotion,
+  mouthOpenness: number
 ) {
   let gazeX = 0;
   let gazeY = 0;
@@ -223,28 +397,7 @@ function drawFace(
   }
 
   if (mood === "Speaking" || speakingActive) {
-    const voice = (Math.sin(t * 11.0) + 1.0) / 2.0;
-    const mouthW = r * (0.27 + voice * 0.045);
-    const mouthH = r * (0.075 + Math.abs(Math.sin(t * 11.0)) * 0.095);
-    const mouthGrad = ctx.createLinearGradient(
-      cx - mouthW / 2,
-      cy + r * 0.17,
-      cx + mouthW / 2,
-      cy + r * 0.17 + mouthH
-    );
-    mouthGrad.addColorStop(0, "#ffb4d0");
-    mouthGrad.addColorStop(0.52, "#f472b6");
-    mouthGrad.addColorStop(1.0, "#c75aab");
-
-    ctx.save();
-    ctx.fillStyle = mouthGrad;
-    ctx.strokeStyle = "#3a1738";
-    ctx.lineWidth = Math.max(1.0, r * 0.018);
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + r * 0.17 + mouthH / 2, mouthW / 2, mouthH / 2, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+    drawSpeakingMouth(ctx, cx, cy, r, emotion, mouthOpenness);
   } else if (mood === "Excited") {
     const mouthW = r * 0.22;
     const mouthH = r * (0.095 + Math.abs(Math.sin(t * 4.0)) * 0.035);
@@ -318,7 +471,8 @@ export function renderLiquidOrbFrame(
   height: number,
   t: number,
   spinAngle: number = 0,
-  hovered: boolean = false
+  hovered: boolean = false,
+  mouthOpenness?: number
 ): void {
   const w = width;
   const h = height;
@@ -360,7 +514,13 @@ export function renderLiquidOrbFrame(
     cx += Math.sin(t * 12.0) * 2.0;
   }
 
-  const [primary, secondary] = COLOR_MAP[effectiveMood] || COLOR_MAP.Idle;
+  const easeOut = Math.min(1, Math.max(0, state.ease_progress ?? 0));
+  const basePair = COLOR_MAP[effectiveMood] || COLOR_MAP.Idle;
+  const targetPair = COLOR_MAP[state.operational] || COLOR_MAP.Idle;
+  const [primary, secondary] =
+    state.emotion !== "Neutral" && easeOut > 0
+      ? [lerpHex(basePair[0], targetPair[0], easeOut), lerpHex(basePair[1], targetPair[1], easeOut)]
+      : basePair;
 
   // 1. Ambient Halo (omitted in Error)
   if (effectiveMood !== "Error") {
@@ -536,7 +696,19 @@ export function renderLiquidOrbFrame(
   // 6. Facial Expressions (Thinking and Transcribing are strictly faceless)
   if (effectiveMood !== "Thinking" && effectiveMood !== "Transcribing") {
     const faceRadius = hasCore ? coreRadius * 0.88 : radius;
-    drawFace(ctx, cx, cy, faceRadius, t, effectiveMood, state.speaking_active);
+    const isSpeaking = state.operational === "Speaking" || state.speaking_active;
+    const resolvedOpenness = mouthOpenness !== undefined ? mouthOpenness : computeMouthOpenness(t);
+    drawFace(
+      ctx,
+      cx,
+      cy,
+      faceRadius,
+      t,
+      effectiveMood,
+      isSpeaking,
+      state.emotion,
+      resolvedOpenness
+    );
   }
 }
 
@@ -549,6 +721,8 @@ export const LiquidOrbCanvas: React.FC<Props> = ({
   performanceMode = "balanced",
   sessionLocked = false,
   onHoverChange,
+  ttsRms,
+  replyText,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hoveredRef = useRef<boolean>(false);
@@ -581,7 +755,7 @@ export const LiquidOrbCanvas: React.FC<Props> = ({
       const dt = Math.min(0.05, Math.max(0, nowSec - lastTickRef.current));
       lastTickRef.current = nowSec;
 
-      // Thinking / Transcribing: slow continuous 90 deg/sec meridian rotation (never pulsing or blinking)
+      // Thinking / Transcribing: slow continuous 90 deg/sec meridian rotation
       if (
         (state.operational === "Thinking" ||
           state.operational === "Transcribing" ||
@@ -593,8 +767,9 @@ export const LiquidOrbCanvas: React.FC<Props> = ({
 
       const t = deterministicTime !== undefined ? deterministicTime : nowSec - startedAtRef.current;
       const spinAngle = deterministicSpinAngle !== undefined ? deterministicSpinAngle : spinAngleRef.current;
+      const openness = computeMouthOpenness(t, ttsRms, replyText);
 
-      renderLiquidOrbFrame(ctx, state, width, height, t, spinAngle, hoveredRef.current);
+      renderLiquidOrbFrame(ctx, state, width, height, t, spinAngle, hoveredRef.current, openness);
     };
 
     const handleVisibility = () => {
@@ -628,7 +803,18 @@ export const LiquidOrbCanvas: React.FC<Props> = ({
       canvas.removeEventListener("mouseenter", handleMouseEnter);
       canvas.removeEventListener("mouseleave", handleMouseLeave);
     };
-  }, [state, width, height, deterministicTime, deterministicSpinAngle, performanceMode, sessionLocked, onHoverChange]);
+  }, [
+    state,
+    width,
+    height,
+    deterministicTime,
+    deterministicSpinAngle,
+    performanceMode,
+    sessionLocked,
+    onHoverChange,
+    ttsRms,
+    replyText,
+  ]);
 
   return (
     <canvas

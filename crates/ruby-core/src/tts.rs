@@ -2,8 +2,9 @@
 //! voice selection, and non-blocking cancellable playback.
 
 use async_trait::async_trait;
+use rodio::Source;
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
@@ -262,10 +263,94 @@ impl TtsEngine for MockTtsEngine {
     }
 }
 
+struct RmsTapSource<S> {
+    inner: S,
+    rms_bits: Arc<AtomicU32>,
+    sample_rate: u32,
+    channels: u16,
+    window_samples: usize,
+    accum_sq: f64,
+    accum_count: usize,
+}
+
+impl<S> RmsTapSource<S>
+where
+    S: Source<Item = i16>,
+{
+    fn new(inner: S, rms_bits: Arc<AtomicU32>) -> Self {
+        let sample_rate = inner.sample_rate().max(1);
+        let channels = inner.channels().max(1);
+        let window_samples = ((sample_rate as usize) * (channels as usize) / 30).max(1);
+        Self {
+            inner,
+            rms_bits,
+            sample_rate,
+            channels,
+            window_samples,
+            accum_sq: 0.0,
+            accum_count: 0,
+        }
+    }
+}
+
+impl<S> Drop for RmsTapSource<S> {
+    fn drop(&mut self) {
+        self.rms_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
+    }
+}
+
+impl<S> Iterator for RmsTapSource<S>
+where
+    S: Source<Item = i16>,
+{
+    type Item = i16;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self.inner.next() {
+            Some(sample) => {
+                let norm = (sample as f32) / 32768.0;
+                self.accum_sq += (norm as f64) * (norm as f64);
+                self.accum_count += 1;
+                if self.accum_count >= self.window_samples {
+                    let rms =
+                        ((self.accum_sq / self.accum_count as f64).sqrt() as f32).clamp(0.0, 1.0);
+                    self.rms_bits.store(rms.to_bits(), Ordering::Relaxed);
+                    self.accum_sq = 0.0;
+                    self.accum_count = 0;
+                }
+                Some(sample)
+            }
+            None => {
+                self.rms_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
+                None
+            }
+        }
+    }
+}
+
+impl<S> Source for RmsTapSource<S>
+where
+    S: Source<Item = i16>,
+{
+    fn current_frame_len(&self) -> Option<usize> {
+        self.inner.current_frame_len()
+    }
+    fn channels(&self) -> u16 {
+        self.channels
+    }
+    fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        self.inner.total_duration()
+    }
+}
+
 /// Controller coordinating non-blocking speech playback and instant cancellation.
 pub struct TtsPlaybackController {
     cancel_token: Arc<AtomicBool>,
     is_speaking: Arc<AtomicBool>,
+    rms_bits: Arc<AtomicU32>,
 }
 
 impl Default for TtsPlaybackController {
@@ -273,6 +358,7 @@ impl Default for TtsPlaybackController {
         Self {
             cancel_token: Arc::new(AtomicBool::new(false)),
             is_speaking: Arc::new(AtomicBool::new(false)),
+            rms_bits: Arc::new(AtomicU32::new(0.0f32.to_bits())),
         }
     }
 }
@@ -286,6 +372,14 @@ impl TtsPlaybackController {
         Arc::clone(&self.cancel_token)
     }
 
+    pub fn rms_handle(&self) -> Arc<AtomicU32> {
+        Arc::clone(&self.rms_bits)
+    }
+
+    pub fn current_rms(&self) -> f32 {
+        f32::from_bits(self.rms_bits.load(Ordering::Relaxed))
+    }
+
     pub fn is_speaking(&self) -> bool {
         self.is_speaking.load(Ordering::SeqCst)
     }
@@ -293,10 +387,12 @@ impl TtsPlaybackController {
     pub fn cancel(&self) {
         self.cancel_token.store(true, Ordering::SeqCst);
         self.is_speaking.store(false, Ordering::SeqCst);
+        self.rms_bits.store(0.0f32.to_bits(), Ordering::SeqCst);
     }
 
     pub fn reset(&self) {
         self.cancel_token.store(false, Ordering::SeqCst);
+        self.rms_bits.store(0.0f32.to_bits(), Ordering::SeqCst);
     }
 
     /// Plays audio through real rodio default output device (with instant cancellation),
@@ -304,9 +400,11 @@ impl TtsPlaybackController {
     pub async fn play(&self, audio_bytes: &[u8], on_start: impl FnOnce(), on_end: impl FnOnce()) {
         self.cancel_token.store(false, Ordering::SeqCst);
         self.is_speaking.store(true, Ordering::SeqCst);
+        self.rms_bits.store(0.0f32.to_bits(), Ordering::SeqCst);
         on_start();
 
         let cancel_flag = Arc::clone(&self.cancel_token);
+        let rms_bits = Arc::clone(&self.rms_bits);
         let audio_vec = audio_bytes.to_vec();
 
         let played_real =
@@ -314,14 +412,16 @@ impl TtsPlaybackController {
                 Ok((_stream, stream_handle)) => match rodio::Sink::try_new(&stream_handle) {
                     Ok(sink) => match rodio::Decoder::new(std::io::Cursor::new(audio_vec)) {
                         Ok(source) => {
-                            sink.append(source);
+                            sink.append(RmsTapSource::new(source, Arc::clone(&rms_bits)));
                             while !sink.empty() {
                                 if cancel_flag.load(Ordering::SeqCst) {
                                     sink.stop();
+                                    rms_bits.store(0.0f32.to_bits(), Ordering::SeqCst);
                                     return true;
                                 }
                                 std::thread::sleep(Duration::from_millis(20));
                             }
+                            rms_bits.store(0.0f32.to_bits(), Ordering::SeqCst);
                             true
                         }
                         Err(e) => {
@@ -354,6 +454,7 @@ impl TtsPlaybackController {
             }
         }
 
+        self.rms_bits.store(0.0f32.to_bits(), Ordering::SeqCst);
         self.is_speaking.store(false, Ordering::SeqCst);
         on_end();
     }

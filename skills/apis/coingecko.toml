@@ -1,0 +1,44 @@
+id = "coingecko"
+name = "CoinGecko Crypto Prices"
+description = "Fetch live cryptocurrency prices in USD and INR."
+trigger_phrases = [
+    "bitcoin price",
+    "btc price",
+    "ethereum price",
+    "eth price",
+    "crypto price",
+    "coin price",
+    "bitcoin ka bhav",
+    "crypto rate",
+]
+base_url = "https://api.coingecko.com"
+allowed_domain = "api.coingecko.com"
+summary_template = "{coin} is currently {usd} USD ({inr} INR)."
+cache_ttl_secs = 120
+rate_limit_per_min = 15
+timeout_secs = 8
+max_body_bytes = 65536
+smoke_url = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd,inr"
+
+[auth]
+kind = "none"
+
+[[endpoints]]
+name = "simple_price"
+method = "GET"
+path = "/api/v3/simple/price"
+description = "Fetch current price for one or more coin IDs."
+
+[[endpoints.params]]
+name = "ids"
+param_type = "string"
+required = true
+default = "bitcoin"
+description = "Comma-separated CoinGecko coin IDs"
+
+[[endpoints.params]]
+name = "vs_currencies"
+param_type = "string"
+required = false
+default = "usd,inr"
+description = "Comma-separated target currencies"

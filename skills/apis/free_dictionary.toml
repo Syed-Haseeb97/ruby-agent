@@ -1,0 +1,35 @@
+id = "free_dictionary"
+name = "Free Dictionary"
+description = "Look up English word definitions and parts of speech."
+trigger_phrases = [
+    "define",
+    "definition of",
+    "meaning of",
+    "dictionary",
+    "matlab kya hai",
+    "arth kya hai",
+]
+base_url = "https://api.dictionaryapi.dev"
+allowed_domain = "api.dictionaryapi.dev"
+summary_template = "{word} ({part_of_speech}): {definition}"
+cache_ttl_secs = 86400
+rate_limit_per_min = 30
+timeout_secs = 8
+max_body_bytes = 65536
+smoke_url = "https://api.dictionaryapi.dev/api/v2/entries/en/serendipity"
+
+[auth]
+kind = "none"
+
+[[endpoints]]
+name = "define"
+method = "GET"
+path = "/api/v2/entries/en/{word}"
+description = "Get definitions for an English word."
+
+[[endpoints.params]]
+name = "word"
+param_type = "string"
+required = true
+location = "path"
+description = "Word to define"

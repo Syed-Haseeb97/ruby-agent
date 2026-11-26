@@ -98,6 +98,22 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
   const [newVision, setNewVision] = useState(false);
   const [newAudio, setNewAudio] = useState(false);
 
+  // Connectors (API Skills) State
+  const [apiSkills, setApiSkills] = useState<
+    Array<{
+      id: string;
+      name: string;
+      description: string;
+      allowed_domain: string;
+      requires_key: boolean;
+      requires_location: boolean;
+      enabled: boolean;
+    }>
+  >([]);
+  const [homeCity, setHomeCity] = useState("");
+  const [apiKeyInputs, setApiKeyInputs] = useState<Record<string, string>>({});
+  const [apiTestStatus, setApiTestStatus] = useState<Record<string, string>>({});
+
   // Advanced: Orb Debug & Voice Test State (A2, A3, A6)
   const [allowRubyScreenshots, setAllowRubyScreenshots] = useState(false);
   const [orbPreviewActive, setOrbPreviewActive] = useState<string | null>(null);
@@ -213,6 +229,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
       invoke<any>("get_memory_settings_cmd").then((m) => m && setMemSettings(m)).catch(() => {});
       invoke<any>("get_memory_db_info_cmd").then((d) => d && setMemDbInfo(d)).catch(() => {});
     }
+    invoke<{ home_city?: string | null; skills?: any[] }>("list_api_skills_cmd")
+      .then((res) => {
+        if (res?.skills) setApiSkills(res.skills);
+        if (res?.home_city) setHomeCity(res.home_city);
+      })
+      .catch(() => {});
   }, [isOpen]);
 
   const loadProviderChain = async () => {
@@ -395,39 +417,39 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
       role="dialog"
       aria-modal="true"
       aria-label="Application Settings"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 font-sans text-[#16181D]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 font-[family-name:var(--font-sans)] text-[var(--text-primary)]"
     >
-      <div className="relative w-full max-w-2xl bg-[#FFFFFF] border border-[#C8C2B5] rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="relative w-full max-w-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="bg-[#F5F3EE] px-6 py-5 border-b border-[#C8C2B5] flex items-center justify-between">
+        <div className="bg-[var(--bg-canvas)] px-6 py-5 border-b border-[var(--border-hairline)] flex items-center justify-between">
           <div>
-            <span className="inline-flex items-center gap-2 rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-3.5 py-1 font-mono text-[11px] uppercase tracking-wider text-[#1D6B52]">
+            <span className="inline-flex items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-1 font-[family-name:var(--font-mono)] text-[11px] uppercase tracking-wider text-[var(--accent-safe)]">
               Config & Policy
             </span>
-            <h2 className="font-serif text-2xl font-bold mt-2 text-[#16181D]">
+            <h2 className="font-[family-name:var(--font-display)] text-2xl font-bold mt-2 text-[var(--text-primary)]">
               Ruby System Settings
             </h2>
           </div>
           <button
             onClick={onClose}
             aria-label="Close Settings"
-            className="rounded-full border border-[#C8C2B5] px-3 py-1 font-mono text-xs hover:bg-[#E3EFE8] transition-colors"
+            className="rounded-full border border-[var(--border-hairline)] px-3 py-1 font-[family-name:var(--font-mono)] text-xs hover:bg-[var(--accent-safe-bg)] transition-colors"
           >
             ESC / Close
           </button>
         </div>
 
         {/* Content Body */}
-        <div className="p-6 overflow-y-auto space-y-6 flex-1 bg-[#FFFFFF]">
+        <div className="p-6 overflow-y-auto space-y-6 flex-1 bg-[var(--bg-surface)]">
           {/* Allowed Roots */}
-          <div className="border border-[#C8C2B5] rounded-xl p-4 bg-[#F5F3EE]">
+          <div className="border border-[var(--border-hairline)] rounded-xl p-4 bg-[var(--bg-canvas)]">
             <label
               htmlFor="allowed-roots-input"
-              className="block font-mono text-xs uppercase tracking-wider font-semibold text-[#16181D] mb-1"
+              className="block font-[family-name:var(--font-mono)] text-xs uppercase tracking-wider font-semibold text-[var(--text-primary)] mb-1"
             >
               Allowed Roots (Comma separated paths)
             </label>
-            <p className="text-xs text-[#5F626A] mb-3">
+            <p className="text-xs text-[var(--text-muted)] mb-3">
               Mode B and MCP file operations are strictly jailed to these filesystem paths.
             </p>
             <input
@@ -435,13 +457,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
               type="text"
               value={rootsInput}
               onChange={handleRootsChange}
-              className="w-full bg-[#FFFFFF] border border-[#C8C2B5] rounded-lg px-3 py-2 text-sm font-mono text-[#16181D] focus:outline-none focus:border-[#1D6B52]"
+              className="w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg px-3 py-2 text-sm font-[family-name:var(--font-mono)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent-safe)]"
               placeholder="D:\projects, C:\Users\Name\projects"
             />
             {rootWarning && (
               <div
                 role="alert"
-                className="mt-3 rounded-lg border border-[#86560D] bg-[#F6ECD9] p-3 text-xs text-[#86560D]"
+                className="mt-3 rounded-lg border border-[var(--accent-warn)] bg-[var(--accent-warn-bg)] p-3 text-xs text-[var(--accent-warn)]"
               >
                 <strong>Security Advisory:</strong> {rootWarning}
               </div>
@@ -449,18 +471,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
           </div>
 
           {/* Dangerous Security Flags */}
-          <div className="border border-[#C8C2B5] rounded-xl p-4 space-y-4">
-            <h3 className="font-mono text-xs uppercase tracking-wider font-semibold text-[#16181D]">
+          <div className="border border-[var(--border-hairline)] rounded-xl p-4 space-y-4">
+            <h3 className="font-[family-name:var(--font-mono)] text-xs uppercase tracking-wider font-semibold text-[var(--text-primary)]">
               Safety Gating & Dangerous Features (Default OFF)
             </h3>
 
             {/* Computer Use */}
-            <div className="flex items-center justify-between py-2 border-b border-[#C8C2B5]/50">
+            <div className="flex items-center justify-between py-2 border-b border-[var(--border-subtle)]">
               <div>
-                <span className="text-sm font-semibold text-[#16181D]">
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
                   Mode A Computer Use Operator
                 </span>
-                <p className="text-xs text-[#5F626A]">
+                <p className="text-xs text-[var(--text-muted)]">
                   Enables OS UI automation and synthetic mouse/keyboard actions.
                 </p>
               </div>
@@ -469,17 +491,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 aria-label="Enable Computer Use"
                 checked={config.computer_use_enabled}
                 onChange={(e) => handleToggleDangerous("computer_use_enabled", e.target.checked)}
-                className="w-4 h-4 accent-[#16181D]"
+                className="w-4 h-4 accent-[var(--bg-ink)]"
               />
             </div>
 
             {/* Advanced Shell */}
-            <div className="flex items-center justify-between py-2 border-b border-[#C8C2B5]/50">
+            <div className="flex items-center justify-between py-2 border-b border-[var(--border-subtle)]">
               <div>
-                <span className="text-sm font-semibold text-[#16181D]">
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
                   Advanced Shell Execution
                 </span>
-                <p className="text-xs text-[#5F626A]">
+                <p className="text-xs text-[var(--text-muted)]">
                   Enables local command runner backend in background tasks.
                 </p>
               </div>
@@ -488,17 +510,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 aria-label="Enable Advanced Shell"
                 checked={config.advanced_shell_enabled}
                 onChange={(e) => handleToggleDangerous("advanced_shell_enabled", e.target.checked)}
-                className="w-4 h-4 accent-[#16181D]"
+                className="w-4 h-4 accent-[var(--bg-ink)]"
               />
             </div>
 
             {/* Remote Screenshots */}
-            <div className="flex items-center justify-between py-2 border-b border-[#C8C2B5]/50">
+            <div className="flex items-center justify-between py-2 border-b border-[var(--border-subtle)]">
               <div>
-                <span className="text-sm font-semibold text-[#16181D]">
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
                   Remote Telegram Screenshots
                 </span>
-                <p className="text-xs text-[#5F626A]">
+                <p className="text-xs text-[var(--text-muted)]">
                   Allows sending full desktop screen captures over Telegram bot chat.
                 </p>
               </div>
@@ -507,17 +529,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 aria-label="Allow Remote Screenshots"
                 checked={config.allow_screenshots}
                 onChange={(e) => handleToggleDangerous("allow_screenshots", e.target.checked)}
-                className="w-4 h-4 accent-[#16181D]"
+                className="w-4 h-4 accent-[var(--bg-ink)]"
               />
             </div>
 
             {/* Screen Recording */}
-            <div className="flex items-center justify-between py-2 border-b border-[#C8C2B5]/50">
+            <div className="flex items-center justify-between py-2 border-b border-[var(--border-subtle)]">
               <div>
-                <span className="text-sm font-semibold text-[#16181D]">
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
                   Screen Recording (FFmpeg)
                 </span>
-                <p className="text-xs text-[#5F626A]">
+                <p className="text-xs text-[var(--text-muted)]">
                   Captures video segments with automatic denylist protection.
                 </p>
               </div>
@@ -526,17 +548,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 aria-label="Enable Screen Recording"
                 checked={config.recording_enabled}
                 onChange={(e) => handleToggleDangerous("recording_enabled", e.target.checked)}
-                className="w-4 h-4 accent-[#16181D]"
+                className="w-4 h-4 accent-[var(--bg-ink)]"
               />
             </div>
 
             {/* Wake Word Detection */}
-            <div className="flex items-center justify-between py-2 border-b border-[#C8C2B5]/50">
+            <div className="flex items-center justify-between py-2 border-b border-[var(--border-subtle)]">
               <div>
-                <span className="text-sm font-semibold text-[#16181D]">
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
                   Wake Word Detection (ONNX)
                 </span>
-                <p className="text-xs text-[#5F626A]">
+                <p className="text-xs text-[var(--text-muted)]">
                   Optional continuous hotword listening. Disabled by default.
                 </p>
               </div>
@@ -545,17 +567,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 aria-label="Enable Wake Word"
                 checked={config.wake_word_enabled ?? false}
                 onChange={(e) => handleToggleDangerous("wake_word_enabled", e.target.checked)}
-                className="w-4 h-4 accent-[#16181D]"
+                className="w-4 h-4 accent-[var(--bg-ink)]"
               />
             </div>
 
             {/* Offline STT Fallback */}
             <div className="flex items-center justify-between py-2">
               <div>
-                <span className="text-sm font-semibold text-[#16181D]">
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
                   Offline STT Fallback (Whisper)
                 </span>
-                <p className="text-xs text-[#5F626A]">
+                <p className="text-xs text-[var(--text-muted)]">
                   Local fallback on quota/429. Requires explicit model download & checksum verification.
                 </p>
               </div>
@@ -564,17 +586,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 aria-label="Enable Offline STT"
                 checked={config.offline_stt_enabled ?? false}
                 onChange={(e) => handleToggleDangerous("offline_stt_enabled", e.target.checked)}
-                className="w-4 h-4 accent-[#16181D]"
+                className="w-4 h-4 accent-[var(--bg-ink)]"
               />
             </div>
 
             {/* Gemini CLI Execution Runner */}
-            <div className="flex items-center justify-between py-2 border-t border-[#C8C2B5]/50">
+            <div className="flex items-center justify-between py-2 border-t border-[var(--border-subtle)]">
               <div>
-                <span className="text-sm font-semibold text-[#16181D]">
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
                   Gemini CLI Execution Runner
                 </span>
-                <p className="text-xs text-[#5F626A]">
+                <p className="text-xs text-[var(--text-muted)]">
                   Allows mission mode to execute via headless Gemini CLI instead of Antigravity CLI. Disabled by default.
                 </p>
               </div>
@@ -583,22 +605,22 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 aria-label="Enable Gemini CLI"
                 checked={config.gemini_cli_enabled ?? false}
                 onChange={(e) => handleToggleDangerous("gemini_cli_enabled", e.target.checked)}
-                className="w-4 h-4 accent-[#16181D]"
+                className="w-4 h-4 accent-[var(--bg-ink)]"
               />
             </div>
           </div>
 
           {/* Mission Settings */}
-          <div className="border border-[#C8C2B5] rounded-xl p-4 bg-[#F5F3EE] space-y-3">
-            <h3 className="font-mono text-xs uppercase tracking-wider font-semibold text-[#16181D]">
+          <div className="border border-[var(--border-hairline)] rounded-xl p-4 bg-[var(--bg-canvas)] space-y-3">
+            <h3 className="font-[family-name:var(--font-mono)] text-xs uppercase tracking-wider font-semibold text-[var(--text-primary)]">
               Mission Settings
             </h3>
             <div className="flex items-center justify-between py-1">
               <div>
-                <span className="text-sm font-semibold text-[#16181D]">
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
                   Auto-rollback on failure
                 </span>
-                <p className="text-xs text-[#5F626A]">
+                <p className="text-xs text-[var(--text-muted)]">
                   Automatically roll back the git worktree to the pre-step checkpoint snapshot if a mission step fails. Defaults to true.
                 </p>
               </div>
@@ -612,21 +634,21 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                     auto_rollback_on_failure: e.target.checked,
                   }))
                 }
-                className="w-4 h-4 accent-[#16181D]"
+                className="w-4 h-4 accent-[var(--bg-ink)]"
               />
             </div>
           </div>
 
           {/* Voice Live Settings */}
-          <div className="border border-[#C8C2B5] rounded-xl p-4 bg-[#F5F3EE] space-y-3">
-            <h3 className="font-mono text-xs uppercase tracking-wider font-semibold text-[#16181D]">
+          <div className="border border-[var(--border-hairline)] rounded-xl p-4 bg-[var(--bg-canvas)] space-y-3">
+            <h3 className="font-[family-name:var(--font-mono)] text-xs uppercase tracking-wider font-semibold text-[var(--text-primary)]">
               Voice Live Configuration
             </h3>
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label
                   htmlFor="voice-model-select"
-                  className="block font-mono text-[10px] uppercase text-[#5F626A] mb-1"
+                  className="block font-[family-name:var(--font-mono)] text-[10px] uppercase text-[var(--text-muted)] mb-1"
                 >
                   Live Model
                 </label>
@@ -634,7 +656,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   id="voice-model-select"
                   value={config.voice_model}
                   onChange={(e) => setConfig((p) => ({ ...p, voice_model: e.target.value }))}
-                  className="w-full bg-[#FFFFFF] border border-[#C8C2B5] rounded-lg px-2 py-1.5 text-xs font-mono"
+                  className="w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg px-2 py-1.5 text-xs font-[family-name:var(--font-mono)]"
                 >
                   <option value="gemini-3.8-live">gemini-3.8-live (Standard)</option>
                   <option value="gemini-3.8-flash">gemini-3.8-flash</option>
@@ -644,7 +666,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
               <div>
                 <label
                   htmlFor="voice-session-limit"
-                  className="block font-mono text-[10px] uppercase text-[#5F626A] mb-1"
+                  className="block font-[family-name:var(--font-mono)] text-[10px] uppercase text-[var(--text-muted)] mb-1"
                 >
                   Session Cap (Minutes)
                 </label>
@@ -660,26 +682,26 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                       voice_session_limit_minutes: parseInt(e.target.value) || 10,
                     }))
                   }
-                  className="w-full bg-[#FFFFFF] border border-[#C8C2B5] rounded-lg px-2 py-1.5 text-xs font-mono"
+                  className="w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg px-2 py-1.5 text-xs font-[family-name:var(--font-mono)]"
                 />
               </div>
             </div>
           </div>
 
           {/* Model Provider Chain & Fallback Order */}
-          <div className="border border-[#C8C2B5] rounded-xl p-4 space-y-4 bg-[#FFFFFF]">
+          <div className="border border-[var(--border-hairline)] rounded-xl p-4 space-y-4 bg-[var(--bg-surface)]">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div>
-                <h3 className="font-mono text-xs uppercase tracking-wider font-semibold text-[#16181D]">
+                <h3 className="font-[family-name:var(--font-mono)] text-xs uppercase tracking-wider font-semibold text-[var(--text-primary)]">
                   Any-Model Provider Chain & Fallback Order
                 </h3>
-                <p className="text-xs text-[#5F626A] mt-0.5">
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
                   Failover occurs top-to-bottom. Non-vision models receive text observations.
                 </p>
               </div>
               <span
                 data-testid="last-served-backend-label"
-                className="inline-flex items-center gap-2 rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-3.5 py-1 font-mono text-[11px] uppercase tracking-wider text-[#1D6B52]"
+                className="inline-flex items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-1 font-[family-name:var(--font-mono)] text-[11px] uppercase tracking-wider text-[var(--accent-safe)]"
               >
                 Current Backend: {lastServed || "gemini-primary/gemini-3.8-flash"}
               </span>
@@ -690,7 +712,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
               <div>
                 <label
                   htmlFor="primary-model-input"
-                  className="block font-mono text-[10px] uppercase text-[#5F626A] mb-1"
+                  className="block font-[family-name:var(--font-mono)] text-[10px] uppercase text-[var(--text-muted)] mb-1"
                 >
                   Primary Model
                 </label>
@@ -700,13 +722,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   value={config.primary_model ?? "gemini-3.8-flash"}
                   onChange={(e) => setConfig((p) => ({ ...p, primary_model: e.target.value }))}
                   placeholder="gemini-3.8-flash"
-                  className="w-full bg-[#FFFFFF] border border-[#C8C2B5] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                  className="w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg px-2.5 py-1.5 text-xs font-[family-name:var(--font-mono)]"
                 />
               </div>
               <div>
                 <label
                   htmlFor="fallback-model-input"
-                  className="block font-mono text-[10px] uppercase text-[#5F626A] mb-1"
+                  className="block font-[family-name:var(--font-mono)] text-[10px] uppercase text-[var(--text-muted)] mb-1"
                 >
                   Fallback Model
                 </label>
@@ -716,7 +738,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   value={config.fallback_model ?? "gemini-3.5-flash-lite"}
                   onChange={(e) => setConfig((p) => ({ ...p, fallback_model: e.target.value }))}
                   placeholder="gemini-3.5-flash-lite"
-                  className="w-full bg-[#FFFFFF] border border-[#C8C2B5] rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                  className="w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg px-2.5 py-1.5 text-xs font-[family-name:var(--font-mono)]"
                 />
               </div>
             </div>
@@ -728,42 +750,42 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 return (
                   <div
                     key={key}
-                    className="flex items-center justify-between p-3 border border-[#C8C2B5] rounded-lg bg-[#F5F3EE] text-xs font-mono"
+                    className="flex items-center justify-between p-3 border border-[var(--border-hairline)] rounded-lg bg-[var(--bg-canvas)] text-xs font-[family-name:var(--font-mono)]"
                   >
                     <div className="flex items-center gap-3">
-                      <span className="font-bold text-[#16181D] w-5 text-center">
+                      <span className="font-bold text-[var(--text-primary)] w-5 text-center">
                         {idx + 1}.
                       </span>
                       <div>
-                        <div className="font-semibold text-[#16181D]">
+                        <div className="font-semibold text-[var(--text-primary)]">
                           {p.provider_id}{" "}
-                          <span className="font-normal text-[#5F626A]">({p.model_name})</span>
+                          <span className="font-normal text-[var(--text-muted)]">({p.model_name})</span>
                         </div>
                         {p.base_url && (
-                          <div className="text-[10px] text-[#5F626A]">{p.base_url}</div>
+                          <div className="text-[10px] text-[var(--text-muted)]">{p.base_url}</div>
                         )}
                       </div>
                       <div className="flex gap-1 ml-2">
                         {p.supports_vision ? (
-                          <span className="px-1.5 py-0.5 rounded border border-[#C8C2B5] bg-[#FFFFFF] text-[9px] text-[#1D6B52]">
+                          <span className="px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[9px] text-[var(--accent-safe)]">
                             VISION
                           </span>
                         ) : (
-                          <span className="px-1.5 py-0.5 rounded border border-[#C8C2B5] bg-[#FFFFFF] text-[9px] text-[#5F626A]">
+                          <span className="px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[9px] text-[var(--text-muted)]">
                             TEXT-ONLY
                           </span>
                         )}
                         {p.supports_audio && (
-                          <span className="px-1.5 py-0.5 rounded border border-[#C8C2B5] bg-[#FFFFFF] text-[9px] text-[#1D6B52]">
+                          <span className="px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[9px] text-[var(--accent-safe)]">
                             AUDIO
                           </span>
                         )}
                         {p.is_healthy ? (
-                          <span className="px-1.5 py-0.5 rounded border border-[#1D6B52] bg-[#E3EFE8] text-[9px] text-[#1D6B52]">
+                          <span className="px-1.5 py-0.5 rounded border border-[var(--accent-safe)] bg-[var(--accent-safe-bg)] text-[9px] text-[var(--accent-safe)]">
                             HEALTHY
                           </span>
                         ) : (
-                          <span className="px-1.5 py-0.5 rounded border border-[#86560D] bg-[#F6ECD9] text-[9px] text-[#86560D]">
+                          <span className="px-1.5 py-0.5 rounded border border-[var(--accent-warn)] bg-[var(--accent-warn-bg)] text-[9px] text-[var(--accent-warn)]">
                             COOLDOWN
                           </span>
                         )}
@@ -772,14 +794,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
 
                     <div className="flex items-center gap-2">
                       {testResults[key] && (
-                        <span className="text-[10px] text-[#1D6B52] font-semibold">
+                        <span className="text-[10px] text-[var(--accent-safe)] font-semibold">
                           {testResults[key]}
                         </span>
                       )}
                       <button
                         onClick={() => handleTestProvider(p.provider_id, p.model_name)}
                         disabled={testingId === key}
-                        className="rounded border border-[#C8C2B5] bg-[#FFFFFF] px-2 py-1 text-[10px] hover:bg-stone-50"
+                        className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 text-[10px] hover:bg-stone-50"
                       >
                         {testingId === key ? "Testing..." : "Test"}
                       </button>
@@ -787,7 +809,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                         onClick={() => moveProvider(idx, "up")}
                         disabled={idx === 0}
                         aria-label={`Move ${p.provider_id} up`}
-                        className="rounded border border-[#C8C2B5] bg-[#FFFFFF] px-2 py-1 text-[10px] disabled:opacity-30 hover:bg-stone-50"
+                        className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 text-[10px] disabled:opacity-30 hover:bg-stone-50"
                       >
                         ↑
                       </button>
@@ -795,7 +817,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                         onClick={() => moveProvider(idx, "down")}
                         disabled={idx === providers.length - 1}
                         aria-label={`Move ${p.provider_id} down`}
-                        className="rounded border border-[#C8C2B5] bg-[#FFFFFF] px-2 py-1 text-[10px] disabled:opacity-30 hover:bg-stone-50"
+                        className="rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-1 text-[10px] disabled:opacity-30 hover:bg-stone-50"
                       >
                         ↓
                       </button>
@@ -803,7 +825,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                         <button
                           onClick={() => handleRemoveProvider(p.provider_id, p.model_name)}
                           aria-label={`Remove ${p.provider_id}`}
-                          className="rounded border border-[#B53A26] bg-[#F8E9E4] text-[#B53A26] px-2 py-1 text-[10px] hover:bg-red-100"
+                          className="rounded border border-[var(--accent-risk)] bg-[var(--accent-risk-bg)] text-[var(--accent-risk)] px-2 py-1 text-[10px] hover:bg-red-100"
                         >
                           Remove
                         </button>
@@ -815,8 +837,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
             </div>
 
             {/* Add Custom Provider Form */}
-            <div className="border border-[#C8C2B5] rounded-lg p-3 bg-[#F5F3EE] space-y-3">
-              <h4 className="font-mono text-[11px] uppercase tracking-wider font-semibold text-[#16181D]">
+            <div className="border border-[var(--border-hairline)] rounded-lg p-3 bg-[var(--bg-canvas)] space-y-3">
+              <h4 className="font-[family-name:var(--font-mono)] text-[11px] uppercase tracking-wider font-semibold text-[var(--text-primary)]">
                 Add Custom Provider (OpenAI Compatible)
               </h4>
               <div className="grid grid-cols-2 gap-2 text-xs">
@@ -825,38 +847,38 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   placeholder="Provider ID (e.g. ollama-local)"
                   value={newProvId}
                   onChange={(e) => setNewProvId(e.target.value)}
-                  className="bg-[#FFFFFF] border border-[#C8C2B5] rounded px-2.5 py-1.5 font-mono text-xs"
+                  className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded px-2.5 py-1.5 font-[family-name:var(--font-mono)] text-xs"
                 />
                 <input
                   type="text"
                   placeholder="Model Name (e.g. llama3, mistral)"
                   value={newModel}
                   onChange={(e) => setNewModel(e.target.value)}
-                  className="bg-[#FFFFFF] border border-[#C8C2B5] rounded px-2.5 py-1.5 font-mono text-xs"
+                  className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded px-2.5 py-1.5 font-[family-name:var(--font-mono)] text-xs"
                 />
                 <input
                   type="text"
                   placeholder="Base URL (e.g. http://localhost:11434/v1)"
                   value={newBaseUrl}
                   onChange={(e) => setNewBaseUrl(e.target.value)}
-                  className="bg-[#FFFFFF] border border-[#C8C2B5] rounded px-2.5 py-1.5 font-mono text-xs"
+                  className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded px-2.5 py-1.5 font-[family-name:var(--font-mono)] text-xs"
                 />
                 <input
                   type="password"
                   placeholder="API Key (saved to Windows keyring)"
                   value={newApiKey}
                   onChange={(e) => setNewApiKey(e.target.value)}
-                  className="bg-[#FFFFFF] border border-[#C8C2B5] rounded px-2.5 py-1.5 font-mono text-xs"
+                  className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded px-2.5 py-1.5 font-[family-name:var(--font-mono)] text-xs"
                 />
               </div>
               <div className="flex items-center justify-between pt-1">
-                <div className="flex items-center gap-4 text-xs font-mono">
+                <div className="flex items-center gap-4 text-xs font-[family-name:var(--font-mono)]">
                   <label className="flex items-center gap-1.5">
                     <input
                       type="checkbox"
                       checked={newVision}
                       onChange={(e) => setNewVision(e.target.checked)}
-                      className="accent-[#16181D]"
+                      className="accent-[var(--bg-ink)]"
                     />
                     Supports Vision
                   </label>
@@ -865,7 +887,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                       type="checkbox"
                       checked={newAudio}
                       onChange={(e) => setNewAudio(e.target.checked)}
-                      className="accent-[#16181D]"
+                      className="accent-[var(--bg-ink)]"
                     />
                     Supports Audio
                   </label>
@@ -873,7 +895,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 <button
                   type="button"
                   onClick={handleAddCustomProvider}
-                  className="rounded-full bg-[#16181D] text-[#F5F3EE] px-4 py-1.5 text-xs font-medium hover:bg-black transition-colors"
+                  className="rounded-full bg-[var(--bg-ink)] text-[var(--text-on-ink)] px-4 py-1.5 text-xs font-medium hover:bg-black transition-colors"
                 >
                   Add to Chain
                 </button>
@@ -882,18 +904,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
           </div>
 
           {/* Advanced: Orb Window, Debug Screenshot, Orb Preview & Test Voice (A2, A3, A6) */}
-          <div className="space-y-4 pt-2 border-t border-[#C8C2B5]">
-            <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#5F626A]">
+          <div className="space-y-4 pt-2 border-t border-[var(--border-hairline)]">
+            <h3 className="font-[family-name:var(--font-mono)] text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Advanced — Orb &amp; Voice Diagnostics
             </h3>
 
             {/* A2: Debug Screenshot Toggle */}
-            <div className="flex items-center justify-between py-2 border-b border-[#C8C2B5]/50">
+            <div className="flex items-center justify-between py-2 border-b border-[var(--border-subtle)]">
               <div>
-                <span className="text-sm font-semibold text-[#16181D]">
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
                   Allow screenshots of Ruby (debug)
                 </span>
-                <p className="text-xs text-[#5F626A]">
+                <p className="text-xs text-[var(--text-muted)]">
                   Clears WDA_EXCLUDEFROMCAPTURE on the orb window live so you can screenshot it. Default OFF.
                 </p>
               </div>
@@ -911,15 +933,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                     setErrorMessage(`Failed to toggle orb screenshot affinity: ${err}`);
                   }
                 }}
-                className="w-4 h-4 accent-[#16181D]"
+                className="w-4 h-4 accent-[var(--bg-ink)]"
               />
             </div>
 
             {/* A3: Orb Size S / M / L */}
-            <div className="flex items-center justify-between py-2 border-b border-[#C8C2B5]/50">
+            <div className="flex items-center justify-between py-2 border-b border-[var(--border-subtle)]">
               <div>
-                <span className="text-sm font-semibold text-[#16181D]">Orb Size</span>
-                <p className="text-xs text-[#5F626A]">
+                <span className="text-sm font-semibold text-[var(--text-primary)]">Orb Size</span>
+                <p className="text-xs text-[var(--text-muted)]">
                   Logical diameter (DPI-scaled): S = 56px, M = 72px (default), L = 104px.
                 </p>
               </div>
@@ -939,10 +961,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                           setErrorMessage(`Failed to resize orb: ${err}`);
                         }
                       }}
-                      className={`rounded-full px-3 py-1 text-xs font-mono border ${
+                      className={`rounded-full px-3 py-1 text-xs font-[family-name:var(--font-mono)] border ${
                         active
-                          ? "bg-[#16181D] text-[#F5F3EE] border-[#16181D]"
-                          : "bg-[#FFFFFF] text-[#16181D] border-[#C8C2B5]"
+                          ? "bg-[var(--bg-ink)] text-[var(--text-on-ink)] border-[var(--bg-ink)]"
+                          : "bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-hairline)]"
                       }`}
                     >
                       {label}
@@ -953,18 +975,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
             </div>
 
             {/* A6: Orb Preview (force state/emotion for 5s, no AI call) */}
-            <div className="space-y-2 py-2 border-b border-[#C8C2B5]/50">
+            <div className="space-y-2 py-2 border-b border-[var(--border-subtle)]">
               <div className="flex items-center justify-between">
                 <div>
-                  <span className="text-sm font-semibold text-[#16181D]">
+                  <span className="text-sm font-semibold text-[var(--text-primary)]">
                     Orb Preview (5s live override, no AI call)
                   </span>
-                  <p className="text-xs text-[#5F626A]">
+                  <p className="text-xs text-[var(--text-muted)]">
                     Force each operational state or emotion on the floating orb for 5 seconds.
                   </p>
                 </div>
                 {orbPreviewActive && (
-                  <span className="font-mono text-[11px] uppercase px-2.5 py-0.5 rounded-full border border-[#C8C2B5] bg-[#E3EFE8] text-[#1D6B52]">
+                  <span className="font-[family-name:var(--font-mono)] text-[11px] uppercase px-2.5 py-0.5 rounded-full border border-[var(--border-hairline)] bg-[var(--accent-safe-bg)] text-[var(--accent-safe)]">
                     Previewing: {orbPreviewActive}
                   </span>
                 )}
@@ -985,7 +1007,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                           setOrbPreviewActive(null);
                         }
                       }}
-                      className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-mono text-[#16181D] hover:bg-[#F5F3EE]"
+                      className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-[family-name:var(--font-mono)] text-[var(--text-primary)] hover:bg-[var(--bg-canvas)]"
                     >
                       {op}
                     </button>
@@ -1008,7 +1030,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                           setOrbPreviewActive(null);
                         }
                       }}
-                      className="rounded-full border border-[#C8C2B5] bg-[#F5F3EE] px-2.5 py-1 text-[11px] font-mono text-[#5F626A] hover:text-[#16181D]"
+                      className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11px] font-[family-name:var(--font-mono)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     >
                       {emo}
                     </button>
@@ -1026,7 +1048,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                       setOrbPreviewActive(null);
                     }
                   }}
-                  className="rounded-full border border-[#1D6B52] bg-[#E3EFE8] px-3 py-1 text-[11px] font-mono font-semibold text-[#1D6B52]"
+                  className="rounded-full border border-[var(--accent-safe)] bg-[var(--accent-safe-bg)] px-3 py-1 text-[11px] font-[family-name:var(--font-mono)] font-semibold text-[var(--accent-safe)]"
                 >
                   Test Speaking Animation (No Audio)
                 </button>
@@ -1037,8 +1059,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
             <div className="space-y-2 py-2">
               <div className="flex items-center justify-between">
                 <div>
-                  <span className="text-sm font-semibold text-[#16181D]">Test Voice (Real TTS Path)</span>
-                  <p className="text-xs text-[#5F626A]">
+                  <span className="text-sm font-semibold text-[var(--text-primary)]">Test Voice (Real TTS Path)</span>
+                  <p className="text-xs text-[var(--text-muted)]">
                     Default chain: Edge-TTS → Gemini-TTS → Windows Speech. Logs every stage and any error.
                   </p>
                 </div>
@@ -1060,20 +1082,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                       setVoiceTesting(false);
                     }
                   }}
-                  className="rounded-full bg-[#16181D] text-[#F5F3EE] px-4 py-1.5 text-xs font-mono disabled:opacity-50"
+                  className="rounded-full bg-[var(--bg-ink)] text-[var(--text-on-ink)] px-4 py-1.5 text-xs font-[family-name:var(--font-mono)] disabled:opacity-50"
                 >
                   {voiceTesting ? "Testing..." : "Test voice"}
                 </button>
               </div>
               {voiceTestLog.length > 0 && (
-                <div className="rounded-lg border border-[#C8C2B5] bg-[#F5F3EE] p-2.5 font-mono text-[11px] text-[#16181D] space-y-0.5">
+                <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5 font-[family-name:var(--font-mono)] text-[11px] text-[var(--text-primary)] space-y-0.5">
                   {voiceTestLog.map((line, i) => (
                     <div key={i}>• {line}</div>
                   ))}
                 </div>
               )}
               {voiceTestError && (
-                <div className="rounded-lg border border-[#B53A26] bg-[#F8E9E4] p-2.5 font-mono text-[11px] text-[#B53A26]">
+                <div className="rounded-lg border border-[var(--accent-risk)] bg-[var(--accent-risk-bg)] p-2.5 font-[family-name:var(--font-mono)] text-[11px] text-[var(--accent-risk)]">
                   TTS Error: {voiceTestError}
                 </div>
               )}
@@ -1081,16 +1103,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
           </div>
 
           {/* Alarms & Morning Briefing (Parts 1 & 2) */}
-          <div className="space-y-4 pt-2 border-t border-[#C8C2B5]">
-            <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#5F626A]">
+          <div className="space-y-4 pt-2 border-t border-[var(--border-hairline)]">
+            <h3 className="font-[family-name:var(--font-mono)] text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Alarms &amp; Morning Briefing
             </h3>
 
             {/* Test Alarm in 10s & Wake Timer */}
-            <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-[#C8C2B5]/50">
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-[var(--border-subtle)]">
               <div>
-                <span className="text-sm font-semibold text-[#16181D]">Alarms &amp; Power Disclosure</span>
-                <p className="text-xs text-[#5F626A]">
+                <span className="text-sm font-semibold text-[var(--text-primary)]">Alarms &amp; Power Disclosure</span>
+                <p className="text-xs text-[var(--text-muted)]">
                   Alarms will NOT fire while the laptop is asleep or shut down unless a Windows wake timer is configured.
                 </p>
               </div>
@@ -1104,18 +1126,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                     setErrorMessage(String(err));
                   }
                 }}
-                className="rounded-full bg-[#16181D] text-[#F5F3EE] px-4 py-1.5 text-xs font-mono"
+                className="rounded-full bg-[var(--bg-ink)] text-[var(--text-on-ink)] px-4 py-1.5 text-xs font-[family-name:var(--font-mono)]"
               >
                 Test alarm in 10 seconds
               </button>
             </div>
 
-            <div className="flex items-center justify-between py-2 border-b border-[#C8C2B5]/50">
+            <div className="flex items-center justify-between py-2 border-b border-[var(--border-subtle)]">
               <div>
-                <span className="text-sm font-semibold text-[#16181D]">
+                <span className="text-sm font-semibold text-[var(--text-primary)]">
                   Windows Task Scheduler Wake Timer (Optional)
                 </span>
-                <p className="text-xs text-[#5F626A]">
+                <p className="text-xs text-[var(--text-muted)]">
                   OFF by default. Attempts to register a Windows scheduled wake task for your morning briefing time.
                 </p>
               </div>
@@ -1136,23 +1158,23 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                     setErrorMessage(String(err));
                   }
                 }}
-                className="w-4 h-4 accent-[#16181D]"
+                className="w-4 h-4 accent-[var(--bg-ink)]"
               />
             </div>
 
             {/* Morning Briefing Schedule & Preferences */}
-            <div className="space-y-2 py-2 border-b border-[#C8C2B5]/50">
+            <div className="space-y-2 py-2 border-b border-[var(--border-subtle)]">
               <div className="flex flex-wrap gap-3 items-center">
-                <label className="text-xs font-mono">
+                <label className="text-xs font-[family-name:var(--font-mono)]">
                   Time:{" "}
                   <input
                     type="time"
                     value={briefingPrefs.schedule_hhmm}
                     onChange={(e) => setBriefingPrefs((p) => ({ ...p, schedule_hhmm: e.target.value }))}
-                    className="border border-[#C8C2B5] rounded px-2 py-0.5 bg-[#F5F3EE]"
+                    className="border border-[var(--border-hairline)] rounded px-2 py-0.5 bg-[var(--bg-canvas)]"
                   />
                 </label>
-                <label className="text-xs font-mono">
+                <label className="text-xs font-[family-name:var(--font-mono)]">
                   Window (h):{" "}
                   <input
                     type="number"
@@ -1162,10 +1184,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                     onChange={(e) =>
                       setBriefingPrefs((p) => ({ ...p, window_hours: Number(e.target.value) || 24 }))
                     }
-                    className="border border-[#C8C2B5] rounded px-2 py-0.5 w-16 bg-[#F5F3EE]"
+                    className="border border-[var(--border-hairline)] rounded px-2 py-0.5 w-16 bg-[var(--bg-canvas)]"
                   />
                 </label>
-                <label className="text-xs font-mono">
+                <label className="text-xs font-[family-name:var(--font-mono)]">
                   Language:{" "}
                   <select
                     value={briefingPrefs.language}
@@ -1175,13 +1197,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                         language: e.target.value as "English" | "Hinglish",
                       }))
                     }
-                    className="border border-[#C8C2B5] rounded px-2 py-0.5 bg-[#FFFFFF]"
+                    className="border border-[var(--border-hairline)] rounded px-2 py-0.5 bg-[var(--bg-surface)]"
                   >
                     <option value="English">English</option>
                     <option value="Hinglish">Hinglish</option>
                   </select>
                 </label>
-                <label className="text-xs font-mono flex items-center gap-1">
+                <label className="text-xs font-[family-name:var(--font-mono)] flex items-center gap-1">
                   <input
                     type="checkbox"
                     checked={briefingPrefs.weekdays_only}
@@ -1191,7 +1213,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   />
                   Weekdays only
                 </label>
-                <label className="text-xs font-mono flex items-center gap-1">
+                <label className="text-xs font-[family-name:var(--font-mono)] flex items-center gap-1">
                   <input
                     type="checkbox"
                     checked={briefingPrefs.telegram_push_enabled}
@@ -1209,7 +1231,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                     await invoke("save_briefing_preferences", { prefs: briefingPrefs });
                     setStatusMessage("Morning briefing preferences saved.");
                   }}
-                  className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-3 py-1 text-xs font-mono"
+                  className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1 text-xs font-[family-name:var(--font-mono)]"
                 >
                   Save Briefing Schedule
                 </button>
@@ -1223,14 +1245,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                       setErrorMessage(String(err));
                     }
                   }}
-                  className="rounded-full bg-[#16181D] text-[#F5F3EE] px-3 py-1 text-xs font-mono"
+                  className="rounded-full bg-[var(--bg-ink)] text-[var(--text-on-ink)] px-3 py-1 text-xs font-[family-name:var(--font-mono)]"
                 >
                   Run briefing now
                 </button>
                 <button
                   type="button"
                   onClick={() => invoke("test_briefing_notification")}
-                  className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-3 py-1 text-xs font-mono"
+                  className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1 text-xs font-[family-name:var(--font-mono)]"
                 >
                   Test notification
                 </button>
@@ -1238,16 +1260,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
             </div>
 
             {/* Connected Accounts (Google OAuth + Generic IMAP) */}
-            <div className="space-y-2 py-2 border-b border-[#C8C2B5]/50">
-              <span className="text-sm font-semibold text-[#16181D]">
+            <div className="space-y-2 py-2 border-b border-[var(--border-subtle)]">
+              <span className="text-sm font-semibold text-[var(--text-primary)]">
                 Connected Mailboxes &amp; Calendars ({briefingAccounts.length})
               </span>
-              <p className="text-xs text-[#5F626A]">
+              <p className="text-xs text-[var(--text-muted)]">
                 Read-only scopes (gmail.readonly, calendar.readonly, tasks.readonly). Tokens stay in Windows Credential Manager.
                 Note: if your Google Cloud OAuth app is left in &ldquo;Testing&rdquo; status, refresh tokens expire after ~7 days — publish your personal OAuth app to &ldquo;In production&rdquo; so tokens persist.
               </p>
               {briefingAccounts.map((acc) => (
-                <div key={acc.id} className="flex justify-between items-center text-xs font-mono bg-[#F5F3EE] px-3 py-1.5 rounded border border-[#C8C2B5]">
+                <div key={acc.id} className="flex justify-between items-center text-xs font-[family-name:var(--font-mono)] bg-[var(--bg-canvas)] px-3 py-1.5 rounded border border-[var(--border-hairline)]">
                   <span>
                     {acc.label} ({acc.email}) [{acc.kind}] {acc.needs_reconnect ? "— Re-connect Gmail!" : ""}
                   </span>
@@ -1257,17 +1279,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                       const updated = await invoke<any>("disconnect_briefing_account", { accountId: acc.id });
                       setBriefingAccounts(updated);
                     }}
-                    className="text-[#B53A26] underline"
+                    className="text-[var(--accent-risk)] underline"
                   >
                     Disconnect
                   </button>
                 </div>
               ))}
               <div className="grid grid-cols-2 gap-2 pt-1">
-                <input value={googleLabel} onChange={(e) => setGoogleLabel(e.target.value)} placeholder="Account label (e.g. Gmail personal)" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs" />
-                <input value={googleEmail} onChange={(e) => setGoogleEmail(e.target.value)} placeholder="Email address" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs" />
-                <input value={googleClientId} onChange={(e) => setGoogleClientId(e.target.value)} placeholder="Google OAuth Client ID" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs font-mono" />
-                <input type="password" value={googleClientSecret} onChange={(e) => setGoogleClientSecret(e.target.value)} placeholder="Client Secret (if required)" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs font-mono" />
+                <input value={googleLabel} onChange={(e) => setGoogleLabel(e.target.value)} placeholder="Account label (e.g. Gmail personal)" className="border border-[var(--border-hairline)] rounded px-2 py-1 text-xs" />
+                <input value={googleEmail} onChange={(e) => setGoogleEmail(e.target.value)} placeholder="Email address" className="border border-[var(--border-hairline)] rounded px-2 py-1 text-xs" />
+                <input value={googleClientId} onChange={(e) => setGoogleClientId(e.target.value)} placeholder="Google OAuth Client ID" className="border border-[var(--border-hairline)] rounded px-2 py-1 text-xs font-[family-name:var(--font-mono)]" />
+                <input type="password" value={googleClientSecret} onChange={(e) => setGoogleClientSecret(e.target.value)} placeholder="Client Secret (if required)" className="border border-[var(--border-hairline)] rounded px-2 py-1 text-xs font-[family-name:var(--font-mono)]" />
               </div>
               <button
                 type="button"
@@ -1285,17 +1307,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                     setErrorMessage(`Google OAuth failed: ${err}`);
                   }
                 }}
-                className="rounded-full border border-[#16181D] bg-[#FFFFFF] px-3 py-1 text-xs font-mono"
+                className="rounded-full border border-[var(--bg-ink)] bg-[var(--bg-surface)] px-3 py-1 text-xs font-[family-name:var(--font-mono)]"
               >
                 Connect Google (Browser PKCE)
               </button>
 
               <div className="grid grid-cols-3 gap-2 pt-2">
-                <input value={imapLabel} onChange={(e) => setImapLabel(e.target.value)} placeholder="IMAP label (College)" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs" />
-                <input value={imapEmail} onChange={(e) => setImapEmail(e.target.value)} placeholder="IMAP user/email" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs" />
-                <input value={imapHost} onChange={(e) => setImapHost(e.target.value)} placeholder="IMAP host" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs font-mono" />
-                <input type="number" value={imapPort} onChange={(e) => setImapPort(Number(e.target.value) || 993)} placeholder="993" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs font-mono" />
-                <input type="password" value={imapPass} onChange={(e) => setImapPass(e.target.value)} placeholder="App password" className="border border-[#C8C2B5] rounded px-2 py-1 text-xs font-mono" />
+                <input value={imapLabel} onChange={(e) => setImapLabel(e.target.value)} placeholder="IMAP label (College)" className="border border-[var(--border-hairline)] rounded px-2 py-1 text-xs" />
+                <input value={imapEmail} onChange={(e) => setImapEmail(e.target.value)} placeholder="IMAP user/email" className="border border-[var(--border-hairline)] rounded px-2 py-1 text-xs" />
+                <input value={imapHost} onChange={(e) => setImapHost(e.target.value)} placeholder="IMAP host" className="border border-[var(--border-hairline)] rounded px-2 py-1 text-xs font-[family-name:var(--font-mono)]" />
+                <input type="number" value={imapPort} onChange={(e) => setImapPort(Number(e.target.value) || 993)} placeholder="993" className="border border-[var(--border-hairline)] rounded px-2 py-1 text-xs font-[family-name:var(--font-mono)]" />
+                <input type="password" value={imapPass} onChange={(e) => setImapPass(e.target.value)} placeholder="App password" className="border border-[var(--border-hairline)] rounded px-2 py-1 text-xs font-[family-name:var(--font-mono)]" />
                 <button
                   type="button"
                   onClick={async () => {
@@ -1314,7 +1336,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                       setErrorMessage(String(err));
                     }
                   }}
-                  className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-3 py-1 text-xs font-mono"
+                  className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1 text-xs font-[family-name:var(--font-mono)]"
                 >
                   Add IMAP
                 </button>
@@ -1323,11 +1345,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
 
             {/* Learned Rules & Privacy Disclosure */}
             <div className="space-y-1.5">
-              <span className="text-xs font-mono font-semibold text-[#5F626A]">
+              <span className="text-xs font-[family-name:var(--font-mono)] font-semibold text-[var(--text-muted)]">
                 Learned Importance Rules ({briefingRules.length})
               </span>
               {briefingRules.map((r) => (
-                <div key={r.id} className="flex justify-between text-xs font-mono bg-[#F5F3EE] px-2 py-1 rounded">
+                <div key={r.id} className="flex justify-between text-xs font-[family-name:var(--font-mono)] bg-[var(--bg-canvas)] px-2 py-1 rounded">
                   <span>&ldquo;{r.pattern}&rdquo; → {r.target_importance}</span>
                   <button
                     type="button"
@@ -1335,24 +1357,24 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                       await invoke("delete_briefing_rule_cmd", { id: r.id });
                       setBriefingRules((prev) => prev.filter((x) => x.id !== r.id));
                     }}
-                    className="text-[#B53A26]"
+                    className="text-[var(--accent-risk)]"
                   >
                     Delete
                   </button>
                 </div>
               ))}
-              <p className="text-[11px] text-[#5F626A] bg-[#F5F3EE] p-2 rounded border border-[#C8C2B5]">
+              <p className="text-[11px] text-[var(--text-muted)] bg-[var(--bg-canvas)] p-2 rounded border border-[var(--border-hairline)]">
                 <strong>Privacy Disclosure:</strong> Only email sender, subject, and HTML-stripped body (truncated to 1500 chars) are sent to your active provider chain ({lastServed || "configured provider"}) for read-only classification. OTP codes and email bodies are never logged.
               </p>
             </div>
           </div>
 
           {/* Jarvis: Proactive Watchers (2.1) */}
-          <section className="space-y-3 border-t border-[#C8C2B5] pt-4">
-            <h3 className="font-mono text-xs uppercase tracking-widest text-[#16181D] font-semibold">
+          <section className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
+            <h3 className="font-[family-name:var(--font-mono)] text-xs uppercase tracking-widest text-[var(--text-primary)] font-semibold">
               Proactive Watchers (Heartbeat)
             </h3>
-            <p className="text-xs text-[#5F626A]">
+            <p className="text-xs text-[var(--text-muted)]">
               Runs cheap local checks on the shared scheduler and notifies only when state changes.
               Quiet hours ({watcherCfg.quiet_start}–{watcherCfg.quiet_end}) suppress all watcher alerts except alarms.
             </p>
@@ -1390,18 +1412,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   setErrorMessage(String(err));
                 }
               }}
-              className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-4 py-1.5 text-xs font-mono hover:bg-stone-50"
+              className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-1.5 text-xs font-[family-name:var(--font-mono)] hover:bg-stone-50"
             >
               Save Watcher Settings
             </button>
           </section>
 
           {/* Jarvis: Routines (2.2) */}
-          <section className="space-y-3 border-t border-[#C8C2B5] pt-4">
-            <h3 className="font-mono text-xs uppercase tracking-widest text-[#16181D] font-semibold">
+          <section className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
+            <h3 className="font-[family-name:var(--font-mono)] text-xs uppercase tracking-widest text-[var(--text-primary)] font-semibold">
               Routines
             </h3>
-            <p className="text-xs text-[#5F626A]">
+            <p className="text-xs text-[var(--text-muted)]">
               One-phrase chains of existing policy-checked actions (e.g. &ldquo;study mode: open VS Code, mute volume, start 25 min timer&rdquo;).
             </p>
             <div className="flex gap-2">
@@ -1409,7 +1431,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 value={newRoutineInput}
                 onChange={(e) => setNewRoutineInput(e.target.value)}
                 placeholder="study mode: open VS Code, mute volume, start 25 min timer"
-                className="flex-1 border border-[#C8C2B5] rounded-lg px-3 py-1.5 text-xs font-mono bg-[#FFFFFF]"
+                className="flex-1 border border-[var(--border-hairline)] rounded-lg px-3 py-1.5 text-xs font-[family-name:var(--font-mono)] bg-[var(--bg-surface)]"
               />
               <button
                 type="button"
@@ -1424,17 +1446,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                     setErrorMessage(String(err));
                   }
                 }}
-                className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-4 py-1.5 text-xs font-mono"
+                className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-1.5 text-xs font-[family-name:var(--font-mono)]"
               >
                 Preview Steps
               </button>
             </div>
             {routinePreview && (
-              <div className="p-3 rounded-lg border border-[#C8C2B5] bg-[#F5F3EE] text-xs space-y-2">
-                <div className="font-mono font-semibold">
+              <div className="p-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-xs space-y-2">
+                <div className="font-[family-name:var(--font-mono)] font-semibold">
                   Preview: {routinePreview.name} ({routinePreview.steps.length} steps)
                 </div>
-                <ul className="list-disc pl-4 font-mono text-[11px]">
+                <ul className="list-disc pl-4 font-[family-name:var(--font-mono)] text-[11px]">
                   {routinePreview.steps.map((s, idx) => (
                     <li key={idx}>{JSON.stringify(s.action)}</li>
                   ))}
@@ -1453,7 +1475,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                       setErrorMessage(String(err));
                     }
                   }}
-                  className="rounded-full bg-[#16181D] text-[#F5F3EE] px-4 py-1 text-xs font-mono"
+                  className="rounded-full bg-[var(--bg-ink)] text-[var(--text-on-ink)] px-4 py-1 text-xs font-[family-name:var(--font-mono)]"
                 >
                   Save Routine
                 </button>
@@ -1464,7 +1486,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 {routinesList.map((r) => (
                   <div
                     key={r.id}
-                    className="flex items-center justify-between border border-[#C8C2B5] rounded-lg px-3 py-1.5 text-xs bg-[#FFFFFF]"
+                    className="flex items-center justify-between border border-[var(--border-hairline)] rounded-lg px-3 py-1.5 text-xs bg-[var(--bg-surface)]"
                   >
                     <span>
                       <strong>{r.name}</strong> ({r.steps.length} steps{r.builtin ? ", built-in" : ""})
@@ -1473,7 +1495,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                       <button
                         type="button"
                         onClick={() => invoke("run_routine_cmd", { nameOrId: r.id })}
-                        className="rounded-full border border-[#C8C2B5] px-3 py-0.5 text-[11px] font-mono"
+                        className="rounded-full border border-[var(--border-hairline)] px-3 py-0.5 text-[11px] font-[family-name:var(--font-mono)]"
                       >
                         Run
                       </button>
@@ -1484,7 +1506,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                             await invoke("delete_routine", { id: r.id });
                             setRoutinesList(await invoke("list_routines"));
                           }}
-                          className="rounded-full border border-[#B53A26] text-[#B53A26] px-3 py-0.5 text-[11px] font-mono"
+                          className="rounded-full border border-[var(--accent-risk)] text-[var(--accent-risk)] px-3 py-0.5 text-[11px] font-[family-name:var(--font-mono)]"
                         >
                           Delete
                         </button>
@@ -1497,34 +1519,34 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
           </section>
 
           {/* Jarvis: Persona, Language & Streaming Speech (2.6) */}
-          <section className="space-y-3 border-t border-[#C8C2B5] pt-4">
-            <h3 className="font-mono text-xs uppercase tracking-widest text-[#16181D] font-semibold">
+          <section className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
+            <h3 className="font-[family-name:var(--font-mono)] text-xs uppercase tracking-widest text-[var(--text-primary)] font-semibold">
               Persona &amp; Streaming Speech
             </h3>
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="block font-mono text-[11px] text-[#5F626A] mb-1">Persona</label>
+                <label className="block font-[family-name:var(--font-mono)] text-[11px] text-[var(--text-muted)] mb-1">Persona</label>
                 <select
                   value={personaCfg.mode}
                   onChange={(e) =>
                     setPersonaCfg((p) => ({ ...p, mode: e.target.value as "neutral" | "butler" }))
                   }
-                  className="w-full border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                  className="w-full border border-[var(--border-hairline)] rounded px-2 py-1 bg-[var(--bg-surface)]"
                 >
                   <option value="neutral">Neutral (default)</option>
                   <option value="butler">Butler (short &amp; dry)</option>
                 </select>
               </div>
               <div>
-                <label className="block font-mono text-[11px] text-[#5F626A] mb-1">Address User As</label>
+                <label className="block font-[family-name:var(--font-mono)] text-[11px] text-[var(--text-muted)] mb-1">Address User As</label>
                 <input
                   value={personaCfg.user_name}
                   onChange={(e) => setPersonaCfg((p) => ({ ...p, user_name: e.target.value }))}
-                  className="w-full border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                  className="w-full border border-[var(--border-hairline)] rounded px-2 py-1 bg-[var(--bg-surface)]"
                 />
               </div>
               <div>
-                <label className="block font-mono text-[11px] text-[#5F626A] mb-1">Reply Language</label>
+                <label className="block font-[family-name:var(--font-mono)] text-[11px] text-[var(--text-muted)] mb-1">Reply Language</label>
                 <select
                   value={personaCfg.language}
                   onChange={(e) =>
@@ -1533,7 +1555,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                       language: e.target.value as "english" | "hinglish" | "tamil_english",
                     }))
                   }
-                  className="w-full border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                  className="w-full border border-[var(--border-hairline)] rounded px-2 py-1 bg-[var(--bg-surface)]"
                 >
                   <option value="english">English</option>
                   <option value="hinglish">Hinglish</option>
@@ -1561,15 +1583,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   setErrorMessage(String(err));
                 }
               }}
-              className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-4 py-1.5 text-xs font-mono hover:bg-stone-50"
+              className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-1.5 text-xs font-[family-name:var(--font-mono)] hover:bg-stone-50"
             >
               Save Persona &amp; Speech
             </button>
           </section>
 
           {/* Offline Whisper, Startup, Logging, Orb Performance & Settings Backup (A5, A6, B2, B4, C2) */}
-          <section className="space-y-3 border-t border-[#C8C2B5] pt-4">
-            <h3 className="font-mono text-xs uppercase tracking-widest text-[#16181D] font-semibold">
+          <section className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
+            <h3 className="font-[family-name:var(--font-mono)] text-xs uppercase tracking-widest text-[var(--text-primary)] font-semibold">
               System, Offline STT &amp; Reliability
             </h3>
             <div className="grid grid-cols-2 gap-3 text-xs">
@@ -1604,7 +1626,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
               </label>
 
               <div>
-                <label className="block font-mono text-[11px] text-[#5F626A] mb-1">
+                <label className="block font-[family-name:var(--font-mono)] text-[11px] text-[var(--text-muted)] mb-1">
                   Whisper Model Size (CPU-only)
                 </label>
                 <div className="flex gap-2">
@@ -1616,7 +1638,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                         whisper_model_size: e.target.value as "tiny" | "base" | "small",
                       }))
                     }
-                    className="border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                    className="border border-[var(--border-hairline)] rounded px-2 py-1 bg-[var(--bg-surface)]"
                   >
                     <option value="tiny">tiny (~75 MB)</option>
                     <option value="base">base (~142 MB)</option>
@@ -1634,7 +1656,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                         setErrorMessage(String(err));
                       }
                     }}
-                    className="rounded-full border border-[#C8C2B5] px-3 py-1 text-[11px] font-mono"
+                    className="rounded-full border border-[var(--border-hairline)] px-3 py-1 text-[11px] font-[family-name:var(--font-mono)]"
                   >
                     Check Model
                   </button>
@@ -1642,7 +1664,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
               </div>
 
               <div>
-                <label className="block font-mono text-[11px] text-[#5F626A] mb-1">
+                <label className="block font-[family-name:var(--font-mono)] text-[11px] text-[var(--text-muted)] mb-1">
                   Log Level &amp; Orb Performance
                 </label>
                 <div className="flex gap-2">
@@ -1654,7 +1676,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                         log_level: e.target.value as "error" | "warn" | "info" | "debug",
                       }))
                     }
-                    className="border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                    className="border border-[var(--border-hairline)] rounded px-2 py-1 bg-[var(--bg-surface)]"
                   >
                     <option value="error">ERROR</option>
                     <option value="warn">WARN</option>
@@ -1669,7 +1691,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                         orb_performance_mode: e.target.value as "balanced" | "performance",
                       }))
                     }
-                    className="border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                    className="border border-[var(--border-hairline)] rounded px-2 py-1 bg-[var(--bg-surface)]"
                   >
                     <option value="balanced">Orb: Balanced (12/30 fps)</option>
                     <option value="performance">Orb: Performance (8/24 fps)</option>
@@ -1679,7 +1701,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
             </div>
 
             {whisperPlan && (
-              <div className="p-2.5 rounded-lg border border-[#86560D] bg-[#F6ECD9] text-[11px] font-mono text-[#86560D]">
+              <div className="p-2.5 rounded-lg border border-[var(--accent-warn)] bg-[var(--accent-warn-bg)] text-[11px] font-[family-name:var(--font-mono)] text-[var(--accent-warn)]">
                 <div>Size: {whisperPlan.size_mb} MB | Path: {whisperPlan.target_path}</div>
                 <div>{whisperPlan.speed_warning}</div>
               </div>
@@ -1698,7 +1720,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                       setErrorMessage(String(err));
                     }
                   }}
-                  className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-4 py-1 text-xs font-mono"
+                  className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-1 text-xs font-[family-name:var(--font-mono)]"
                 >
                   Export Settings JSON
                 </button>
@@ -1715,7 +1737,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                       setErrorMessage(String(err));
                     }
                   }}
-                  className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-4 py-1 text-xs font-mono"
+                  className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-1 text-xs font-[family-name:var(--font-mono)]"
                 >
                   Preview Import Diff
                 </button>
@@ -1731,7 +1753,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                         setErrorMessage(String(err));
                       }
                     }}
-                    className="rounded-full bg-[#16181D] text-[#F5F3EE] px-4 py-1 text-xs font-mono"
+                    className="rounded-full bg-[var(--bg-ink)] text-[var(--text-on-ink)] px-4 py-1 text-xs font-[family-name:var(--font-mono)]"
                   >
                     Apply Import ({importDiff.length} changes)
                   </button>
@@ -1742,7 +1764,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   readOnly
                   value={exportedJson}
                   rows={3}
-                  className="w-full border border-[#C8C2B5] rounded p-2 text-[10px] font-mono bg-[#F5F3EE]"
+                  className="w-full border border-[var(--border-hairline)] rounded p-2 text-[10px] font-[family-name:var(--font-mono)] bg-[var(--bg-canvas)]"
                 />
               )}
               <textarea
@@ -1750,10 +1772,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 onChange={(e) => setImportJsonText(e.target.value)}
                 placeholder="Paste settings JSON to preview diff & import (secrets are rejected)..."
                 rows={2}
-                className="w-full border border-[#C8C2B5] rounded p-2 text-[10px] font-mono bg-[#FFFFFF]"
+                className="w-full border border-[var(--border-hairline)] rounded p-2 text-[10px] font-[family-name:var(--font-mono)] bg-[var(--bg-surface)]"
               />
               {importDiff.length > 0 && (
-                <div className="p-2 rounded border border-[#C8C2B5] bg-[#F5F3EE] text-[11px] font-mono">
+                <div className="p-2 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px] font-[family-name:var(--font-mono)]">
                   {importDiff.map((d, i) => (
                     <div key={i}>
                       {d.field}: {d.old_value} -&gt; {d.new_value}
@@ -1765,8 +1787,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
           </section>
 
           {/* Memory & Conversation Summaries (B4, C2, D1, F4) */}
-          <section className="space-y-3 border-t border-[#C8C2B5] pt-4">
-            <h3 className="font-mono text-xs uppercase tracking-widest text-[#16181D] font-semibold">
+          <section className="space-y-3 border-t border-[var(--border-hairline)] pt-4">
+            <h3 className="font-[family-name:var(--font-mono)] text-xs uppercase tracking-widest text-[var(--text-primary)] font-semibold">
               Memory &amp; Conversation Summaries
             </h3>
             <div className="grid grid-cols-2 gap-3 text-xs">
@@ -1803,31 +1825,31 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 <span>Meaning recall embeddings (Gemini + fallback)</span>
               </label>
               <div>
-                <label className="block font-mono text-[11px] text-[#5F626A] mb-1">Max proposals / day</label>
+                <label className="block font-[family-name:var(--font-mono)] text-[11px] text-[var(--text-muted)] mb-1">Max proposals / day</label>
                 <input
                   type="number"
                   value={memSettings.max_proposals_per_day}
                   onChange={(e) => setMemSettings((m) => ({ ...m, max_proposals_per_day: Number(e.target.value) || 5 }))}
-                  className="w-full border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                  className="w-full border border-[var(--border-hairline)] rounded px-2 py-1 bg-[var(--bg-surface)]"
                 />
               </div>
               <div>
-                <label className="block font-mono text-[11px] text-[#5F626A] mb-1">Summary retention (days)</label>
+                <label className="block font-[family-name:var(--font-mono)] text-[11px] text-[var(--text-muted)] mb-1">Summary retention (days)</label>
                 <input
                   type="number"
                   value={memSettings.summary_retention_days}
                   onChange={(e) => setMemSettings((m) => ({ ...m, summary_retention_days: Number(e.target.value) || 90 }))}
-                  className="w-full border border-[#C8C2B5] rounded px-2 py-1 bg-[#FFFFFF]"
+                  className="w-full border border-[var(--border-hairline)] rounded px-2 py-1 bg-[var(--bg-surface)]"
                 />
               </div>
             </div>
             {memDbInfo && (
-              <div className="flex items-center justify-between p-2 rounded border border-[#C8C2B5] bg-[#F5F3EE] text-[11px] font-mono">
+              <div className="flex items-center justify-between p-2 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[11px] font-[family-name:var(--font-mono)]">
                 <span>DB: {memDbInfo.path} ({(memDbInfo.size_bytes / 1024).toFixed(1)} KB)</span>
                 <button
                   type="button"
                   onClick={() => invoke("open_memory_folder_cmd")}
-                  className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-3 py-0.5 text-[11px]"
+                  className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-0.5 text-[11px]"
                 >
                   Open folder
                 </button>
@@ -1843,17 +1865,154 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   setErrorMessage(String(err));
                 }
               }}
-              className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-4 py-1.5 text-xs font-mono hover:bg-stone-50"
+              className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-1.5 text-xs font-[family-name:var(--font-mono)] hover:bg-stone-50"
             >
               Save Memory Settings
             </button>
+          </section>
+
+          {/* Connectors (API Skills) */}
+          <section className="space-y-3 border-t border-[var(--border-hairline)] pt-5">
+            <h3 className="font-[family-name:var(--font-mono)] text-xs uppercase tracking-wider font-semibold text-[var(--text-primary)]">
+              Connectors (API Skills)
+            </h3>
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="flex-1 min-w-[200px]">
+                <label
+                  htmlFor="connectors-home-city"
+                  className="block font-[family-name:var(--font-mono)] text-[10px] uppercase text-[var(--text-muted)] mb-1"
+                >
+                  Home City (Weather &amp; Sunrise)
+                </label>
+                <input
+                  id="connectors-home-city"
+                  type="text"
+                  value={homeCity}
+                  onChange={(e) => setHomeCity(e.target.value)}
+                  placeholder="e.g. Chennai"
+                  className="w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg px-2.5 py-1.5 text-xs font-[family-name:var(--font-mono)]"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const saved = await invoke<string>("set_home_city_cmd", { city: homeCity });
+                    setHomeCity(saved);
+                    setStatusMessage(`Home city saved: ${saved}`);
+                  } catch (err) {
+                    setErrorMessage(String(err));
+                  }
+                }}
+                className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-1.5 text-xs font-[family-name:var(--font-mono)]"
+              >
+                Save Home City
+              </button>
+            </div>
+            <div className="space-y-2">
+              {apiSkills.map((sk) => (
+                <div
+                  key={sk.id}
+                  className="flex flex-col gap-2 p-3 border border-[var(--border-hairline)] rounded-lg bg-[var(--bg-canvas)] text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="font-semibold text-[var(--text-primary)]">{sk.name}</span>
+                      <span className="ml-2 font-[family-name:var(--font-mono)] text-[10px] text-[var(--text-muted)]">
+                        {sk.allowed_domain}
+                      </span>
+                      <p className="text-[11px] text-[var(--text-muted)] mt-0.5">{sk.description}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const res = await invoke<{
+                              ok: boolean;
+                              latency_ms: number;
+                              summary?: string;
+                              error?: string;
+                            }>("test_api_skill_cmd", { id: sk.id });
+                            setApiTestStatus((prev) => ({
+                              ...prev,
+                              [sk.id]: res.ok
+                                ? `OK (${res.latency_ms}ms)`
+                                : `ERR (${res.latency_ms}ms): ${res.error}`,
+                            }));
+                          } catch (err) {
+                            setApiTestStatus((prev) => ({ ...prev, [sk.id]: String(err) }));
+                          }
+                        }}
+                        className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1 font-[family-name:var(--font-mono)] text-[10px]"
+                      >
+                        Test
+                      </button>
+                      <input
+                        type="checkbox"
+                        aria-label={`Toggle ${sk.name}`}
+                        checked={sk.enabled}
+                        onChange={async (e) => {
+                          const next = e.target.checked;
+                          try {
+                            await invoke("toggle_api_skill_cmd", { id: sk.id, enabled: next });
+                            setApiSkills((prev) =>
+                              prev.map((item) =>
+                                item.id === sk.id ? { ...item, enabled: next } : item
+                              )
+                            );
+                          } catch (err) {
+                            setErrorMessage(String(err));
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+                  {sk.requires_key && (
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="password"
+                        value={apiKeyInputs[sk.id] || ""}
+                        onChange={(e) =>
+                          setApiKeyInputs((p) => ({ ...p, [sk.id]: e.target.value }))
+                        }
+                        placeholder="API Key (stored in Windows Credential Manager)"
+                        className="flex-1 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded px-2 py-1 text-[11px] font-[family-name:var(--font-mono)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await invoke("set_api_skill_key_cmd", {
+                              id: sk.id,
+                              key: apiKeyInputs[sk.id] || "",
+                            });
+                            setStatusMessage(`Saved API key for ${sk.name}`);
+                          } catch (err) {
+                            setErrorMessage(String(err));
+                          }
+                        }}
+                        className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1 font-[family-name:var(--font-mono)] text-[10px]"
+                      >
+                        Save Key
+                      </button>
+                    </div>
+                  )}
+                  {apiTestStatus[sk.id] && (
+                    <div className="font-[family-name:var(--font-mono)] text-[10px] text-[var(--text-muted)]">
+                      {apiTestStatus[sk.id]}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
           </section>
 
           {/* Notifications */}
           {statusMessage && (
             <div
               role="status"
-              className="p-3 rounded-lg border border-[#1D6B52] bg-[#E3EFE8] text-xs font-mono text-[#1D6B52]"
+              className="p-3 rounded-lg border border-[var(--accent-safe)] bg-[var(--accent-safe-bg)] text-xs font-[family-name:var(--font-mono)] text-[var(--accent-safe)]"
             >
               {statusMessage}
             </div>
@@ -1861,7 +2020,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
           {errorMessage && (
             <div
               role="alert"
-              className="p-3 rounded-lg border border-[#B53A26] bg-[#F8E9E4] text-xs font-mono text-[#B53A26]"
+              className="p-3 rounded-lg border border-[var(--accent-risk)] bg-[var(--accent-risk-bg)] text-xs font-[family-name:var(--font-mono)] text-[var(--accent-risk)]"
             >
               {errorMessage}
             </div>
@@ -1869,16 +2028,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
         </div>
 
         {/* Footer Actions */}
-        <div className="bg-[#F5F3EE] px-6 py-4 border-t border-[#C8C2B5] flex justify-end gap-3">
+        <div className="bg-[var(--bg-canvas)] px-6 py-4 border-t border-[var(--border-hairline)] flex justify-end gap-3">
           <button
             onClick={onClose}
-            className="rounded-full border border-[#C8C2B5] bg-[#FFFFFF] px-5 py-2 text-xs font-medium text-[#16181D] hover:bg-stone-50"
+            className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-stone-50"
           >
             Cancel
           </button>
           <button
             onClick={() => handleSave(false)}
-            className="rounded-full bg-[#16181D] text-[#F5F3EE] px-6 py-2 text-xs font-medium hover:bg-black transition-colors"
+            className="rounded-full bg-[var(--bg-ink)] text-[var(--text-on-ink)] px-6 py-2 text-xs font-medium hover:bg-black transition-colors"
           >
             Save Configuration
           </button>
@@ -1892,14 +2051,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
           aria-labelledby="confirm-dangerous-title"
           className="fixed inset-0 z-60 flex items-center justify-center bg-black/50 p-4"
         >
-          <div className="bg-[#FFFFFF] border border-[#B53A26] rounded-2xl p-6 max-w-md w-full shadow-2xl">
-            <span className="inline-flex items-center gap-2 rounded-full border border-[#B53A26] bg-[#F8E9E4] px-3.5 py-1 font-mono text-[11px] uppercase tracking-wider text-[#B53A26]">
+          <div className="bg-[var(--bg-surface)] border border-[var(--accent-risk)] rounded-2xl p-6 max-w-md w-full shadow-2xl">
+            <span className="inline-flex items-center gap-2 rounded-full border border-[var(--accent-risk)] bg-[var(--accent-risk-bg)] px-3.5 py-1 font-[family-name:var(--font-mono)] text-[11px] uppercase tracking-wider text-[var(--accent-risk)]">
               Safety Warning
             </span>
-            <h4 id="confirm-dangerous-title" className="font-serif text-xl font-bold mt-2 text-[#16181D]">
+            <h4 id="confirm-dangerous-title" className="font-[family-name:var(--font-display)] text-xl font-bold mt-2 text-[var(--text-primary)]">
               Enable Dangerous Feature?
             </h4>
-            <p className="text-xs text-[#5F626A] mt-2 leading-relaxed">
+            <p className="text-xs text-[var(--text-muted)] mt-2 leading-relaxed">
               You are turning on <strong>{pendingFlag}</strong>. This grants Ruby autonomy or remote exposure.
               Per safety policy, all dangerous features should remain disabled unless strictly necessary.
             </p>
@@ -1909,13 +2068,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   setShowConfirmModal(false);
                   setPendingFlag(null);
                 }}
-                className="rounded-full border border-[#C8C2B5] px-4 py-1.5 text-xs font-mono"
+                className="rounded-full border border-[var(--border-hairline)] px-4 py-1.5 text-xs font-[family-name:var(--font-mono)]"
               >
                 Cancel
               </button>
               <button
                 onClick={handleConfirmDangerous}
-                className="rounded-full bg-[#B53A26] text-[#FFFFFF] px-5 py-1.5 text-xs font-mono font-bold"
+                className="rounded-full bg-[var(--accent-risk)] text-[var(--text-on-accent)] px-5 py-1.5 text-xs font-[family-name:var(--font-mono)] font-bold"
               >
                 Confirm & Enable
               </button>

@@ -3326,6 +3326,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "getrandom 0.2.17",
+ "keyring",
  "native-tls",
  "regex",
  "reqwest 0.12.28",
@@ -3344,8 +3345,10 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "toml 0.8.2",
  "tracing",
  "ts-rs",
+ "url",
  "uuid",
 ]
 

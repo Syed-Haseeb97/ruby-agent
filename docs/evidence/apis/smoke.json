@@ -1,0 +1,118 @@
+﻿{
+    "timestamp_utc":  "2026-11-26T08:13:51.0500705Z",
+    "total":  12,
+    "ok":  12,
+    "dead":  0,
+    "unverified":  0,
+    "overall":  "OK",
+    "results":  [
+                    {
+                        "id":  "coingecko",
+                        "file":  "coingecko.toml",
+                        "smoke_url":  "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin\u0026vs_currencies=usd,inr",
+                        "status":  "ok",
+                        "http_status":  200,
+                        "latency_ms":  610,
+                        "content_type":  "application/json; charset=utf-8"
+                    },
+                    {
+                        "id":  "frankfurter",
+                        "file":  "frankfurter.toml",
+                        "smoke_url":  "https://api.frankfurter.app/latest?amount=100\u0026from=USD\u0026to=INR",
+                        "status":  "ok",
+                        "http_status":  200,
+                        "latency_ms":  592,
+                        "content_type":  "application/json; charset=utf-8"
+                    },
+                    {
+                        "id":  "free_dictionary",
+                        "file":  "free_dictionary.toml",
+                        "smoke_url":  "https://api.dictionaryapi.dev/api/v2/entries/en/serendipity",
+                        "status":  "ok",
+                        "http_status":  200,
+                        "latency_ms":  379,
+                        "content_type":  "application/json; charset=utf-8"
+                    },
+                    {
+                        "id":  "joke_api",
+                        "file":  "joke_api.toml",
+                        "smoke_url":  "https://v2.jokeapi.dev/joke/Any?safe-mode",
+                        "status":  "ok",
+                        "http_status":  200,
+                        "latency_ms":  316,
+                        "content_type":  "application/json; charset=UTF-8"
+                    },
+                    {
+                        "id":  "nager_date",
+                        "file":  "nager_date.toml",
+                        "smoke_url":  "https://date.nager.at/api/v3/PublicHolidays/2026/US",
+                        "status":  "ok",
+                        "http_status":  200,
+                        "latency_ms":  187,
+                        "content_type":  "application/json; charset=utf-8"
+                    },
+                    {
+                        "id":  "nasa_apod",
+                        "file":  "nasa_apod.toml",
+                        "smoke_url":  "https://api.nasa.gov/planetary/apod?api_key=DEMO_KEY",
+                        "status":  "ok",
+                        "http_status":  200,
+                        "latency_ms":  993,
+                        "content_type":  "application/json"
+                    },
+                    {
+                        "id":  "open_library",
+                        "file":  "open_library.toml",
+                        "smoke_url":  "https://openlibrary.org/search.json?q=wings+of+fire\u0026limit=1",
+                        "status":  "ok",
+                        "http_status":  200,
+                        "latency_ms":  1091,
+                        "content_type":  "application/json"
+                    },
+                    {
+                        "id":  "open_meteo",
+                        "file":  "open_meteo.toml",
+                        "smoke_url":  "https://api.open-meteo.com/v1/forecast?latitude=13.0827\u0026longitude=80.2707\u0026current_weather=true",
+                        "status":  "ok",
+                        "http_status":  200,
+                        "latency_ms":  557,
+                        "content_type":  "application/json; charset=utf-8"
+                    },
+                    {
+                        "id":  "open_trivia",
+                        "file":  "open_trivia.toml",
+                        "smoke_url":  "https://opentdb.com/api.php?amount=1\u0026type=multiple",
+                        "status":  "ok",
+                        "http_status":  200,
+                        "latency_ms":  2935,
+                        "content_type":  "application/json"
+                    },
+                    {
+                        "id":  "rest_countries",
+                        "file":  "rest_countries.toml",
+                        "smoke_url":  "https://restcountries.com/v3.1/name/india?fields=name,capital,population,region",
+                        "status":  "ok",
+                        "http_status":  200,
+                        "latency_ms":  656,
+                        "content_type":  "application/json"
+                    },
+                    {
+                        "id":  "sunrise_sunset",
+                        "file":  "sunrise_sunset.toml",
+                        "smoke_url":  "https://api.sunrise-sunset.org/json?lat=13.0827\u0026lng=80.2707\u0026date=today\u0026formatted=0",
+                        "status":  "ok",
+                        "http_status":  200,
+                        "latency_ms":  946,
+                        "content_type":  "application/json"
+                    },
+                    {
+                        "id":  "wikipedia",
+                        "file":  "wikipedia.toml",
+                        "smoke_url":  "https://en.wikipedia.org/api/rest_v1/page/summary/A._P._J._Abdul_Kalam",
+                        "status":  "ok",
+                        "http_status":  200,
+                        "latency_ms":  493,
+                        "content_type":  "application/json; charset=utf-8; profile=\"https://www.mediawiki.org/wiki/Specs/Summary/1.5.0\""
+                    }
+                ]
+}
