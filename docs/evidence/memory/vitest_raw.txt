@@ -1,13 +1,13 @@
 ﻿
 [1m[30m[46m RUN [49m[39m[22m [36mv5.1.1 [39m[90mD:/projects/ruby-agent/crates/ruby-desktop/frontend[39m
 
+ [32m✓[39m src/orb.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 54[2mms[22m[39m
 node.exe : [90mstderr[2m | src/settings.test.tsx[2m > [22m[2mSettings, Onboarding & Doctor Front-end Suite 
-(U1–U4)[2m > [22m[2mSettingsPanel (U1)[2m > [22m[2mrenders dialog with proper accessibility role and no 
-blinking/pulsing classes
+(U1–U4)[2m > [22m[2mSettingsPanel (U1)[2m > [22m[2mrenders dialog with proper accessibility role
 At line:1 char:1
 + & "D:\Sigma\node js dudee/node.exe" "D:\Sigma\node js dudee/node_modu ...
 + ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : NotSpecified: ([90mstderr[2m...pulsing classes:String) [], RemoteException
+    + CategoryInfo          : NotSpecified: ([90mstderr[2m...essibility role:String) [], RemoteException
     + FullyQualifiedErrorId : NativeCommandError
  
 [22m[39mWarning: An update to SettingsPanel inside a test was not wrapped in act(...).
@@ -131,155 +131,8 @@ This ensures that you're testing the behavior the user would see in the browser.
 https://reactjs.org/link/wrap-tests-with-act
     at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
 
-[90mstderr[2m | src/settings.test.tsx[2m > [22m[2mSettings, Onboarding & Doctor Front-end Suite (U1–U4)[2m > 
-[22m[2mSettingsPanel (U1)[2m > [22m[2mdisplays security advisory warning when root directory encompasses C:\, 
-D:\, or %USERPROFILE%
-[22m[39mWarning: A component is changing a controlled input to be uncontrolled. This is likely caused by the value 
-changing from a defined to undefined, which should not happen. Decide between using a controlled or uncontrolled input 
-element for the lifetime of the component. More info: https://reactjs.org/link/controlled-components
-    at input
-    at label
-    at div
-    at div
-    at div
-    at div
-    at div
-    at div
-    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
-
-[90mstderr[2m | src/settings.test.tsx[2m > [22m[2mSettings, Onboarding & Doctor Front-end Suite (U1–U4)[2m > 
-[22m[2mStatic Code Analysis & Accessibility Rules[2m > [22m[2mverifies interactive inputs and buttons provide 
-explicit accessible labels and roles
-[22m[39mWarning: An update to SettingsPanel inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at 
-https://reactjs.org/link/wrap-tests-with-act
-    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
-Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at 
-https://reactjs.org/link/wrap-tests-with-act
-    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
-Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at 
-https://reactjs.org/link/wrap-tests-with-act
-    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
-Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at 
-https://reactjs.org/link/wrap-tests-with-act
-    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
-Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at 
-https://reactjs.org/link/wrap-tests-with-act
-    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
-Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at 
-https://reactjs.org/link/wrap-tests-with-act
-    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
-Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at 
-https://reactjs.org/link/wrap-tests-with-act
-    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
-Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at 
-https://reactjs.org/link/wrap-tests-with-act
-    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
-Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at 
-https://reactjs.org/link/wrap-tests-with-act
-    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
-Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
-
-When testing, code that causes React state updates should be wrapped into act(...):
-
-act(() => {
-  /* fire events that update state */
-});
-/* assert on the output */
-
-This ensures that you're testing the behavior the user would see in the browser. Learn more at 
-https://reactjs.org/link/wrap-tests-with-act
-    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
-
- [32m✓[39m src/settings.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 3733[2mms[22m[39m
-   [32m✓[39m Settings, Onboarding & Doctor Front-end Suite (U1–U4) [2m(10)[22m
-     [32m✓[39m SettingsPanel (U1) [2m(5)[22m
-       [33m[2m✓[22m[39m renders dialog with proper accessibility role and no blinking/pulsing classes[33m 2303[2mms[22m[39m
-       [33m[2m✓[22m[39m triggers explicit confirmation modal for EVERY dangerous flag[33m 430[2mms[22m[39m
-     [32m✓[39m Static Code Analysis & Accessibility Rules [2m(3)[22m
-       [33m[2m✓[22m[39m statically verifies that no UI components use blinking or pulsing classes on indicators[33m 437[2mms[22m[39m
 [90mstderr[2m | src/console.test.tsx[2m > [22m[2mEditorial ConsoleView (Part C)[2m > [22m[2mrenders fixed 
-header, min-h-0 scroll container, and Editorial palette with zero pulsing dots
+header, min-h-0 scroll container, and theme CSS variables
 [22m[39mWarning: An update to ConsoleView inside a test was not wrapped in act(...).
 
 When testing, code that causes React state updates should be wrapped into act(...):
@@ -388,6 +241,22 @@ act(() => {
 This ensures that you're testing the behavior the user would see in the browser. Learn more at 
 https://reactjs.org/link/wrap-tests-with-act
     at ConsoleView (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/ConsoleView.tsx:14:24)
+
+[90mstderr[2m | src/settings.test.tsx[2m > [22m[2mSettings, Onboarding & Doctor Front-end Suite (U1–U4)[2m > 
+[22m[2mSettingsPanel (U1)[2m > [22m[2mdisplays security advisory warning when root directory encompasses C:\, 
+D:\, or %USERPROFILE%
+[22m[39mWarning: A component is changing a controlled input to be uncontrolled. This is likely caused by the value 
+changing from a defined to undefined, which should not happen. Decide between using a controlled or uncontrolled input 
+element for the lifetime of the component. More info: https://reactjs.org/link/controlled-components
+    at input
+    at label
+    at div
+    at div
+    at div
+    at div
+    at div
+    at div
+    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
 
 [90mstderr[2m | src/console.test.tsx[2m > [22m[2mEditorial ConsoleView (Part C)[2m > [22m[2mpreserves scroll 
 position when new messages are prepended above the fold
@@ -1089,7 +958,7 @@ https://reactjs.org/link/wrap-tests-with-act
     at ConsoleView (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/ConsoleView.tsx:14:24)
 
 [90mstderr[2m | src/console.test.tsx[2m > [22m[2mEditorial ConsoleView (Part C)[2m > [22m[2mrenders Proactive 
-Watchers, Routines, and Persona sections in SettingsPanel without pulsing dots
+Watchers, Routines, and Persona sections in SettingsPanel
 [22m[39mWarning: An update to SettingsPanel inside a test was not wrapped in act(...).
 
 When testing, code that causes React state updates should be wrapped into act(...):
@@ -1115,7 +984,7 @@ This ensures that you're testing the behavior the user would see in the browser.
 https://reactjs.org/link/wrap-tests-with-act
     at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
 Failed to load provider chain status TypeError: Cannot read properties of null (reading 'providers')
-    at loadProviderChain (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:217:27)
+    at loadProviderChain (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:243:27)
 
 [90mstderr[2m | src/console.test.tsx[2m > [22m[2mEditorial ConsoleView (Part C)[2m > [22m[2mrenders static 
 Awareness ON toggle in ConsoleView
@@ -1339,14 +1208,146 @@ This ensures that you're testing the behavior the user would see in the browser.
 https://reactjs.org/link/wrap-tests-with-act
     at ConsoleView (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/ConsoleView.tsx:14:24)
 
- [32m✓[39m src/console.test.tsx [2m([22m[2m12 tests[22m[2m)[22m[33m 5234[2mms[22m[39m
-   [32m✓[39m Editorial ConsoleView (Part C) [2m(12)[22m
-     [33m[2m✓[22m[39m renders fixed header, min-h-0 scroll container, and Editorial palette with zero pulsing dots[33m 4521[2mms[22m[39m
+ [32m✓[39m src/console.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[33m 1814[2mms[22m[39m
+   [32m✓[39m Editorial ConsoleView (Part C) [2m(13)[22m
+     [33m[2m✓[22m[39m renders fixed header, min-h-0 scroll container, and theme CSS variables[33m 309[2mms[22m[39m
+     [33m[2m✓[22m[39m renders markdown headings, lists, tables, and horizontally scrolling code blocks with Copy[33m 405[2mms[22m[39m
+[90mstderr[2m | src/settings.test.tsx[2m > [22m[2mSettings, Onboarding & Doctor Front-end Suite (U1–U4)[2m > 
+[22m[2mStatic Code Analysis & Accessibility Rules[2m > [22m[2mverifies interactive inputs and buttons provide 
+explicit accessible labels and roles
+[22m[39mWarning: An update to SettingsPanel inside a test was not wrapped in act(...).
 
-[2m Test Files [22m [1m[32m2 passed[39m[22m[90m (2)[39m
-[2m      Tests [22m [1m[32m22 passed[39m[22m[90m (22)[39m
-[2m   Start at [22m 16:52:37
-[2m   Duration [22m 48.59s[2m (environment 61%, import 26%, tests 10%, transform 3%)[22m
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at 
+https://reactjs.org/link/wrap-tests-with-act
+    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
+Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at 
+https://reactjs.org/link/wrap-tests-with-act
+    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
+Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at 
+https://reactjs.org/link/wrap-tests-with-act
+    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
+Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at 
+https://reactjs.org/link/wrap-tests-with-act
+    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
+Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at 
+https://reactjs.org/link/wrap-tests-with-act
+    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
+Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at 
+https://reactjs.org/link/wrap-tests-with-act
+    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
+Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at 
+https://reactjs.org/link/wrap-tests-with-act
+    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
+Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at 
+https://reactjs.org/link/wrap-tests-with-act
+    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
+Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at 
+https://reactjs.org/link/wrap-tests-with-act
+    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
+Warning: An update to SettingsPanel inside a test was not wrapped in act(...).
+
+When testing, code that causes React state updates should be wrapped into act(...):
+
+act(() => {
+  /* fire events that update state */
+});
+/* assert on the output */
+
+This ensures that you're testing the behavior the user would see in the browser. Learn more at 
+https://reactjs.org/link/wrap-tests-with-act
+    at SettingsPanel (D:/projects/ruby-agent/crates/ruby-desktop/frontend/src/SettingsPanel.tsx:5:26)
+
+ [32m✓[39m src/settings.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 2444[2mms[22m[39m
+   [32m✓[39m Settings, Onboarding & Doctor Front-end Suite (U1–U4) [2m(10)[22m
+     [32m✓[39m SettingsPanel (U1) [2m(5)[22m
+       [33m[2m✓[22m[39m renders dialog with proper accessibility role[33m 318[2mms[22m[39m
+       [33m[2m✓[22m[39m displays security advisory warning when root directory encompasses C:\, D:\, or %USERPROFILE%[33m 466[2mms[22m[39m
+       [33m[2m✓[22m[39m triggers explicit confirmation modal for EVERY dangerous flag[33m 1077[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m3 passed[39m[22m[90m (3)[39m
+[2m      Tests [22m [1m[32m27 passed[39m[22m[90m (27)[39m
+[2m   Start at [22m 13:59:32
+[2m   Duration [22m 12.38s[2m (environment 76%, tests 15%, import 8%, transform 1%, worker 1%)[22m
+
 
 vitest_exit=0
 
@@ -1358,23 +1359,9 @@ transforming...
 [32m✓[39m 42 modules transformed.
 rendering chunks...
 computing gzip size...
-[2mdist/[22m[32mindex.html                                                   [39m[1m[2m  0.70 kB[22m[1m[22m[2m │ gzip:  0.40 kB[22m
-[2mdist/[22m[32massets/instrument-serif-latin-ext-400-normal-CFCUzsTy.woff   [39m[1m[2m  9.86 kB[22m[1m[22m
-[2mdist/[22m[32massets/instrument-serif-latin-ext-400-italic-D7-lnxEk.woff   [39m[1m[2m 10.51 kB[22m[1m[22m
-[2mdist/[22m[32massets/instrument-serif-latin-ext-400-normal-C2je3j2s.woff2  [39m[1m[2m 11.60 kB[22m[1m[22m
-[2mdist/[22m[32massets/instrument-serif-latin-ext-400-italic-C9HzH3YL.woff2  [39m[1m[2m 12.38 kB[22m[1m[22m
-[2mdist/[22m[32massets/instrument-serif-latin-400-normal-BVbkICAY.woff       [39m[1m[2m 18.34 kB[22m[1m[22m
-[2mdist/[22m[32massets/instrument-serif-latin-400-italic-u__WvvIK.woff       [39m[1m[2m 19.26 kB[22m[1m[22m
-[2mdist/[22m[32massets/instrument-serif-latin-400-normal-DnYpCC2O.woff2      [39m[1m[2m 21.03 kB[22m[1m[22m
-[2mdist/[22m[32massets/instrument-serif-latin-400-italic-DKMiL14s.woff2      [39m[1m[2m 22.13 kB[22m[1m[22m
-[2mdist/[22m[32massets/Geist-Regular-CbB1HXsB.woff2                          [39m[1m[2m 45.19 kB[22m[1m[22m
-[2mdist/[22m[32massets/Geist-SemiBold-DIraRkTi.woff2                         [39m[1m[2m 46.42 kB[22m[1m[22m
-[2mdist/[22m[32massets/Geist-Medium-vkgjX9gd.woff2                           [39m[1m[2m 46.44 kB[22m[1m[22m
-[2mdist/[22m[32massets/Geist-Bold-D4J7RIN5.woff2                             [39m[1m[2m 46.72 kB[22m[1m[22m
-[2mdist/[22m[32massets/GeistMono-Regular-DhbCuj2G.woff2                      [39m[1m[2m 50.48 kB[22m[1m[22m
-[2mdist/[22m[32massets/GeistMono-Medium-DUiNorZT.woff2                       [39m[1m[2m 51.51 kB[22m[1m[22m
-[2mdist/[22m[32massets/GeistMono-SemiBold-DdSX3nGg.woff2                     [39m[1m[2m 51.57 kB[22m[1m[22m
-[2mdist/[22m[35massets/index-DcKRK6oV.css                                    [39m[1m[2m  2.77 kB[22m[1m[22m[2m │ gzip:  0.58 kB[22m
-[2mdist/[22m[36massets/index-DmljvW8_.js                                     [39m[1m[2m292.14 kB[22m[1m[22m[2m │ gzip: 79.84 kB[22m
-[32m✓ built in 21.54s[39m
+[2mdist/[22m[32mindex.html                 [39m[1m[2m  0.75 kB[22m[1m[22m[2m │ gzip:  0.43 kB[22m
+[2mdist/[22m[35massets/index--72Lf71u.css  [39m[1m[2m  2.22 kB[22m[1m[22m[2m │ gzip:  0.72 kB[22m
+[2mdist/[22m[36massets/index-Bvzh2dR5.js   [39m[1m[2m309.74 kB[22m[1m[22m[2m │ gzip: 82.10 kB[22m
+[32m✓ built in 2.99s[39m
+
 build_exit=0

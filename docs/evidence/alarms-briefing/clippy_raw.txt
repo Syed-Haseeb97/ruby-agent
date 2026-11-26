@@ -5,6 +5,6 @@ At line:1 char:276
     + CategoryInfo          : NotSpecified: (    Checking ru...s\ruby-desktop):String) [], RemoteException
     + FullyQualifiedErrorId : NativeCommandError
  
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.47s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.17s
 
 clippy_exit=0
