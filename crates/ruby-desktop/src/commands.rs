@@ -5064,7 +5064,7 @@ mod voice_live_tests {
                 client.fallback_model, test_key,
                 "fallback_model must never be the api key!"
             );
-            assert_eq!(client.fallback_model, "gemini-3-flash-preview");
+            assert_eq!(client.fallback_model, "gemini-3.5-flash-lite");
             assert_eq!(client.primary_model, "gemini-3.8-flash");
             assert!(
                 !client.allow_third_party_fallback,
