@@ -1,4 +1,4 @@
-﻿HEAD a5e2a6d61bd34a41db3b5d15698624890cc582b2
+﻿HEAD 2797b6cdc6c68015a6b75706f4feac73dbd405da
 D:\tools\gitleaks.exe : 
 At line:1 char:415
 + ...  $dirOut = (D:\tools\gitleaks.exe dir . --config .gitleaks.toml -v 2> ...
@@ -12,7 +12,7 @@ At line:1 char:415
     ○ ░
     ░    gitleaks
 
-[90m3:53AM[0m [32mINF[0m [1mscanned ~7021703 bytes (7.02 MB) in 818ms[0m
-[90m3:53AM[0m [32mINF[0m [1mno leaks found[0m
+[90m11:44AM[0m [32mINF[0m [1mscanned ~7033183 bytes (7.03 MB) in 513ms[0m
+[90m11:44AM[0m [32mINF[0m [1mno leaks found[0m
 
 gitleaks_dir_exit=0

@@ -1,4 +1,4 @@
-﻿HEAD a5e2a6d61bd34a41db3b5d15698624890cc582b2
+﻿HEAD 2797b6cdc6c68015a6b75706f4feac73dbd405da
 D:\tools\gitleaks.exe : 
 At line:1 char:189
 + ...  $gitOut = (D:\tools\gitleaks.exe git --verbose --config .gitleaks.to ...
@@ -12,8 +12,8 @@ At line:1 char:189
     ○ ░
     ░    gitleaks
 
-[90m3:53AM[0m [32mINF[0m [1m374 commits scanned.[0m
-[90m3:53AM[0m [32mINF[0m [1mscanned ~45581234 bytes (45.58 MB) in 18.5s[0m
-[90m3:53AM[0m [32mINF[0m [1mno leaks found[0m
+[90m11:44AM[0m [32mINF[0m [1m398 commits scanned.[0m
+[90m11:44AM[0m [32mINF[0m [1mscanned ~45970288 bytes (45.97 MB) in 8.9s[0m
+[90m11:44AM[0m [32mINF[0m [1mno leaks found[0m
 
 gitleaks_git_exit=0
