@@ -1,10 +1,12 @@
-﻿cargo :     Checking ruby-desktop v0.1.0 (D:\projects\ruby-agent\crates\ruby-desktop)
+﻿cargo :     Checking ruby-core v0.1.0 (D:\projects\ruby-agent\crates\ruby-core)
 At line:1 char:276
 + ... lippyOut = (cargo clippy --workspace --all-targets -- -D warnings 2>& ...
 +                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : NotSpecified: (    Checking ru...s\ruby-desktop):String) [], RemoteException
+    + CategoryInfo          : NotSpecified: (    Checking ru...ates\ruby-core):String) [], RemoteException
     + FullyQualifiedErrorId : NativeCommandError
  
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.17s
+    Checking ruby-remote v0.1.0 (D:\projects\ruby-agent\crates\ruby-remote)
+    Checking ruby-desktop v0.1.0 (D:\projects\ruby-agent\crates\ruby-desktop)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 51.35s
 
 clippy_exit=0
