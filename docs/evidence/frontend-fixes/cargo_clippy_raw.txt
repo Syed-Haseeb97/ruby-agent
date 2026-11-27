@@ -1,0 +1,10 @@
+﻿HEAD 862b3a5dd3ab6255f857f51cc084a13c9d530c8c
+cargo :     Checking ruby-desktop v0.1.0 (D:\projects\ruby-agent\crates\ruby-desktop)
+At line:9 char:1
++ cargo clippy --workspace --all-targets -- -D warnings 2>&1 | Out-File ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (    Checking ru...s\ruby-desktop):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 36s
+clippy_exit=0
