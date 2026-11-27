@@ -41,7 +41,12 @@ describe("AI Chat ConsoleView & Parity Suite", () => {
           dry_run: true,
           recent_steps: [],
         });
-      if (cmd === "list_background_jobs") return Promise.resolve([]);
+      if (cmd === "list_background_jobs")
+        return Promise.resolve([
+          { id: "job-42", goal: "Index workspace docs", status: "running", created_at: "10:00", output: null },
+        ]);
+      if (cmd === "get_background_job_logs")
+        return Promise.resolve(["[job-42] scanning crates...", "[job-42] indexed 42 files"]);
       if (cmd === "get_mission_mode_status") return Promise.resolve({ active: false, summary: null });
       if (cmd === "get_voice_live_status") return Promise.resolve({ status: "idle", transcript_entries: 0 });
       if (cmd === "list_alarms") return Promise.resolve([]);
@@ -257,6 +262,24 @@ describe("AI Chat ConsoleView & Parity Suite", () => {
     expect(screen.getByText("/memory")).toBeTruthy();
     expect(screen.getByText("/doctor")).toBeTruthy();
     expect(screen.getByText("/private")).toBeTruthy();
+  });
+
+  it("loads background job logs into Logs tab when clicking Logs on a job in Activity", async () => {
+    render(<ConsoleView />);
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+
+    await waitFor(() => expect(screen.getByText("Index workspace docs")).toBeTruthy());
+    const logsButtons = screen.getAllByRole("button", { name: "Logs" });
+    fireEvent.click(logsButtons[logsButtons.length - 1]);
+
+    await waitFor(() =>
+      expect(mockInvoke).toHaveBeenCalledWith("get_background_job_logs", { id: "job-42" })
+    );
+    await waitFor(() => {
+      expect(screen.getByText("[job-42] scanning crates...")).toBeTruthy();
+      expect(screen.getByText("[job-42] indexed 42 files")).toBeTruthy();
+      expect(screen.getByText("Runtime")).toBeTruthy();
+    });
   });
 
   it("never persists private session messages to localStorage", async () => {

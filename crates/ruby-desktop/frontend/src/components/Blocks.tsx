@@ -324,6 +324,7 @@ export function ActivityCard({
   subtitle,
   active = false,
   details,
+  onLogs,
   onCancel,
 }: {
   title: string;
@@ -331,6 +332,7 @@ export function ActivityCard({
   subtitle?: string;
   active?: boolean;
   details?: string;
+  onLogs?: () => void;
   onCancel?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -365,6 +367,15 @@ export function ActivityCard({
         >
           {status}
         </span>
+        {onLogs && (
+          <button
+            type="button"
+            onClick={onLogs}
+            className="shrink-0 rounded-md border border-line bg-elevated px-2 py-0.5 text-[10.5px] font-medium text-fg transition hover:bg-hover"
+          >
+            Logs
+          </button>
+        )}
         {active && onCancel && (
           <button
             type="button"

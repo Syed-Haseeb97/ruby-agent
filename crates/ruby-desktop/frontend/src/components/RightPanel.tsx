@@ -38,6 +38,9 @@ export interface RightPanelProps {
   onCancelMission?: () => void;
   bgJobs: BgJobData[];
   onCancelBgJob?: (id: string) => void;
+  onViewBgJobLogs?: (job: BgJobData) => void;
+  selectedJobLogs?: { id: string; goal: string; lines: string[] } | null;
+  onClearJobLogs?: () => void;
   // Code tab
   artifacts: CodeArtifact[];
   selectedArtifactId: string | null;
@@ -60,6 +63,9 @@ export default function RightPanel({
   onCancelMission,
   bgJobs,
   onCancelBgJob,
+  onViewBgJobLogs,
+  selectedJobLogs,
+  onClearJobLogs,
   artifacts,
   selectedArtifactId,
   onSelectArtifact,
@@ -180,6 +186,7 @@ export default function RightPanel({
                     active={isRunning}
                     subtitle={`Job ${job.id} · ${job.created_at}`}
                     details={job.output || undefined}
+                    onLogs={onViewBgJobLogs ? () => onViewBgJobLogs(job) : undefined}
                     onCancel={
                       isRunning && onCancelBgJob
                         ? () => onCancelBgJob(job.id)
@@ -254,42 +261,73 @@ export default function RightPanel({
           ))}
 
         {tab === "logs" && (
-          <div className="card-shadow flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-line bg-bg">
-            <div className="flex items-center justify-between border-b border-line bg-surface/80 px-3 py-2 text-[11px] text-muted">
-              <span className="font-mono">Runtime logs (read-only)</span>
-              {onClearLogs && logs.length > 0 && (
-                <button
-                  type="button"
-                  onClick={onClearLogs}
-                  title="Clear logs"
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition hover:bg-fg/[0.06] hover:text-fg"
-                >
-                  <Trash2 size={11} /> Clear
-                </button>
-              )}
-            </div>
-            <pre className="flex-1 overflow-auto p-3 font-mono text-[11.5px] leading-[1.6] text-fg-soft">
-              {logs.length > 0 ? (
-                logs.map((l, i) => (
-                  <div
-                    key={i}
-                    className={
-                      l.includes("ERROR") || l.includes("FAIL")
-                        ? "text-del"
-                        : l.includes("WARN")
-                          ? "text-warn"
-                          : l.includes("OK") || l.includes("PASS")
-                            ? "text-add"
-                            : "text-fg-soft/85"
-                    }
+          <div className="flex min-h-0 flex-1 flex-col gap-2.5">
+            {selectedJobLogs && (
+              <div className="card-shadow flex max-h-[48%] min-h-[120px] flex-col overflow-hidden rounded-xl border border-line bg-bg">
+                <div className="flex items-center justify-between gap-2 border-b border-line bg-surface/80 px-3 py-2 text-[11px] text-muted">
+                  <span className="truncate font-mono text-fg" title={`${selectedJobLogs.id} — ${selectedJobLogs.goal}`}>
+                    Job {selectedJobLogs.id} · {selectedJobLogs.goal}
+                  </span>
+                  {onClearJobLogs && (
+                    <button
+                      type="button"
+                      onClick={onClearJobLogs}
+                      title="Close job logs"
+                      className="shrink-0 rounded px-1.5 py-0.5 transition hover:bg-fg/[0.06] hover:text-fg"
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
+                </div>
+                <pre className="flex-1 overflow-auto p-3 font-mono text-[11.5px] leading-[1.6] text-fg-soft">
+                  {selectedJobLogs.lines.length > 0 ? (
+                    selectedJobLogs.lines.map((l, i) => (
+                      <div key={i}>{l || "\u00a0"}</div>
+                    ))
+                  ) : (
+                    <span className="text-muted">No logs recorded for this job.</span>
+                  )}
+                </pre>
+              </div>
+            )}
+
+            <div className="card-shadow flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-line bg-bg">
+              <div className="flex items-center justify-between border-b border-line bg-surface/80 px-3 py-2 text-[11px] text-muted">
+                <span className="font-mono">Runtime</span>
+                {onClearLogs && logs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearLogs}
+                    title="Clear logs"
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 transition hover:bg-fg/[0.06] hover:text-fg"
                   >
-                    {l || "\u00a0"}
-                  </div>
-                ))
-              ) : (
-                <span className="text-muted">No logs recorded.</span>
-              )}
-            </pre>
+                    <Trash2 size={11} /> Clear
+                  </button>
+                )}
+              </div>
+              <pre className="flex-1 overflow-auto p-3 font-mono text-[11.5px] leading-[1.6] text-fg-soft">
+                {logs.length > 0 ? (
+                  logs.map((l, i) => (
+                    <div
+                      key={i}
+                      className={
+                        l.includes("ERROR") || l.includes("FAIL")
+                          ? "text-del"
+                          : l.includes("WARN")
+                            ? "text-warn"
+                            : l.includes("OK") || l.includes("PASS")
+                              ? "text-add"
+                              : "text-fg-soft/85"
+                      }
+                    >
+                      {l || "\u00a0"}
+                    </div>
+                  ))
+                ) : (
+                  <span className="text-muted">No logs recorded.</span>
+                )}
+              </pre>
+            </div>
           </div>
         )}
       </div>

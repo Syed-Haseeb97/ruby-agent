@@ -4,21 +4,9 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   Bell,
   Brain,
-  CalendarClock,
-  Cpu,
-  Eye,
-  EyeOff,
-  HelpCircle,
-  Lock,
-  Mic,
   PanelLeft,
   PanelRight,
-  Radio,
   ShieldAlert,
-  Sparkles,
-  Sun,
-  Terminal,
-  Wifi,
   X,
 } from "lucide-react";
 import "./theme.css";
@@ -242,7 +230,6 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
   const [activeProviderId, setActiveProviderId] = useState<string>("gemini-primary");
   const [currentProviderModel, setCurrentProviderModel] = useState("gemini-3.8-flash");
   const [privateChat, setPrivateChat] = useState(false);
-  const [blindMode, setBlindMode] = useState(false);
 
   // Alarms & Todos & Briefing
   const [ringingAlarm, setRingingAlarm] = useState<{
@@ -276,6 +263,11 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
 
   const [bgGoal, setBgGoal] = useState("");
   const [bgJobs, setBgJobs] = useState<BgJobItem[]>([]);
+  const [selectedJobLogs, setSelectedJobLogs] = useState<{
+    id: string;
+    goal: string;
+    lines: string[];
+  } | null>(null);
   const [missionGoal, setMissionGoal] = useState("");
   const [missionWorkspace, setMissionWorkspace] = useState("D:\\projects");
   const [missionDryRun, setMissionDryRun] = useState(true);
@@ -387,7 +379,6 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
   const handleToggleBlindMode = useCallback(async () => {
     try {
       const next = await invoke<boolean>("toggle_blind_mode_cmd");
-      setBlindMode(Boolean(next));
       setNotice(next ? "Blind mode enabled" : "Blind mode disabled");
     } catch (err) {
       setErrorBanner(String(err));
@@ -530,15 +521,19 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
       .then((val) => setPrivateChat(Boolean(val)))
       .catch(() => {});
 
-    invoke<Array<{ name: string; model?: string; healthy?: boolean }>>("get_provider_chain_status")
-      .then((list) => {
-        if (Array.isArray(list) && list.length > 0) {
-          const mapped: ProviderOption[] = list.map((p) => ({
-            id: p.name,
-            name: p.name,
-            model: p.model || p.name,
-            isHealthy: p.healthy ?? true,
-          }));
+    invoke<
+      | Array<{ name?: string; provider_id?: string; model?: string; model_name?: string; healthy?: boolean }>
+      | { providers?: Array<{ provider_id?: string; model_name?: string; enabled?: boolean }> }
+    >("get_provider_chain_status")
+      .then((res) => {
+        const list = Array.isArray(res) ? res : res?.providers ?? [];
+        if (list.length > 0) {
+          const mapped: ProviderOption[] = list.map((p) => {
+            const id = ("provider_id" in p && p.provider_id) || ("name" in p && p.name) || "gemini-primary";
+            const model = ("model_name" in p && p.model_name) || ("model" in p && p.model) || id;
+            const healthy = ("enabled" in p ? p.enabled : undefined) ?? ("healthy" in p ? p.healthy : true) ?? true;
+            return { id, name: id, model, isHealthy: healthy };
+          });
           setProviders(mapped);
           setActiveProviderId(mapped[0].id);
           setCurrentProviderModel(mapped[0].model);
@@ -845,7 +840,9 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
       { label: "Remote Control", group: "Drawers", run: () => setActiveDrawer("remote") },
       { label: "Toggle Private Chat", group: "Privacy", run: handleTogglePrivate },
       { label: "Toggle Blind Mode", group: "Privacy", run: handleToggleBlindMode },
+      { label: "Toggle Awareness", group: "Privacy", run: () => setAwarenessOn((v) => !v) },
       { label: "Capture Selected Text", group: "Tools", run: handleCaptureSelection },
+      { label: "Shortcuts & Help", group: "Help", run: () => setIsHelpOpen(true) },
     ],
     [handleNewSession, toggleTheme, handleTogglePrivate, handleToggleBlindMode, handleCaptureSelection]
   );
@@ -890,13 +887,18 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
           onOpenMemory={() => setIsMemoryOpen(true)}
           onOpenSettings={() => setIsSettingsOpen(true)}
           onOpenDoctor={() => setIsDoctorOpen(true)}
+          onOpenDrawer={(d) => setActiveDrawer((prev) => (prev === d ? "none" : d))}
+          awarenessOn={awarenessOn}
+          onToggleAwareness={() => setAwarenessOn((v) => !v)}
+          onCaptureSelection={handleCaptureSelection}
+          onOpenHelp={() => setIsHelpOpen(true)}
         />
       )}
 
       {/* Center workspace */}
       <div className="relative flex min-w-0 flex-1 flex-col bg-bg">
-        {/* Compact 48px Header */}
-        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-bg/85 px-3 backdrop-blur-md">
+        {/* Compact 48px Header matching reference */}
+        <header className="flex h-12 shrink-0 items-center justify-between border-b border-line bg-bg/85 px-3 backdrop-blur-md">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
@@ -907,106 +909,32 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
             >
               <PanelLeft size={15} />
             </button>
-            <span className="truncate text-[13px] font-medium text-fg">
-              {messages.length === 0 ? "Ruby Console" : activeSessionTitle}
-            </span>
-            {privateChat && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-warn/40 bg-warn/10 px-2 py-0.5 font-mono text-[10.5px] text-warn">
-                <Lock size={10} /> Private
-              </span>
-            )}
-            {blindMode && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 font-mono text-[10.5px] text-muted">
-                <EyeOff size={10} /> Blind
-              </span>
-            )}
-            {remoteStatus?.paired && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-add/40 bg-add/10 px-2 py-0.5 font-mono text-[10.5px] text-add">
-                <Wifi size={10} /> Remote
+            {messages.length > 0 && (
+              <span className="truncate text-[13px] font-medium text-fg">
+                {activeSessionTitle}
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-1">
-            {(
-              [
-                { id: "briefing", label: "Briefing", icon: Sun },
-                { id: "alarms", label: "Alarms", icon: CalendarClock },
-                { id: "operator", label: "Operator", icon: Cpu },
-                { id: "mission", label: "Mission", icon: Sparkles },
-                { id: "voice", label: "Voice", icon: Mic },
-                { id: "remote", label: "Remote", icon: Radio },
-              ] as const
-            ).map((d) => {
-              const Icon = d.icon;
-              const active = activeDrawer === d.id;
-              return (
-                <button
-                  key={d.id}
-                  type="button"
-                  onClick={() => setActiveDrawer(active ? "none" : d.id)}
-                  className={`hidden sm:inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55 ${
-                    active
-                      ? "bg-elevated text-fg border border-line-strong"
-                      : "text-muted hover:bg-hover hover:text-fg"
-                  }`}
-                >
-                  <Icon size={12} />
-                  <span>{d.label}</span>
-                </button>
-              );
-            })}
-
-            <button
-              type="button"
-              data-testid="awareness-toggle"
-              onClick={() => setAwarenessOn((v) => !v)}
-              title="Toggle context awareness"
-              aria-label={awarenessOn ? "Awareness ON" : "Awareness OFF"}
-              className={`grid size-8 place-items-center rounded-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55 ${
-                awarenessOn ? "text-fg hover:bg-hover" : "text-muted/50 hover:bg-hover"
-              }`}
-            >
-              <Eye size={14} />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleCaptureSelection}
-              title="Capture selected text"
-              aria-label="Capture selected text"
-              className="grid size-8 place-items-center rounded-lg text-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
-            >
-              <Terminal size={14} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsHelpOpen(true)}
-              title="Shortcuts & Help"
-              aria-label="Help"
-              className="grid size-8 place-items-center rounded-lg text-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
-            >
-              <HelpCircle size={14} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setRightPanelOpen((v) => !v)}
-              title="Toggle inspector panel (Ctrl+J)"
-              aria-label="Toggle right panel"
-              className={`grid size-8 place-items-center rounded-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55 ${
-                rightPanelOpen ? "bg-elevated text-fg" : "text-muted hover:bg-hover hover:text-fg"
-              }`}
-            >
-              <PanelRight size={15} />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setRightPanelOpen((v) => !v)}
+            title="Toggle inspector panel (Ctrl+J)"
+            aria-label="Toggle right panel"
+            className={`grid size-8 place-items-center rounded-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55 ${
+              rightPanelOpen ? "bg-elevated text-fg" : "text-muted hover:bg-hover hover:text-fg"
+            }`}
+          >
+            <PanelRight size={15} />
+          </button>
         </header>
 
         {/* Status / Alert Banners */}
         {notice && (
-          <div className="flex items-center justify-between gap-2 border-b border-line bg-surface px-4 py-1.5 text-[12px] text-fg">
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 border-b border-line bg-elevated px-4 py-2 text-[12px] text-fg"
+          >
             <span>{notice}</span>
             <button
               type="button"
@@ -1039,44 +967,52 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
         )}
 
         {ringingAlarm && (
-          <div className="flex items-center justify-between gap-3 border-b border-warn/40 bg-warn/10 px-4 py-2 text-[12.5px]">
-            <div className="flex items-center gap-2 text-warn font-medium">
-              <Bell size={14} />
-              <span>
-                Alarm: {ringingAlarm.label} ({ringingAlarm.formatted_time})
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={async () => {
-                  await invoke("snooze_alarm_cmd", { id: ringingAlarm.id, minutes: 5 }).catch(() => {});
-                  setRingingAlarm(null);
-                }}
-                className="rounded-lg border border-line bg-elevated px-2.5 py-1 text-[11.5px] text-fg hover:bg-hover"
-              >
-                Snooze 5m
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  await invoke("snooze_alarm_cmd", { id: ringingAlarm.id, minutes: 10 }).catch(() => {});
-                  setRingingAlarm(null);
-                }}
-                className="rounded-lg border border-line bg-elevated px-2.5 py-1 text-[11.5px] text-fg hover:bg-hover"
-              >
-                Snooze 10m
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  await invoke("dismiss_alarm_cmd", { id: ringingAlarm.id }).catch(() => {});
-                  setRingingAlarm(null);
-                }}
-                className="rounded-lg bg-accent px-2.5 py-1 text-[11.5px] font-medium text-bg hover:opacity-90"
-              >
-                Dismiss
-              </button>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Ringing Alarm"
+            className="fixed inset-0 z-50 grid place-items-center bg-black/55 backdrop-blur-[3px] p-4"
+          >
+            <div className="float-shadow rise w-full max-w-md rounded-2xl border border-line-strong bg-elevated p-5 space-y-4">
+              <div className="flex items-center gap-2.5 text-warn font-medium text-[14px]">
+                <Bell size={16} />
+                <span>Alarm: {ringingAlarm.label}</span>
+              </div>
+              <div className="font-mono text-[12.5px] text-muted">
+                Scheduled time: {ringingAlarm.formatted_time}
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await invoke("snooze_alarm_cmd", { id: ringingAlarm.id, minutes: 5 }).catch(() => {});
+                    setRingingAlarm(null);
+                  }}
+                  className="rounded-lg border border-line bg-surface px-3 py-1.5 text-[12px] text-fg hover:bg-hover"
+                >
+                  Snooze 5m
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await invoke("snooze_alarm_cmd", { id: ringingAlarm.id, minutes: 10 }).catch(() => {});
+                    setRingingAlarm(null);
+                  }}
+                  className="rounded-lg border border-line bg-surface px-3 py-1.5 text-[12px] text-fg hover:bg-hover"
+                >
+                  Snooze 10m
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await invoke("dismiss_alarm_cmd", { id: ringingAlarm.id }).catch(() => {});
+                    setRingingAlarm(null);
+                  }}
+                  className="rounded-lg bg-accent px-3.5 py-1.5 text-[12px] font-medium text-bg hover:opacity-90"
+                >
+                  Dismiss
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -1620,10 +1556,6 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
           <div className="shrink-0 px-5 pb-4 pt-2">
             <div className="mx-auto max-w-[684px]">
               {composerElement(false)}
-              <div className="mt-1.5 flex items-center justify-between px-2 font-mono text-[10.5px] text-muted">
-                <span>Enter to send · Shift+Enter for newline · / for commands</span>
-                <span>Ctrl+K Palette</span>
-              </div>
             </div>
           </div>
         )}
@@ -1644,6 +1576,22 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
           onCancelMission={() => invoke("stop_mission_mode").catch(() => {})}
           bgJobs={bgJobs}
           onCancelBgJob={(id) => invoke("cancel_background_job", { id }).catch(() => {})}
+          onViewBgJobLogs={async (job) => {
+            try {
+              const lines = await invoke<string[]>("get_background_job_logs", { id: job.id });
+              setSelectedJobLogs({
+                id: job.id,
+                goal: job.goal,
+                lines: Array.isArray(lines) ? lines : [],
+              });
+              setRightTab("logs");
+              setRightPanelOpen(true);
+            } catch (err) {
+              setErrorBanner(`Failed to load job logs: ${String(err)}`);
+            }
+          }}
+          selectedJobLogs={selectedJobLogs}
+          onClearJobLogs={() => setSelectedJobLogs(null)}
           artifacts={codeArtifacts}
           selectedArtifactId={selectedArtifactId}
           onSelectArtifact={setSelectedArtifactId}

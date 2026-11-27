@@ -1,10 +1,17 @@
 import {
   Brain,
+  CalendarClock,
   Command,
   Cpu,
+  Eye,
+  EyeOff,
+  HelpCircle,
+  Mic,
   Moon,
   Plus,
+  Radio,
   Settings,
+  Sparkles,
   Stethoscope,
   Sun,
   Terminal,
@@ -31,6 +38,11 @@ export interface SidebarProps {
   onOpenMemory: () => void;
   onOpenSettings: () => void;
   onOpenDoctor: () => void;
+  onOpenDrawer: (drawer: "briefing" | "alarms" | "operator" | "mission" | "voice" | "remote") => void;
+  awarenessOn: boolean;
+  onToggleAwareness: () => void;
+  onCaptureSelection: () => void;
+  onOpenHelp: () => void;
 }
 
 export default function Sidebar({
@@ -45,6 +57,11 @@ export default function Sidebar({
   onOpenMemory,
   onOpenSettings,
   onOpenDoctor,
+  onOpenDrawer,
+  awarenessOn,
+  onToggleAwareness,
+  onCaptureSelection,
+  onOpenHelp,
 }: SidebarProps) {
   const groups = GROUP_ORDER.filter((g) => sessions.some((s) => s.group === g));
 
@@ -120,6 +137,62 @@ export default function Sidebar({
             {providerLabel}
           </span>
         </div>
+        <div className="flex items-center justify-between gap-0.5 pb-1">
+          <button
+            type="button"
+            onClick={() => onOpenDrawer("briefing")}
+            title="Morning Briefing"
+            aria-label="Morning Briefing"
+            className="rounded-md p-1.5 transition hover:bg-fg/[0.06] hover:text-fg"
+          >
+            <Sun size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenDrawer("alarms")}
+            title="Alarms & Todos"
+            aria-label="Alarms & Todos"
+            className="rounded-md p-1.5 transition hover:bg-fg/[0.06] hover:text-fg"
+          >
+            <CalendarClock size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenDrawer("operator")}
+            title="Operator & Background Jobs"
+            aria-label="Operator & Background Jobs"
+            className="rounded-md p-1.5 transition hover:bg-fg/[0.06] hover:text-fg"
+          >
+            <Cpu size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenDrawer("mission")}
+            title="Mission Mode"
+            aria-label="Mission Mode"
+            className="rounded-md p-1.5 transition hover:bg-fg/[0.06] hover:text-fg"
+          >
+            <Sparkles size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenDrawer("voice")}
+            title="Voice Live"
+            aria-label="Voice Live"
+            className="rounded-md p-1.5 transition hover:bg-fg/[0.06] hover:text-fg"
+          >
+            <Mic size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenDrawer("remote")}
+            title="Remote Control"
+            aria-label="Remote Control"
+            className="rounded-md p-1.5 transition hover:bg-fg/[0.06] hover:text-fg"
+          >
+            <Radio size={13} />
+          </button>
+        </div>
         <div className="flex items-center justify-between gap-0.5">
           <button
             type="button"
@@ -147,6 +220,39 @@ export default function Sidebar({
             className="rounded-md p-1.5 transition hover:bg-fg/[0.06] hover:text-fg"
           >
             <Stethoscope size={13} />
+          </button>
+          <button
+            type="button"
+            data-testid="awareness-toggle"
+            onClick={onToggleAwareness}
+            title={awarenessOn ? "Awareness ON" : "Awareness OFF"}
+            aria-label={awarenessOn ? "Awareness ON" : "Awareness OFF"}
+            className="relative rounded-md p-1.5 transition hover:bg-fg/[0.06] hover:text-fg"
+          >
+            {awarenessOn ? <Eye size={13} /> : <EyeOff size={13} />}
+            <span
+              className={`absolute right-1 top-1 size-1.5 rounded-full ${
+                awarenessOn ? "bg-add" : "bg-muted/40"
+              }`}
+            />
+          </button>
+          <button
+            type="button"
+            onClick={onCaptureSelection}
+            title="Capture selected text"
+            aria-label="Capture selected text"
+            className="rounded-md p-1.5 transition hover:bg-fg/[0.06] hover:text-fg"
+          >
+            <Terminal size={13} />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenHelp}
+            title="Shortcuts & Help"
+            aria-label="Help"
+            className="rounded-md p-1.5 transition hover:bg-fg/[0.06] hover:text-fg"
+          >
+            <HelpCircle size={13} />
           </button>
           <div className="ml-auto flex items-center gap-0.5">
             <button
