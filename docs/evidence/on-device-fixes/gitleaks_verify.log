@@ -1,0 +1,38 @@
+HEAD ea72b188b4f2f325382a3990884298d154f15a2a
+=== gitleaks git --verbose --config .gitleaks.toml ===
+gitleaks.exe : 
+At line:1 char:1480
++ ... ; $gout1 = (& D:\tools\gitleaks.exe git --verbose --config .gitleaks. ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    ○
+    │╲
+    │ ○
+    ○ ░
+    ░    gitleaks
+
+[90m1:16PM[0m [32mINF[0m [1m476 commits scanned.[0m
+[90m1:16PM[0m [32mINF[0m [1mscanned ~48771257 bytes (48.77 MB) in 8.84s[0m
+[90m1:16PM[0m [32mINF[0m [1mno leaks found[0m
+
+gitleaks_git_exit=0
+=== gitleaks dir . --config .gitleaks.toml -v ===
+gitleaks.exe : 
+At line:1 char:1778
++ ... ; $gout2 = (& D:\tools\gitleaks.exe dir . --config .gitleaks.toml -v  ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    ○
+    │╲
+    │ ○
+    ○ ░
+    ░    gitleaks
+
+[90m1:16PM[0m [32mINF[0m [1mscanned ~8186922 bytes (8.19 MB) in 1.15s[0m
+[90m1:16PM[0m [32mINF[0m [1mno leaks found[0m
+
+gitleaks_dir_exit=0
