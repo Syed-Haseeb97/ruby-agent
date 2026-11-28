@@ -297,6 +297,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_thinking_level() -> String {
+    "high".to_string()
+}
+
 /// Application-level configuration settings including CLI runner toggles.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct AppConfig {
@@ -304,6 +308,10 @@ pub struct AppConfig {
     pub gemini_cli_enabled: bool,
     #[serde(default = "default_true")]
     pub auto_rollback_on_failure: bool,
+    #[serde(default = "default_true")]
+    pub read_every_reply_aloud: bool,
+    #[serde(default = "default_thinking_level")]
+    pub chat_thinking_level: String,
 }
 
 impl Default for AppConfig {
@@ -311,6 +319,8 @@ impl Default for AppConfig {
         Self {
             gemini_cli_enabled: false,
             auto_rollback_on_failure: true,
+            read_every_reply_aloud: true,
+            chat_thinking_level: default_thinking_level(),
         }
     }
 }

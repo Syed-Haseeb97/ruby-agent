@@ -71,6 +71,10 @@ pub struct AppState {
     pub pending_memory_deletes: Arc<Mutex<std::collections::HashMap<String, Vec<i64>>>>,
     pub api_skill_executor: Arc<ruby_core::api_skills::ApiSkillExecutor>,
     pub disabled_api_skills: Arc<Mutex<std::collections::HashSet<String>>>,
+    pub last_failed_skill: Arc<Mutex<Option<(ruby_core::api_skills::RoutedSkillCall, String)>>>,
+    pub provider_chat_client: Arc<ruby_core::provider_chain::ProviderChainChatClient>,
+    pub read_every_reply_aloud: Arc<AtomicBool>,
+    pub chat_thinking_level: Arc<Mutex<String>>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -373,9 +377,11 @@ pub fn run() {
         std::env::var("FREELLMAPI_API_KEY").ok(),
         None,
     );
-    let chat_client: Arc<dyn ChatClient> = Arc::new(
-        ruby_core::provider_chain::ProviderChainChatClient::new(Arc::clone(&provider_chain)),
-    );
+    let provider_chat_client = Arc::new(ruby_core::provider_chain::ProviderChainChatClient::new(
+        Arc::clone(&provider_chain),
+    ));
+    provider_chat_client.set_thinking_level(&startup_cfg.chat_thinking_level);
+    let chat_client: Arc<dyn ChatClient> = provider_chat_client.clone();
     let startup_t0 = std::time::Instant::now();
     let paths = ruby_config::RubyPaths::resolve();
     let trusted_roots = vec![paths.workspace_dir.clone()];
@@ -611,6 +617,10 @@ pub fn run() {
         pending_memory_deletes: Arc::new(Mutex::new(std::collections::HashMap::new())),
         api_skill_executor: Arc::clone(&api_skill_executor),
         disabled_api_skills: Arc::new(Mutex::new(std::collections::HashSet::new())),
+        last_failed_skill: Arc::new(Mutex::new(None)),
+        provider_chat_client,
+        read_every_reply_aloud: Arc::new(AtomicBool::new(startup_app_cfg.read_every_reply_aloud)),
+        chat_thinking_level: Arc::new(Mutex::new(startup_app_cfg.chat_thinking_level.clone())),
     });
 
     #[cfg(feature = "test-capture")]
@@ -1033,6 +1043,17 @@ pub fn run() {
                 // 2. 1-second tick loop (runs even when console window is closed)
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    // Global OrbStateMachine tick (4s Error auto-clear & 30s state watchdog)
+                    {
+                        let tick_ev = {
+                            let mut sm = sched_orb.lock().unwrap();
+                            let now_ms = sm.monotonic_ms();
+                            sm.tick(now_ms)
+                        };
+                        if let Some(next) = tick_ev {
+                            emit_orb_state(&sched_app, &sched_seq, next);
+                        }
+                    }
                     if let Ok(fired) = sched_loop.tick_due_alarms() {
                         for ev in fired {
                             // Set Orb to attention state via OrbStateMachine (no blinking/pulsing)
@@ -1150,7 +1171,8 @@ pub fn run() {
                                 }
                                 "Speaking" => {
                                     let req = sm.begin_request();
-                                    sm.complete_request(req, ruby_core::Emotion::Neutral, true)
+                                    let now_ms = sm.monotonic_ms();
+                                    sm.complete_request_at(req, ruby_core::Emotion::Neutral, 16, false, now_ms)
                                         .unwrap_or_else(|| sm.current())
                                 }
                                 "Error" => sm.set_error(),

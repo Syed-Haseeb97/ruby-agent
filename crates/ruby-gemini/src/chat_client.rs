@@ -143,6 +143,7 @@ pub struct GeminiChatClient {
     pub allow_third_party_fallback: bool,
     pub system_prompt: String,
     pub base_url: Option<String>,
+    pub chat_thinking_level: Arc<Mutex<String>>,
     pub client: reqwest::Client,
     pub timeout_config: ChatTimeoutConfig,
     pub primary_unhealthy_until: Arc<Mutex<Option<Instant>>>,
@@ -171,8 +172,9 @@ impl GeminiChatClient {
             allow_third_party_fallback: allow_third_party,
             system_prompt: system_prompt.into(),
             base_url: None,
+            chat_thinking_level: Arc::new(Mutex::new("high".to_string())),
             client: reqwest::Client::builder()
-                .connect_timeout(Duration::from_millis(1500))
+                .connect_timeout(Duration::from_millis(4000))
                 .build()
                 .unwrap_or_default(),
             timeout_config: ChatTimeoutConfig::default(),
@@ -180,6 +182,17 @@ impl GeminiChatClient {
             google_quota_exhausted_until: Arc::new(Mutex::new(None)),
             last_served_backend: Arc::new(Mutex::new("none".to_string())),
         }
+    }
+
+    pub fn set_thinking_level(&self, level: &str) {
+        if let Ok(mut guard) = self.chat_thinking_level.lock() {
+            *guard = level.to_string();
+        }
+    }
+
+    pub fn with_thinking_level(self, level: impl Into<String>) -> Self {
+        self.set_thinking_level(&level.into());
+        self
     }
 
     pub fn with_base_url(mut self, url: impl Into<String>) -> Self {
@@ -385,14 +398,27 @@ impl GeminiChatClient {
             "parts": [{"text": new_message}]
         }));
 
-        let initial_level = crate::thinking_level_for_model(model);
+        let configured_level = self.chat_thinking_level.lock().ok().map(|g| g.clone());
+        let initial_level = crate::thinking_level_for_chat(model, configured_level.as_deref());
         let mut thinking_level_opt: Option<&'static str> = Some(initial_level);
+        let mut max_output_tokens: u32 = 4096;
 
-        for attempt in 0..2 {
+        for attempt in 0..4 {
             let mut gen_cfg = serde_json::json!({
                 "temperature": 0.2,
-                "maxOutputTokens": 900,
-                "responseMimeType": "application/json"
+                "maxOutputTokens": max_output_tokens,
+                "responseMimeType": "application/json",
+                "responseSchema": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "response": { "type": "STRING" },
+                        "emotion": {
+                            "type": "STRING",
+                            "enum": ["neutral", "happy", "excited", "sad", "empathetic", "curious", "surprised"]
+                        }
+                    },
+                    "required": ["response", "emotion"]
+                }
             });
             if let Some(level) = thinking_level_opt {
                 gen_cfg["thinkingConfig"] = serde_json::json!({ "thinkingLevel": level });
@@ -430,9 +456,12 @@ impl GeminiChatClient {
             }
             if status >= 400 {
                 let body = resp.text().await.unwrap_or_default();
-                if attempt == 0 && crate::is_thinking_invalid_argument(status, &body) {
-                    warn!(status, "chat_thinking_config_rejected_retrying");
-                    thinking_level_opt = None;
+                if attempt < 3 && crate::is_thinking_invalid_argument(status, &body) {
+                    warn!(status, level = ?thinking_level_opt, "chat_thinking_config_rejected_retrying");
+                    thinking_level_opt = match thinking_level_opt {
+                        Some("high") => Some("medium"),
+                        _ => None,
+                    };
                     continue;
                 }
                 return Err(CallError::Api(format!("Status {}: {}", status, body)));
@@ -442,6 +471,18 @@ impl GeminiChatClient {
                 .json()
                 .await
                 .map_err(|e| CallError::Api(e.to_string()))?;
+
+            let finish_reason = json_val["candidates"][0]["finishReason"]
+                .as_str()
+                .unwrap_or("");
+            if finish_reason == "MAX_TOKENS" && max_output_tokens < 8192 {
+                warn!(
+                    max_output_tokens,
+                    "gemini_max_tokens_retrying_larger_budget"
+                );
+                max_output_tokens = 8192;
+                continue;
+            }
 
             let candidate_text = json_val["candidates"][0]["content"]["parts"][0]["text"]
                 .as_str()
@@ -598,5 +639,58 @@ mod tests {
         let t2 = cfg.compute_primary_timeout(1000);
         assert!(t2 > t1);
         assert!(t2 <= Duration::from_millis(cfg.primary_cap_ms));
+    }
+
+    #[tokio::test]
+    #[ignore = "live gemini 3.8-flash high thinking level check"]
+    async fn test_live_gemini_38_flash_high_thinking() {
+        let key = crate::get_gemini_api_key().expect("GEMINI_API_KEY must be configured");
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(45))
+            .build()
+            .unwrap();
+        let url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent";
+        let payload = serde_json::json!({
+            "contents": [{ "parts": [{ "text": "Reply in JSON with response and emotion: What is 17 * 23?" }] }],
+            "generationConfig": {
+                "temperature": 0.2,
+                "maxOutputTokens": 4096,
+                "responseMimeType": "application/json",
+                "responseSchema": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "response": { "type": "STRING" },
+                        "emotion": {
+                            "type": "STRING",
+                            "enum": ["neutral", "happy", "excited", "sad", "empathetic", "curious", "surprised"]
+                        }
+                    },
+                    "required": ["response", "emotion"]
+                },
+                "thinkingConfig": { "thinkingLevel": "high" }
+            }
+        });
+        let t0 = std::time::Instant::now();
+        let resp = client
+            .post(url)
+            .header("x-goog-api-key", key)
+            .header("content-type", "application/json")
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        println!(
+            "LIVE_38_HIGH status={} latency_ms={} body={}",
+            status.as_u16(),
+            t0.elapsed().as_millis(),
+            body
+        );
+        assert!(
+            status.is_success(),
+            "gemini-3.8-flash high thinking rejected: {status} {body}"
+        );
     }
 }

@@ -13,6 +13,7 @@ import {
   SquareTerminal,
   X,
 } from "lucide-react";
+import ThinkingIndicator from "./ThinkingIndicator";
 import type {
   ApprovalData,
   DiffData,
@@ -88,11 +89,20 @@ export function TracePill({
         className="inline-flex items-center gap-2 rounded-full border border-line bg-surface/90 px-3 py-1 text-[12px] text-muted transition hover:border-line-strong hover:text-fg"
       >
         {activeTrace ? (
-          <Loader2 size={12} className="animate-spin text-accent" />
+          <ThinkingIndicator
+            compact
+            activityLabel={
+              activeTrace.kind === "thinking"
+                ? undefined
+                : `${activeTrace.title}${activeTrace.detail ? ` ${activeTrace.detail}` : ""}…`
+            }
+          />
         ) : (
-          <Sparkles size={12} className="text-accent" />
+          <>
+            <Sparkles size={12} className="text-accent" />
+            <span>{summaryLabel}</span>
+          </>
         )}
-        <span className={activeTrace ? "shimmer font-medium" : ""}>{summaryLabel}</span>
         <ChevronRight
           size={12}
           className={`transition-transform ${open ? "rotate-90" : ""}`}

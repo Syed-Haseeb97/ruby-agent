@@ -118,12 +118,21 @@ impl RubyDoctor {
         // 9. Optional Network Diagnostics
         if opt_in_network {
             Self::check_network_connectivity(&mut report).await;
+            Self::check_api_reachability(&mut report).await;
         } else {
             report.add(DiagnosticItem {
                 category: "Network".into(),
                 name: "API & Telegram Connectivity".into(),
                 status: DiagnosticStatus::Pass,
                 message: "Network test skipped (opt-in required)".into(),
+                remedy: None,
+            });
+            report.add(DiagnosticItem {
+                category: "Network".into(),
+                name: "API reachability".into(),
+                status: DiagnosticStatus::Pass,
+                message: "Skipped (opt-in network probe to open-meteo, frankfurter, wikipedia)"
+                    .into(),
                 remedy: None,
             });
         }
@@ -525,6 +534,71 @@ impl RubyDoctor {
                 "Unreachable".into()
             },
             remedy: Some("Verify internet connection or check firewall proxy rules".into()),
+        });
+    }
+
+    async fn check_api_reachability(report: &mut DoctorReport) {
+        let targets = [
+            (
+                "open-meteo",
+                "https://api.open-meteo.com/v1/forecast?latitude=17.385&longitude=78.4867&current_weather=true",
+            ),
+            (
+                "frankfurter",
+                "https://api.frankfurter.app/latest?from=USD&to=INR",
+            ),
+            (
+                "wikipedia",
+                "https://en.wikipedia.org/api/rest_v1/page/summary/Earth",
+            ),
+        ];
+
+        let client = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(4))
+            .timeout(std::time::Duration::from_secs(6))
+            .user_agent("RubyAssistant/0.1")
+            .build()
+            .unwrap_or_default();
+
+        let mut parts = Vec::new();
+        let mut all_ok = true;
+        for (name, url) in targets {
+            let t0 = std::time::Instant::now();
+            match client.get(url).send().await {
+                Ok(resp) => {
+                    let ms = t0.elapsed().as_millis();
+                    let code = resp.status().as_u16();
+                    if !resp.status().is_success() {
+                        all_ok = false;
+                    }
+                    parts.push(format!("{name}: HTTP {code} ({ms}ms)"));
+                }
+                Err(e) => {
+                    all_ok = false;
+                    let ms = t0.elapsed().as_millis();
+                    let detail = crate::api_skills::format_reqwest_error_chain(&e, url, ms);
+                    parts.push(format!("{name}: ERR ({detail})"));
+                }
+            }
+        }
+
+        report.add(DiagnosticItem {
+            category: "Network".into(),
+            name: "API reachability".into(),
+            status: if all_ok {
+                DiagnosticStatus::Pass
+            } else {
+                DiagnosticStatus::Warn
+            },
+            message: parts.join(" | "),
+            remedy: if all_ok {
+                None
+            } else {
+                Some(
+                    "Check internet, DNS, proxy, or firewall settings for blocked API domains"
+                        .into(),
+                )
+            },
         });
     }
 }

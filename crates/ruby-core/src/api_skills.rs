@@ -403,8 +403,37 @@ pub trait ApiHttpTransport: Send + Sync {
     async fn get_json(&self, req: &ValidatedRequest) -> Result<RawHttpResponse, ApiSkillError>;
 }
 
+/// Walks `std::error::Error::source()` chain and builds a non-secret technical diagnostic string.
+pub fn format_reqwest_error_chain(e: &reqwest::Error, url: &str, elapsed_ms: u128) -> String {
+    let mut chain = format!("{e}");
+    let mut src = std::error::Error::source(e);
+    while let Some(s) = src {
+        chain.push_str(&format!(" <- {s}"));
+        src = std::error::Error::source(s);
+    }
+    format!(
+        "request to {url} failed in {elapsed_ms}ms [is_connect={}, is_timeout={}, is_request={}]: {chain}",
+        e.is_connect(),
+        e.is_timeout(),
+        e.is_request(),
+    )
+}
+
+/// Maps common Indian/major city codes and abbreviations to canonical (display_name, lat, lon).
+pub fn resolve_city_alias(city: &str) -> Option<(&'static str, f64, f64)> {
+    match city.trim().to_ascii_lowercase().as_str() {
+        "hyd" | "hyderabad" => Some(("Hyderabad", 17.385, 78.4867)),
+        "blr" | "bengaluru" | "bangalore" => Some(("Bengaluru", 12.9716, 77.5946)),
+        "bom" | "mumbai" => Some(("Mumbai", 19.0760, 72.8777)),
+        "del" | "delhi" | "new delhi" => Some(("New Delhi", 28.6139, 77.2090)),
+        "maa" | "chennai" => Some(("Chennai", 13.0827, 80.2707)),
+        "ccu" | "kolkata" => Some(("Kolkata", 22.5726, 88.3639)),
+        _ => None,
+    }
+}
+
 /// Production `reqwest` transport enforcing HTTPS, JSON Accept, no off-domain redirects,
-/// timeout, and `max_body_bytes` cap.
+/// connect/total timeouts, full error-chain logging, 1 retry on connect/timeout errors, and `max_body_bytes` cap.
 pub struct ReqwestApiTransport;
 
 #[async_trait]
@@ -438,22 +467,48 @@ impl ApiHttpTransport for ReqwestApiTransport {
             attempt.follow()
         });
 
+        let total_secs = req.timeout_secs.clamp(1, 8);
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(req.timeout_secs))
+            .connect_timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(total_secs))
             .redirect(redirect_policy)
             .user_agent("RubyAssistant/0.1")
             .build()
             .map_err(|e| ApiSkillError::Http(e.to_string()))?;
 
-        let mut builder = client
-            .get(req.url.clone())
-            .header(reqwest::header::ACCEPT, "application/json");
-        for (k, v) in &req.headers {
-            builder = builder.header(k.as_str(), v.as_str());
-        }
+        let mut resp_opt = None;
+        for attempt in 0..2 {
+            let mut builder = client
+                .get(req.url.clone())
+                .header(reqwest::header::ACCEPT, "application/json");
+            for (k, v) in &req.headers {
+                builder = builder.header(k.as_str(), v.as_str());
+            }
 
-        let mut resp = builder.send().await.map_err(|e| {
-            ApiSkillError::Http(format!("request to {} failed: {e}", req.redacted_url))
+            let t0 = Instant::now();
+            match builder.send().await {
+                Ok(r) => {
+                    resp_opt = Some(r);
+                    break;
+                }
+                Err(e) => {
+                    let elapsed_ms = t0.elapsed().as_millis();
+                    let detail = format_reqwest_error_chain(&e, &req.redacted_url, elapsed_ms);
+                    let retryable = e.is_connect() || e.is_timeout();
+                    warn!(attempt, retryable, detail = %detail, "api_skill_http_send_failed");
+                    if attempt == 0 && retryable {
+                        tokio::time::sleep(Duration::from_millis(400)).await;
+                        continue;
+                    }
+                    return Err(ApiSkillError::Http(detail));
+                }
+            }
+        }
+        let mut resp = resp_opt.ok_or_else(|| {
+            ApiSkillError::Http(format!(
+                "request to {} failed without response",
+                req.redacted_url
+            ))
         })?;
 
         let status = resp.status().as_u16();
@@ -1259,8 +1314,21 @@ impl ApiSkillExecutor {
         Ok(Some(resp))
     }
 
-    /// Executes a routed skill call (or direct skill invocation with params).
+    /// Executes a routed skill call (or direct skill invocation with params) within a 12s budget.
     pub async fn execute_routed(
+        &self,
+        call: &RoutedSkillCall,
+    ) -> Result<ApiSkillResponse, ApiSkillError> {
+        match tokio::time::timeout(Duration::from_secs(12), self.execute_routed_inner(call)).await {
+            Ok(res) => res,
+            Err(_) => Err(ApiSkillError::Http(format!(
+                "API skill '{}' exceeded 12s total wall-clock budget",
+                call.skill_id
+            ))),
+        }
+    }
+
+    async fn execute_routed_inner(
         &self,
         call: &RoutedSkillCall,
     ) -> Result<ApiSkillResponse, ApiSkillError> {
@@ -1350,34 +1418,39 @@ impl ApiSkillExecutor {
             .find(|e| e.name == "forecast")
             .ok_or_else(|| ApiSkillError::NotFound("open_meteo.forecast".to_string()))?;
 
-        let mut geo_params = HashMap::new();
-        geo_params.insert("name".to_string(), city.to_string());
-        geo_params.insert("count".to_string(), "1".to_string());
-        let (geo_json, _) = self
-            .fetch_endpoint(manifest, geocode_ep, &geo_params)
-            .await?;
+        let (resolved_name, lat, lon) = if let Some((name, lat, lon)) = resolve_city_alias(city) {
+            (name.to_string(), lat, lon)
+        } else {
+            let mut geo_params = HashMap::new();
+            geo_params.insert("name".to_string(), city.to_string());
+            geo_params.insert("count".to_string(), "1".to_string());
+            let (geo_json, _) = self
+                .fetch_endpoint(manifest, geocode_ep, &geo_params)
+                .await?;
 
-        let first = geo_json
-            .get("results")
-            .and_then(|r| r.as_array())
-            .and_then(|a| a.first())
-            .ok_or_else(|| {
-                ApiSkillError::Http(format!("No geocoding results found for '{city}'"))
-            })?;
+            let first = geo_json
+                .get("results")
+                .and_then(|r| r.as_array())
+                .and_then(|a| a.first())
+                .ok_or_else(|| {
+                    ApiSkillError::Http(format!("No geocoding results found for '{city}'"))
+                })?;
 
-        let lat = first
-            .get("latitude")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| ApiSkillError::InvalidJson("missing latitude".to_string()))?;
-        let lon = first
-            .get("longitude")
-            .and_then(|v| v.as_f64())
-            .ok_or_else(|| ApiSkillError::InvalidJson("missing longitude".to_string()))?;
-        let resolved_name = first
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or(city)
-            .to_string();
+            let lat = first
+                .get("latitude")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| ApiSkillError::InvalidJson("missing latitude".to_string()))?;
+            let lon = first
+                .get("longitude")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| ApiSkillError::InvalidJson("missing longitude".to_string()))?;
+            let name = first
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or(city)
+                .to_string();
+            (name, lat, lon)
+        };
 
         let mut fc_params = HashMap::new();
         fc_params.insert("latitude".to_string(), lat.to_string());
@@ -2438,5 +2511,129 @@ path = "/v1"
             .unwrap();
         assert_eq!(resp_us.skill_id, "nager_date");
         assert!(resp_us.spoken_summary.contains("New Year's Day"));
+    }
+
+    #[tokio::test]
+    #[ignore = "live network diagnostic against exact failing open-meteo URL"]
+    async fn test_live_open_meteo_10x_reqwest_diagnostic() {
+        let url = "https://api.open-meteo.com/v1/forecast?latitude=17.38405&longitude=78.45636&current_weather=true";
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(8))
+            .user_agent("RubyAssistant/0.1")
+            .build()
+            .unwrap();
+
+        let mut ok_count = 0usize;
+        for i in 1..=10 {
+            let t0 = Instant::now();
+            match client
+                .get(url)
+                .header(reqwest::header::ACCEPT, "application/json")
+                .send()
+                .await
+            {
+                Ok(resp) => {
+                    let status = resp.status();
+                    let body = resp.text().await.unwrap_or_default();
+                    let ms = t0.elapsed().as_millis();
+                    if status.is_success() {
+                        ok_count += 1;
+                    }
+                    println!(
+                        "default_client run={i} status={status} ms={ms} body_len={}",
+                        body.len()
+                    );
+                }
+                Err(e) => {
+                    let ms = t0.elapsed().as_millis();
+                    let mut chain = format!("{e}");
+                    let mut src = std::error::Error::source(&e);
+                    while let Some(s) = src {
+                        chain.push_str(&format!(" <- {s}"));
+                        src = std::error::Error::source(s);
+                    }
+                    println!(
+                        "default_client run={i} ERR ms={ms} is_connect={} is_timeout={} is_request={} chain={chain}",
+                        e.is_connect(),
+                        e.is_timeout(),
+                        e.is_request()
+                    );
+                }
+            }
+        }
+        println!("default_client summary: ok={ok_count}/10");
+
+        let ipv4_client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(8))
+            .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+            .user_agent("RubyAssistant/0.1")
+            .build()
+            .unwrap();
+        let mut ipv4_ok = 0usize;
+        for i in 1..=5 {
+            let t0 = Instant::now();
+            match ipv4_client
+                .get(url)
+                .header(reqwest::header::ACCEPT, "application/json")
+                .send()
+                .await
+            {
+                Ok(resp) => {
+                    let status = resp.status();
+                    let _ = resp.text().await;
+                    if status.is_success() {
+                        ipv4_ok += 1;
+                    }
+                    println!(
+                        "ipv4_client run={i} status={status} ms={}",
+                        t0.elapsed().as_millis()
+                    );
+                }
+                Err(e) => {
+                    let ms = t0.elapsed().as_millis();
+                    let mut chain = format!("{e}");
+                    let mut src = std::error::Error::source(&e);
+                    while let Some(s) = src {
+                        chain.push_str(&format!(" <- {s}"));
+                        src = std::error::Error::source(s);
+                    }
+                    println!("ipv4_client run={i} ERR ms={ms} chain={chain}");
+                }
+            }
+        }
+        println!("ipv4_client summary: ok={ipv4_ok}/5");
+    }
+
+    #[tokio::test]
+    async fn test_city_aliases_resolve_hyd_and_indian_metros() {
+        let (name, lat, lon) = resolve_city_alias("hyd").expect("hyd must resolve");
+        assert_eq!(name, "Hyderabad");
+        assert!((lat - 17.385).abs() < 0.01);
+        assert!((lon - 78.4867).abs() < 0.01);
+
+        assert_eq!(resolve_city_alias("BLR").unwrap().0, "Bengaluru");
+        assert_eq!(resolve_city_alias("bom").unwrap().0, "Mumbai");
+        assert_eq!(resolve_city_alias("del").unwrap().0, "New Delhi");
+        assert_eq!(resolve_city_alias("maa").unwrap().0, "Chennai");
+        assert_eq!(resolve_city_alias("ccu").unwrap().0, "Kolkata");
+
+        // Full weather query with mock transport resolves "hyd" directly to Hyderabad
+        let reg = ApiSkillRegistry::load_default();
+        let transport = Arc::new(MockApiTransport::new());
+        transport.insert_json(
+            "api.open-meteo.com",
+            serde_json::json!({
+                "current_weather": { "temperature": 29.5, "windspeed": 9.0 }
+            }),
+        );
+        let exec = ApiSkillExecutor::new(reg, transport);
+        let resp = exec
+            .handle_query("whats the weather in hyd")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(resp.spoken_summary.contains("Hyderabad"));
+        assert!(resp.spoken_summary.contains("29.5"));
     }
 }

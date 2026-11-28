@@ -339,6 +339,10 @@ pub const ORB_MIN_SPEAKING_HOLD_MS: u64 = 1_800;
 pub const ORB_MAX_SPEAKING_HOLD_MS: u64 = 14_000;
 /// Emotion ease-out duration to `Neutral` in milliseconds (~700ms).
 pub const ORB_EMOTION_EASE_MS: u64 = 700;
+/// Error state auto-clear duration to `Idle / Neutral` in milliseconds (4.0s).
+pub const ORB_ERROR_CLEAR_MS: u64 = 4_000;
+/// Watchdog timeout: no state other than Idle/Listening may persist > 30s without an event.
+pub const ORB_WATCHDOG_MS: u64 = 30_000;
 
 /// Computes the `Speaking` hold duration in ms for a reply of `reply_chars` characters:
 /// `max(1.8s, min(14s, chars / 14.0))`.
@@ -362,6 +366,7 @@ pub struct OrbStateMachine {
     tts_finished: bool,
     easing_started_ms: Option<u64>,
     easing_from_emotion: Emotion,
+    state_timer_origin_ms: Option<u64>,
     start_instant: std::time::Instant,
 }
 
@@ -384,12 +389,17 @@ impl OrbStateMachine {
             tts_finished: true,
             easing_started_ms: None,
             easing_from_emotion: Emotion::Neutral,
+            state_timer_origin_ms: None,
             start_instant: std::time::Instant::now(),
         }
     }
 
-    fn default_now_ms(&self) -> u64 {
+    pub fn monotonic_ms(&self) -> u64 {
         self.start_instant.elapsed().as_millis() as u64
+    }
+
+    fn default_now_ms(&self) -> u64 {
+        self.monotonic_ms()
     }
 
     pub fn current(&self) -> OrbVisualState {
@@ -414,7 +424,7 @@ impl OrbStateMachine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn transition(
+    fn transition_at(
         &mut self,
         op: OperationalState,
         emotion: Emotion,
@@ -423,6 +433,7 @@ impl OrbStateMachine {
         ease_progress: f32,
         reason: &str,
         req_id: Option<u64>,
+        explicit_now_ms: Option<u64>,
     ) -> OrbVisualState {
         let from = self.state.operational;
         self.state = OrbVisualState {
@@ -432,6 +443,7 @@ impl OrbStateMachine {
             speaking_active: speaking,
             ease_progress,
         };
+        self.state_timer_origin_ms = explicit_now_ms;
         tracing::info!(
             from = ?from,
             to = ?op,
@@ -444,6 +456,48 @@ impl OrbStateMachine {
             "orb_state_transition"
         );
         self.state
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn transition(
+        &mut self,
+        op: OperationalState,
+        emotion: Emotion,
+        thinking_spin: bool,
+        speaking: bool,
+        ease_progress: f32,
+        reason: &str,
+        req_id: Option<u64>,
+    ) -> OrbVisualState {
+        self.transition_at(
+            op,
+            emotion,
+            thinking_spin,
+            speaking,
+            ease_progress,
+            reason,
+            req_id,
+            None,
+        )
+    }
+
+    /// Starts a new request at an explicit clock timestamp `now_ms`.
+    pub fn begin_request_at(&mut self, now_ms: u64) -> u64 {
+        let req_id = self.next_req_id;
+        self.next_req_id += 1;
+        self.active_req_id = Some(req_id);
+        self.clear_speaking_and_easing();
+        self.transition_at(
+            OperationalState::Thinking,
+            Emotion::Neutral,
+            true,
+            false,
+            0.0,
+            "request_started",
+            Some(req_id),
+            Some(now_ms),
+        );
+        req_id
     }
 
     /// Starts a new LLM/thinking request and returns its unique `req_id`.
@@ -495,7 +549,7 @@ impl OrbStateMachine {
         self.easing_started_ms = None;
         self.easing_from_emotion = emotion;
 
-        Some(self.transition(
+        Some(self.transition_at(
             OperationalState::Speaking,
             emotion,
             false,
@@ -503,6 +557,7 @@ impl OrbStateMachine {
             0.0,
             "request_completed",
             Some(req_id),
+            Some(now_ms),
         ))
     }
 
@@ -519,8 +574,8 @@ impl OrbStateMachine {
         self.complete_request_at(req_id, emotion, 0, will_speak, now_ms)
     }
 
-    /// Marks an active request as failed (`Error`). Ignores stale `req_id`.
-    pub fn fail_request(&mut self, req_id: u64) -> Option<OrbVisualState> {
+    /// Marks an active request as failed (`Error`) at `now_ms`. Ignores stale `req_id`.
+    pub fn fail_request_at(&mut self, req_id: u64, now_ms: u64) -> Option<OrbVisualState> {
         if self.active_req_id != Some(req_id) {
             tracing::debug!(
                 req_id,
@@ -531,7 +586,7 @@ impl OrbStateMachine {
         }
         self.active_req_id = None;
         self.clear_speaking_and_easing();
-        Some(self.transition(
+        Some(self.transition_at(
             OperationalState::Error,
             Emotion::Neutral,
             false,
@@ -539,7 +594,14 @@ impl OrbStateMachine {
             0.0,
             "request_failed",
             Some(req_id),
+            Some(now_ms),
         ))
+    }
+
+    /// Marks an active request as failed (`Error`). Ignores stale `req_id`.
+    pub fn fail_request(&mut self, req_id: u64) -> Option<OrbVisualState> {
+        let now_ms = self.default_now_ms();
+        self.fail_request_at(req_id, now_ms)
     }
 
     /// Cancels an active request (or any active request / speaking / easing if `req_id` is `None`).
@@ -654,9 +716,52 @@ impl OrbStateMachine {
         }
     }
 
-    /// Advances time-driven `Speaking` hold and ~700ms emotion ease-out using an injected monotonic clock (`now_ms`).
+    /// Advances time-driven `Speaking` hold, ~700ms emotion ease-out, 4s `Error` auto-clear,
+    /// and 30s state watchdog using an injected monotonic clock (`now_ms`).
     /// Returns `Some(OrbVisualState)` whenever the visual state changes.
     pub fn tick(&mut self, now_ms: u64) -> Option<OrbVisualState> {
+        let origin_ms = *self.state_timer_origin_ms.get_or_insert(now_ms);
+        let state_elapsed = now_ms.saturating_sub(origin_ms);
+
+        // 1. Error auto-clears to Idle/Neutral after 4s.
+        if self.state.operational == OperationalState::Error {
+            if state_elapsed >= ORB_ERROR_CLEAR_MS {
+                self.active_req_id = None;
+                self.clear_speaking_and_easing();
+                return Some(self.transition_at(
+                    OperationalState::Idle,
+                    Emotion::Neutral,
+                    false,
+                    false,
+                    0.0,
+                    "error_auto_cleared_4s",
+                    None,
+                    Some(now_ms),
+                ));
+            }
+            return None;
+        }
+
+        // 2. Watchdog: no state other than Idle or Listening may last >30s without a new event.
+        if !matches!(
+            self.state.operational,
+            OperationalState::Idle | OperationalState::Listening
+        ) && state_elapsed >= ORB_WATCHDOG_MS
+        {
+            self.active_req_id = None;
+            self.clear_speaking_and_easing();
+            return Some(self.transition_at(
+                OperationalState::Idle,
+                Emotion::Neutral,
+                false,
+                false,
+                0.0,
+                "watchdog_30s_timeout",
+                self.last_completed_req_id,
+                Some(now_ms),
+            ));
+        }
+
         if self.active_req_id.is_some() {
             return None;
         }
@@ -678,7 +783,7 @@ impl OrbStateMachine {
             if elapsed >= ORB_EMOTION_EASE_MS {
                 self.easing_started_ms = None;
                 self.easing_from_emotion = Emotion::Neutral;
-                return Some(self.transition(
+                return Some(self.transition_at(
                     OperationalState::Idle,
                     Emotion::Neutral,
                     false,
@@ -686,6 +791,7 @@ impl OrbStateMachine {
                     0.0,
                     "emotion_ease_complete",
                     self.last_completed_req_id,
+                    Some(now_ms),
                 ));
             }
             let progress = (elapsed as f32) / (ORB_EMOTION_EASE_MS as f32);
@@ -693,6 +799,21 @@ impl OrbStateMachine {
                 self.state.ease_progress = progress;
                 return Some(self.state);
             }
+        } else if self.state.operational == OperationalState::Idle
+            && self.state.emotion != Emotion::Neutral
+            && state_elapsed >= ORB_ERROR_CLEAR_MS
+        {
+            // Safety net: Idle with a stray non-Neutral emotion without ease timer clears cleanly.
+            return Some(self.transition_at(
+                OperationalState::Idle,
+                Emotion::Neutral,
+                false,
+                false,
+                0.0,
+                "stray_emotion_cleared",
+                None,
+                Some(now_ms),
+            ));
         }
 
         None
@@ -1073,5 +1194,80 @@ mod tests {
         assert_eq!(sm.current().emotion, Emotion::Neutral);
         assert!(sm.current().thinking_spin_active);
         assert!(!sm.current().speaking_active);
+    }
+
+    #[test]
+    fn test_orb_sm_error_clears_after_4s_and_watchdog_clears_after_30s() {
+        let mut sm = OrbStateMachine::new();
+        let req = sm.begin_request_at(1_000);
+        sm.fail_request_at(req, 2_000).unwrap();
+        assert_eq!(sm.current().operational, OperationalState::Error);
+
+        // Before 4s elapsed (< 6_000ms) -> stays Error
+        assert!(sm.tick(5_999).is_none());
+        assert_eq!(sm.current().operational, OperationalState::Error);
+
+        // At 4s elapsed (6_000ms) -> auto-clears to Idle/Neutral
+        let cleared = sm.tick(6_000).unwrap();
+        assert_eq!(cleared.operational, OperationalState::Idle);
+        assert_eq!(cleared.emotion, Emotion::Neutral);
+
+        // 30s watchdog on stuck Thinking
+        let req2 = sm.begin_request_at(10_000);
+        assert_eq!(sm.current().operational, OperationalState::Thinking);
+        assert!(sm.tick(39_999).is_none());
+        let wd = sm.tick(40_000).unwrap();
+        assert_eq!(wd.operational, OperationalState::Idle);
+        assert_eq!(wd.emotion, Emotion::Neutral);
+        // Old request is now stale and ignored
+        assert!(sm
+            .complete_request_at(req2, Emotion::Happy, 20, true, 40_100)
+            .is_none());
+
+        // 30s watchdog also stops stuck TTS Speaking
+        let req3 = sm.begin_request_at(50_000);
+        sm.complete_request_at(req3, Emotion::Happy, 20, true, 51_000)
+            .unwrap();
+        assert!(sm.tick(80_999).is_none());
+        let wd_speak = sm.tick(81_000).unwrap();
+        assert_eq!(wd_speak.operational, OperationalState::Idle);
+        assert_eq!(wd_speak.emotion, Emotion::Neutral);
+    }
+
+    #[test]
+    fn test_orb_sm_two_overlapping_requests_and_happy_tts_lifecycle() {
+        let mut sm = OrbStateMachine::new();
+        let req1 = sm.begin_request_at(1_000);
+        let req2 = sm.begin_request_at(1_200);
+        assert_ne!(req1, req2);
+
+        // Stale req1 completion and TTS end are ignored
+        assert!(sm
+            .complete_request_at(req1, Emotion::Sad, 10, true, 1_300)
+            .is_none());
+        assert!(sm.finish_speaking_at(Some(req1), 2_000).is_none());
+        assert_eq!(sm.current().operational, OperationalState::Thinking);
+
+        // req2 completes with Happy and real TTS -> Speaking -> finish_speaking -> 700ms ease -> Idle/Neutral
+        let sp = sm
+            .complete_request_at(req2, Emotion::Happy, 14, true, 1_500)
+            .unwrap();
+        assert_eq!(sp.operational, OperationalState::Speaking);
+        assert_eq!(sp.emotion, Emotion::Happy);
+
+        // TTS ends at 4_000ms (after 1_800ms min hold)
+        let easing = sm.finish_speaking_at(Some(req2), 4_000).unwrap();
+        assert_eq!(easing.operational, OperationalState::Idle);
+        assert_eq!(easing.emotion, Emotion::Happy);
+
+        let settled = sm.tick(4_700).unwrap();
+        assert_eq!(settled.operational, OperationalState::Idle);
+        assert_eq!(settled.emotion, Emotion::Neutral);
+
+        // Cancel returns immediately to Idle/Neutral
+        let _req3 = sm.begin_request_at(5_000);
+        let cancelled = sm.cancel_or_interrupt();
+        assert_eq!(cancelled.operational, OperationalState::Idle);
+        assert_eq!(cancelled.emotion, Emotion::Neutral);
     }
 }

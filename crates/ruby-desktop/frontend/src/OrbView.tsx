@@ -25,26 +25,30 @@ export const OrbView: React.FC = () => {
   const dragRef = useRef<{
     active: boolean;
     moved: boolean;
+    nativeDragStarted: boolean;
     startScreenX: number;
     startScreenY: number;
-    startWinX: number;
-    startWinY: number;
+    lastScreenX: number;
+    lastScreenY: number;
   }>({
     active: false,
     moved: false,
+    nativeDragStarted: false,
     startScreenX: 0,
     startScreenY: 0,
-    startWinX: 0,
-    startWinY: 0,
+    lastScreenX: 0,
+    lastScreenY: 0,
   });
 
   const clickThroughRef = useRef<boolean>(false);
+  const movedDebounceRef = useRef<number | null>(null);
 
   useEffect(() => {
     let unlistenState: (() => void) | undefined;
     let unlistenSize: (() => void) | undefined;
     let unlistenErr: (() => void) | undefined;
     let unlistenRms: (() => void) | undefined;
+    let unlistenMoved: (() => void) | undefined;
 
     invoke<SequencedOrbEvent>("get_orb_state")
       .then((res) => {
@@ -52,7 +56,7 @@ export const OrbView: React.FC = () => {
           setOrbState(res.state);
         }
       })
-      .catch(() => {});
+      .catch((err) => console.debug("[orb] get_orb_state error:", err));
 
     invoke<{ orb_size?: string }>("get_app_config")
       .then((cfg) => {
@@ -60,7 +64,7 @@ export const OrbView: React.FC = () => {
           setOrbSize(SIZE_MAP[cfg.orb_size]);
         }
       })
-      .catch(() => {});
+      .catch((err) => console.debug("[orb] get_app_config error:", err));
 
     listen<SequencedOrbEvent>("orb_state_changed", (ev) => {
       setOrbState(ev.payload.state);
@@ -101,13 +105,47 @@ export const OrbView: React.FC = () => {
       })
       .catch(() => {});
 
+    // Persist/snap position after native startDragging() moves settle (pointerup often does not fire after WM_NCLBUTTONDOWN)
+    try {
+      const win = getCurrentWindow();
+      if (typeof win?.onMoved === "function") {
+        win
+          .onMoved(({ payload }) => {
+            if (!dragRef.current.nativeDragStarted) return;
+            if (movedDebounceRef.current !== null) {
+              window.clearTimeout(movedDebounceRef.current);
+            }
+            movedDebounceRef.current = window.setTimeout(() => {
+              dragRef.current.nativeDragStarted = false;
+              dragRef.current.active = false;
+              const cx = Math.round(payload.x + orbSize / 2);
+              const cy = Math.round(payload.y + orbSize / 2);
+              console.debug("[orb] onMoved settled -> finish_orb_drag", { x: payload.x, y: payload.y, cx, cy });
+              invoke("finish_orb_drag", { dragX: cx, dragY: cy }).catch((err) =>
+                console.debug("[orb] finish_orb_drag error:", err)
+              );
+            }, 180);
+          })
+          .then((u) => {
+            unlistenMoved = u;
+          })
+          .catch((err) => console.debug("[orb] onMoved subscribe error:", err));
+      }
+    } catch {
+      // Non-Tauri test environment
+    }
+
     return () => {
+      if (movedDebounceRef.current !== null) {
+        window.clearTimeout(movedDebounceRef.current);
+      }
       unlistenState?.();
       unlistenSize?.();
       unlistenErr?.();
       unlistenRms?.();
+      unlistenMoved?.();
     };
-  }, []);
+  }, [orbSize]);
 
   const isInsideOrbCircle = (clientX: number, clientY: number): boolean => {
     const cx = orbSize / 2;
@@ -118,53 +156,112 @@ export const OrbView: React.FC = () => {
     return dx * dx + dy * dy <= r * r;
   };
 
-  const handlePointerDown = async (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    if (!isInsideOrbCircle(e.clientX, e.clientY)) return;
-
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    let winX = 0;
-    let winY = 0;
-    try {
-      const pos = await getCurrentWindow().outerPosition();
-      winX = pos.x;
-      winY = pos.y;
-    } catch {
-      // Fallback when running outside Tauri webview (e.g. vitest)
+  const ensureClickThroughDisabled = () => {
+    if (clickThroughRef.current) {
+      clickThroughRef.current = false;
+      console.debug("[orb] clickThrough -> false");
+      invoke("toggle_orb_click_through", { enable: false }).catch((err) =>
+        console.debug("[orb] toggle_orb_click_through(false) error:", err)
+      );
     }
+  };
 
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const inside = isInsideOrbCircle(e.clientX, e.clientY);
+    console.debug("[orb] pointerdown", {
+      clientX: e.clientX,
+      clientY: e.clientY,
+      screenX: e.screenX,
+      screenY: e.screenY,
+      inside,
+      clickThrough: clickThroughRef.current,
+    });
+    if (!inside) return;
+
+    ensureClickThroughDisabled();
+
+    // Mark drag active synchronously before any async outerPosition() logging so fast clicks/drags are never dropped
     dragRef.current = {
       active: true,
       moved: false,
+      nativeDragStarted: false,
       startScreenX: e.screenX,
       startScreenY: e.screenY,
-      startWinX: winX,
-      startWinY: winY,
+      lastScreenX: e.screenX,
+      lastScreenY: e.screenY,
     };
+
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore in test environments
+    }
+
+    try {
+      const win = getCurrentWindow();
+      if (typeof win?.outerPosition === "function") {
+        win
+          .outerPosition()
+          .then((pos) => console.debug("[orb] outerPosition", pos))
+          .catch((err) => console.debug("[orb] outerPosition unavailable:", err));
+      }
+    } catch (err) {
+      console.debug("[orb] outerPosition threw:", err);
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (dragRef.current.active) {
-      const dpr = window.devicePixelRatio || 1;
+      ensureClickThroughDisabled();
       const dxScreen = e.screenX - dragRef.current.startScreenX;
       const dyScreen = e.screenY - dragRef.current.startScreenY;
+      dragRef.current.lastScreenX = e.screenX;
+      dragRef.current.lastScreenY = e.screenY;
+
       if (!dragRef.current.moved && Math.hypot(dxScreen, dyScreen) >= 4) {
         dragRef.current.moved = true;
-      }
-      if (dragRef.current.moved) {
-        const nextX = Math.round(dragRef.current.startWinX + dxScreen * dpr);
-        const nextY = Math.round(dragRef.current.startWinY + dyScreen * dpr);
-        invoke("move_orb_window", { x: nextX, y: nextY }).catch(() => {});
+        dragRef.current.nativeDragStarted = true;
+        console.debug("[orb] pointermove >= 4px -> calling startDragging()", { dxScreen, dyScreen });
+        try {
+          (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+        try {
+          const win = getCurrentWindow();
+          if (typeof win?.startDragging === "function") {
+            Promise.resolve(win.startDragging()).catch((err) => {
+              console.debug("[orb] startDragging failed, fallback to move_orb_window:", err);
+              const dpr = window.devicePixelRatio || 1;
+              invoke("move_orb_window", {
+                x: Math.round(e.screenX * dpr - (orbSize * dpr) / 2),
+                y: Math.round(e.screenY * dpr - (orbSize * dpr) / 2),
+              }).catch((mErr) => console.debug("[orb] move_orb_window fallback error:", mErr));
+            });
+          } else {
+            const dpr = window.devicePixelRatio || 1;
+            invoke("move_orb_window", {
+              x: Math.round(e.screenX * dpr - (orbSize * dpr) / 2),
+              y: Math.round(e.screenY * dpr - (orbSize * dpr) / 2),
+            }).catch((mErr) => console.debug("[orb] move_orb_window error:", mErr));
+          }
+        } catch (err) {
+          console.debug("[orb] startDragging threw:", err);
+        }
       }
       return;
     }
 
-    // Circle hit-test: clicks outside the orb circle pass through
+    // Circle hit-test: keep WS_EX_TRANSPARENT OFF while pointer is inside the orb circle
     const inside = isInsideOrbCircle(e.clientX, e.clientY);
     const shouldPassThrough = !inside;
     if (shouldPassThrough !== clickThroughRef.current) {
       clickThroughRef.current = shouldPassThrough;
-      invoke("toggle_orb_click_through", { enable: shouldPassThrough }).catch(() => {});
+      console.debug("[orb] hover clickThrough ->", shouldPassThrough);
+      invoke("toggle_orb_click_through", { enable: shouldPassThrough }).catch((err) =>
+        console.debug("[orb] toggle_orb_click_through error:", err)
+      );
     }
   };
 
@@ -172,6 +269,8 @@ export const OrbView: React.FC = () => {
     if (!dragRef.current.active) return;
     const wasMoved = dragRef.current.moved;
     dragRef.current.active = false;
+    console.debug("[orb] pointerup", { wasMoved, screenX: e.screenX, screenY: e.screenY });
+
     try {
       (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
     } catch {
@@ -179,13 +278,15 @@ export const OrbView: React.FC = () => {
     }
 
     if (!wasMoved) {
-      invoke("toggle_console_window").catch(() => {});
-    } else {
+      invoke("toggle_console_window").catch((err) =>
+        console.debug("[orb] toggle_console_window error:", err)
+      );
+    } else if (!dragRef.current.nativeDragStarted) {
       const dpr = window.devicePixelRatio || 1;
       invoke("finish_orb_drag", {
         dragX: Math.round(e.screenX * dpr),
         dragY: Math.round(e.screenY * dpr),
-      }).catch(() => {});
+      }).catch((err) => console.debug("[orb] finish_orb_drag error:", err));
     }
   };
 

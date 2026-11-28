@@ -27,7 +27,7 @@ pub const MODEL_CHAT_FLASH: &str = "gemini-3.8-flash";
 pub const MODEL_CHAT_FALLBACK: &str = "gemini-3.5-flash-lite";
 pub const MODEL_LIVE_AUDIO: &str = "gemini-3.8-live";
 
-/// Returns the appropriate `thinkingLevel` for a Gemini model.
+/// Returns the appropriate `thinkingLevel` for short utility/dictation/routing Gemini calls.
 /// `gemini-3.8-flash` does NOT support `"minimal"` and uses `"low"`;
 /// `gemini-3.5-flash-lite` uses `"minimal"`. Never returns `"none"`.
 pub fn thinking_level_for_model(model: &str) -> &'static str {
@@ -36,6 +36,21 @@ pub fn thinking_level_for_model(model: &str) -> &'static str {
         "minimal"
     } else {
         "low"
+    }
+}
+
+/// Returns the appropriate `thinkingLevel` for primary/fallback chat turns.
+/// `gemini-3.5-flash-lite` keeps `"minimal"`; `gemini-3.8-flash` respects `configured`
+/// (`"low"`, `"medium"`, `"high"` — defaulting to `"high"`, never `"minimal"` or `"none"`).
+pub fn thinking_level_for_chat(model: &str, configured: Option<&str>) -> &'static str {
+    let lower = model.trim().to_ascii_lowercase();
+    if lower.contains("flash-lite") || lower.contains("3.5") {
+        return "minimal";
+    }
+    match configured.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("low") => "low",
+        Some("medium") => "medium",
+        _ => "high",
     }
 }
 

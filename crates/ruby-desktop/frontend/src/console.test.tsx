@@ -178,7 +178,7 @@ describe("AI Chat ConsoleView & Parity Suite", () => {
     input.focus();
     expect(document.activeElement).toBe(input);
 
-    fireEvent.click(screen.getByRole("button", { name: "Help" }));
+    fireEvent.click(screen.getByRole("button", { name: /Help & shortcuts/i }));
     const help = screen.getByTestId("console-help-panel");
     expect(help.textContent).toContain("External App Focused");
     expect(help.textContent).toContain("Ruby Console Focused");
@@ -259,8 +259,8 @@ describe("AI Chat ConsoleView & Parity Suite", () => {
     // Slash menu opens when typing "/"
     const input = screen.getByPlaceholderText(/Ask anything/i);
     fireEvent.change(input, { target: { value: "/" } });
-    expect(screen.getByText("/memory")).toBeTruthy();
-    expect(screen.getByText("/doctor")).toBeTruthy();
+    expect(screen.getAllByText("/memory").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("/doctor").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("/private")).toBeTruthy();
   });
 
@@ -302,7 +302,7 @@ describe("AI Chat ConsoleView & Parity Suite", () => {
     setItemSpy.mockRestore();
   });
 
-  it("matches all CSS design tokens from design/ai-console-reference/src/index.css", async () => {
+  it("matches all CSS design tokens and verifies WCAG >= 4.5:1 light mode contrast", async () => {
     const fs = await import("node:fs");
     const path = await import("node:path");
     const themeCss = fs.readFileSync(path.resolve(__dirname, "theme.css"), "utf-8");
@@ -315,6 +315,104 @@ describe("AI Chat ConsoleView & Parity Suite", () => {
     for (const token of refTokens) {
       expect(themeCss).toContain(`${token}:`);
     }
+
+    // Verify documented light-mode tokens achieve >= 4.5:1 contrast for fg-soft, muted, accent on bg/surface/elevated
+    const lightBlockMatch = themeCss.match(/\.light\s*\{([\s\S]*?)\}/);
+    expect(lightBlockMatch).toBeTruthy();
+    const lightBlock = lightBlockMatch![1];
+    const getHex = (name: string): string => {
+      const m = lightBlock.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`));
+      expect(m, `Missing hex token --${name} in .light`).toBeTruthy();
+      return m![1];
+    };
+    const relLum = (hex: string): number => {
+      const rgb = [1, 3, 5].map((i) => {
+        const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    };
+    const contrast = (a: string, b: string) => {
+      const l1 = relLum(a);
+      const l2 = relLum(b);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    for (const bg of ["bg", "surface", "elevated"]) {
+      for (const fg of ["fg-soft", "muted", "accent"]) {
+        expect(
+          contrast(getHex(fg), getHex(bg)),
+          `Contrast for --${fg} on --${bg} must be >= 4.5`
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("shows Claude-style ThinkingIndicator immediately, rotates verbs on fake timers, and clears on reply", async () => {
+    vi.useFakeTimers();
+    let resolveChat!: (v: unknown) => void;
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "send_chat_message") {
+        return new Promise((res) => {
+          resolveChat = res;
+        });
+      }
+      if (cmd === "get_provider_chain_status")
+        return Promise.resolve([{ name: "gemini-primary", model: "gemini-3.8-flash", healthy: true }]);
+      return Promise.resolve([]);
+    });
+
+    render(<ConsoleView />);
+    const input = screen.getByPlaceholderText(/Ask anything/i);
+    fireEvent.change(input, { target: { value: "Explain quantum tunneling" } });
+    fireEvent.keyDown(input, { key: "Enter", shiftKey: false });
+
+    const indicator = screen.getByTestId("thinking-indicator");
+    const firstWord = indicator.textContent;
+    expect(firstWord).toBeTruthy();
+
+    await vi.advanceTimersByTimeAsync(2300);
+    expect(screen.getByTestId("thinking-indicator").textContent).not.toBe(firstWord);
+
+    await vi.advanceTimersByTimeAsync(4500);
+    expect(screen.getByTestId("thinking-indicator").textContent).toMatch(/\ds$/);
+
+    resolveChat({
+      response_text: "Quantum tunneling lets particles pass thin barriers.",
+      emotion: "Neutral",
+      served_backend: "gemini-3.8-flash",
+      tts_engine: "Edge-TTS",
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    vi.useRealTimers();
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("thinking-indicator")).toBeNull()
+    );
+    expect(screen.getByText("Quantum tunneling lets particles pass thin barriers.")).toBeTruthy();
+  });
+
+  it("renders Features in sidebar, slim header without Ruby Console on home, narrow overlay, and never renders raw json wrapper", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 });
+    render(<ConsoleView />);
+
+    const header = document.querySelector("header")!;
+    expect(header.textContent).not.toContain("Ruby Console");
+    expect(screen.getByText("Features")).toBeTruthy();
+    expect(screen.getByText("Briefing")).toBeTruthy();
+    expect(screen.getByText("Alarms & Todos")).toBeTruthy();
+    expect(screen.getByText("Help & shortcuts")).toBeTruthy();
+
+    // Test narrow < 820px overlay drawer
+    window.innerWidth = 760;
+    fireEvent(window, new Event("resize"));
+    fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+    expect(screen.getByTestId("sidebar-overlay")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("sidebar-overlay")).toBeNull();
+
+    // Ensure rendered message never contains raw '{"response"'
+    expect(document.body.textContent).not.toContain('{"response"');
   });
 
   it("bans remote URLs, legacy palette tokens, hardcoded hex colors in TSX, and mock files", async () => {

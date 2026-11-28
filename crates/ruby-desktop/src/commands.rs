@@ -118,6 +118,7 @@ pub fn toggle_orb_click_through(
         SetWindowLongW(hwnd, GWL_EXSTYLE, new_ex);
     }
 
+    tracing::info!(enable, "orb_click_through_toggled");
     state.click_through.store(enable, Ordering::SeqCst);
     Ok(enable)
 }
@@ -159,6 +160,179 @@ pub async fn determine_chat_suggestion_async(
     (classification, suggested_action)
 }
 
+/// Shared helper that completes an active `OrbStateMachine` request, emits the `Speaking`
+/// state with `emotion`, optionally speaks `spoken_text` via `TtsFallbackChain` (honoring
+/// `read_every_reply_aloud` and `tts_engine`), and ticks smoothly through `Speaking` hold +
+/// ~700ms ease-out back to `Idle / Neutral`.
+async fn complete_reply_and_speak(
+    app: &AppHandle,
+    state: &AppState,
+    req_id: u64,
+    spoken_text: &str,
+    emotion: Emotion,
+    tts_engine: Option<String>,
+) -> String {
+    let read_aloud = state.read_every_reply_aloud.load(Ordering::SeqCst);
+    state.tts_cancel_token.store(false, Ordering::SeqCst);
+    let stream_cancel = Arc::clone(&state.tts_cancel_token);
+    let streaming_enabled = state.persona_config.lock().unwrap().streaming_tts_enabled;
+
+    let sentences = if streaming_enabled {
+        ruby_core::persona::split_sentences_for_streaming(spoken_text)
+    } else {
+        vec![spoken_text.to_string()]
+    };
+    let first_chunk = sentences.first().cloned().unwrap_or_default();
+    let rest_chunks: Vec<String> = sentences.into_iter().skip(1).collect();
+
+    let wants_tts =
+        read_aloud && tts_engine.as_deref() != Some("none") && !first_chunk.trim().is_empty();
+
+    let (wav_bytes, tts_engine_used) = if !wants_tts {
+        (vec![], "none")
+    } else if let Some(ref pref) = tts_engine {
+        let pref_lower = pref.to_ascii_lowercase();
+        if let Some(engine) = state.tts_chain.engines.iter().find(|e| {
+            let name_lower = e.engine_name().to_ascii_lowercase();
+            name_lower.contains(&pref_lower) || pref_lower.contains(&name_lower)
+        }) {
+            match engine.synthesize(&first_chunk, None).await {
+                Ok(bytes) => (bytes, engine.engine_name()),
+                Err(_) => state
+                    .tts_chain
+                    .synthesize(&first_chunk, None, &stream_cancel)
+                    .await
+                    .unwrap_or_else(|_| (vec![], "none")),
+            }
+        } else {
+            state
+                .tts_chain
+                .synthesize(&first_chunk, None, &stream_cancel)
+                .await
+                .unwrap_or_else(|_| (vec![], "none"))
+        }
+    } else {
+        state
+            .tts_chain
+            .synthesize(&first_chunk, None, &stream_cancel)
+            .await
+            .unwrap_or_else(|_| (vec![], "none"))
+    };
+
+    let will_play_tts = wants_tts && !wav_bytes.is_empty();
+    let reply_chars = spoken_text.len();
+    {
+        let mut sm = state.orb_sm.lock().unwrap();
+        let now_ms = sm.monotonic_ms();
+        if let Some(next) =
+            sm.complete_request_at(req_id, emotion, reply_chars, will_play_tts, now_ms)
+        {
+            crate::emit_orb_state(app, &state.seq_counter, next);
+        }
+    }
+
+    let playback = Arc::clone(&state.tts_playback);
+    let tts_chain = Arc::clone(&state.tts_chain);
+    let app_clone = app.clone();
+    let state_orb = Arc::clone(&state.orb_sm);
+    let seq_counter = Arc::clone(&state.seq_counter);
+    let tts_opt = tts_engine;
+
+    tokio::spawn(async move {
+        let rms_app = app_clone.clone();
+        let rms_playback = Arc::clone(&playback);
+        let rms_done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let rms_done_flag = Arc::clone(&rms_done);
+        let rms_task = if will_play_tts {
+            Some(tokio::spawn(async move {
+                while !rms_done_flag.load(Ordering::SeqCst) {
+                    let rms = rms_playback.current_rms();
+                    let _ = rms_app.emit("orb_tts_rms", serde_json::json!({ "rms": rms }));
+                    tokio::time::sleep(std::time::Duration::from_millis(33)).await;
+                }
+                let _ = rms_app.emit("orb_tts_rms", serde_json::json!({ "rms": 0.0 }));
+            }))
+        } else {
+            None
+        };
+
+        if will_play_tts && !stream_cancel.load(Ordering::SeqCst) {
+            playback.play(&wav_bytes, || {}, || {}).await;
+            if tts_opt.as_deref() != Some("none") {
+                for sent in rest_chunks {
+                    if stream_cancel.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    if let Ok((next_wav, _)) =
+                        tts_chain.synthesize(&sent, None, &stream_cancel).await
+                    {
+                        if !next_wav.is_empty() && !stream_cancel.load(Ordering::SeqCst) {
+                            playback.play(&next_wav, || {}, || {}).await;
+                        }
+                    }
+                }
+            }
+        }
+        rms_done.store(true, Ordering::SeqCst);
+        if let Some(t) = rms_task {
+            let _ = t.await;
+        }
+
+        let finished_ev = {
+            let mut sm = state_orb.lock().unwrap();
+            let now_ms = sm.monotonic_ms();
+            sm.finish_speaking_at(Some(req_id), now_ms)
+        };
+        if let Some(next) = finished_ev {
+            crate::emit_orb_state(&app_clone, &seq_counter, next);
+        }
+
+        // Tick through speaking hold + 700ms emotion ease-out cleanly back to Idle / Neutral
+        for _ in 0..950 {
+            tokio::time::sleep(std::time::Duration::from_millis(33)).await;
+            let (changed, done) = {
+                let mut sm = state_orb.lock().unwrap();
+                let t_ms = sm.monotonic_ms();
+                let ev = sm.tick(t_ms);
+                let cur = sm.current();
+                let finished = cur.operational == ruby_core::OperationalState::Idle
+                    && cur.emotion == Emotion::Neutral
+                    && cur.ease_progress == 0.0;
+                (ev, finished)
+            };
+            if let Some(next) = changed {
+                crate::emit_orb_state(&app_clone, &seq_counter, next);
+            }
+            if done {
+                break;
+            }
+        }
+    });
+
+    tts_engine_used.to_string()
+}
+
+fn friendly_api_skill_error(skill_id: &str, err: &ruby_core::api_skills::ApiSkillError) -> String {
+    let display = match skill_id {
+        "open_meteo" => "Open-Meteo",
+        "frankfurter" => "Frankfurter Currency",
+        "wikipedia" => "Wikipedia",
+        "nager_date" => "Nager.Date",
+        "coingecko" => "CoinGecko",
+        other => other,
+    };
+    let lower = err.to_string().to_ascii_lowercase();
+    let reason =
+        if lower.contains("timeout") || lower.contains("12s") || lower.contains("timed out") {
+            "connection timed out"
+        } else if lower.contains("connect") || lower.contains("dns") {
+            "connection blocked or unreachable"
+        } else {
+            "service unavailable"
+        };
+    format!("Couldn't reach {display} ({reason}). Say \"try again\" to retry.")
+}
+
 #[tauri::command]
 pub async fn send_chat_message(
     app: AppHandle,
@@ -167,6 +341,19 @@ pub async fn send_chat_message(
     tts_engine: Option<String>,
 ) -> Result<ChatTurnResult, String> {
     let trimmed = message.trim();
+
+    // Sync runtime prefs (read_every_reply_aloud + chat_thinking_level) from disk config cleanly
+    if let Ok(disk_cfg) = get_app_config() {
+        state
+            .read_every_reply_aloud
+            .store(disk_cfg.read_every_reply_aloud, Ordering::SeqCst);
+        if let Ok(mut tl) = state.chat_thinking_level.lock() {
+            *tl = disk_cfg.chat_thinking_level.clone();
+        }
+        state
+            .provider_chat_client
+            .set_thinking_level(&disk_cfg.chat_thinking_level);
+    }
 
     // Stop any currently playing/queued speech immediately when a new request starts (2.6)
     state.tts_cancel_token.store(true, Ordering::SeqCst);
@@ -200,23 +387,31 @@ pub async fn send_chat_message(
     // 1. Tool confirmation shortcut: /yes <code>
     if let Some(code) = trimmed.strip_prefix("/yes ") {
         let code = code.trim();
+        let req_id = {
+            let mut sm = state.orb_sm.lock().unwrap();
+            let req = sm.begin_request();
+            crate::emit_orb_state(&app, &state.seq_counter, sm.current());
+            req
+        };
         let res = state.tool_manager.confirm_and_execute(code).await;
         let reply_text = match res {
             Ok(output) => format!("✅ Tool confirmed and executed:\n{output}"),
             Err(e) => format!("❌ Confirmation failed: {e}"),
         };
-        {
-            let mut sm = state.orb_sm.lock().unwrap();
-            let req = sm.begin_request();
-            if let Some(next) = sm.complete_request(req, Emotion::Neutral, true) {
-                crate::emit_orb_state(&app, &state.seq_counter, next);
-            }
-        }
+        let used_tts = complete_reply_and_speak(
+            &app,
+            &state,
+            req_id,
+            &reply_text,
+            Emotion::Neutral,
+            tts_engine.clone(),
+        )
+        .await;
         return Ok(ChatTurnResult {
             response_text: reply_text,
             emotion: Emotion::Neutral,
             served_backend: "tool_execution".into(),
-            tts_engine: "none".into(),
+            tts_engine: used_tts,
             suggested_action: None,
             memories_used: Vec::new(),
         });
@@ -228,6 +423,12 @@ pub async fn send_chat_message(
         .or_else(|| trimmed.strip_prefix("store "))
     {
         let fact = fact.trim();
+        let req_id = {
+            let mut sm = state.orb_sm.lock().unwrap();
+            let req = sm.begin_request();
+            crate::emit_orb_state(&app, &state.seq_counter, sm.current());
+            req
+        };
         let reply_text = match state.sqlite_store.add_memory_with_origin(
             fact,
             ruby_memory::MemoryKind::Fact,
@@ -239,18 +440,20 @@ pub async fn send_chat_message(
             Ok(id) => format!("✅ Saved to memory [ID: {id}]: {fact}"),
             Err(e) => format!("❌ Memory storage refused: {e}"),
         };
-        {
-            let mut sm = state.orb_sm.lock().unwrap();
-            let req = sm.begin_request();
-            if let Some(next) = sm.complete_request(req, Emotion::Happy, true) {
-                crate::emit_orb_state(&app, &state.seq_counter, next);
-            }
-        }
+        let used_tts = complete_reply_and_speak(
+            &app,
+            &state,
+            req_id,
+            &reply_text,
+            Emotion::Happy,
+            tts_engine.clone(),
+        )
+        .await;
         return Ok(ChatTurnResult {
             response_text: reply_text,
             emotion: Emotion::Happy,
             served_backend: "memory_store".into(),
-            tts_engine: "none".into(),
+            tts_engine: used_tts,
             suggested_action: None,
             memories_used: Vec::new(),
         });
@@ -262,34 +465,56 @@ pub async fn send_chat_message(
         .or_else(|| trimmed.strip_prefix("search memory "))
     {
         let query = query.trim();
+        let req_id = {
+            let mut sm = state.orb_sm.lock().unwrap();
+            let req = sm.begin_request();
+            crate::emit_orb_state(&app, &state.seq_counter, sm.current());
+            req
+        };
         let reply_text = match state.memory_store.search_memories(query, 5) {
             Ok(entries) => ruby_memory::format_memories_as_passive_data(&entries),
             Err(e) => format!("❌ Memory search failed: {e}"),
         };
-        {
-            let mut sm = state.orb_sm.lock().unwrap();
-            let req = sm.begin_request();
-            if let Some(next) = sm.complete_request(req, Emotion::Curious, true) {
-                crate::emit_orb_state(&app, &state.seq_counter, next);
-            }
-        }
+        let used_tts = complete_reply_and_speak(
+            &app,
+            &state,
+            req_id,
+            &reply_text,
+            Emotion::Curious,
+            tts_engine.clone(),
+        )
+        .await;
         return Ok(ChatTurnResult {
             response_text: reply_text,
             emotion: Emotion::Curious,
             served_backend: "memory_search".into(),
-            tts_engine: "none".into(),
+            tts_engine: used_tts,
             suggested_action: None,
             memories_used: Vec::new(),
         });
     }
 
-    // 3b. Rule-based API Skills routing (no LLM needed for weather, currency, wiki, etc.)
-    let home_city = state.api_skill_executor.home_city();
-    if let Some(routed) = state
-        .api_skill_executor
-        .registry()
-        .route_query(trimmed, home_city.as_deref())
-    {
+    // 3b. Retry last failed API skill on "try again" / "retry" / "again", OR route new API skill query
+    let is_retry_phrase = matches!(
+        trimmed.to_ascii_lowercase().as_str(),
+        "try again" | "retry" | "again" | "please try again" | "retry that"
+    );
+    let routed_opt = if is_retry_phrase {
+        state
+            .last_failed_skill
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(call, _)| call.clone())
+    } else {
+        let home_city = state.api_skill_executor.home_city();
+        state
+            .api_skill_executor
+            .registry()
+            .route_query(trimmed, home_city.as_deref())
+    };
+
+    if let Some(routed) = routed_opt {
         let is_disabled = state
             .disabled_api_skills
             .lock()
@@ -305,46 +530,66 @@ pub async fn send_chat_message(
             };
             match state.api_skill_executor.execute_routed(&routed).await {
                 Ok(api_resp) => {
+                    *state.last_failed_skill.lock().unwrap() = None;
                     let card_text = api_resp.formatted_output.clone();
                     {
                         let mut session = state.chat_session.lock().await;
+                        session.add_message(ruby_core::chat::ChatMessage::user(trimmed));
                         session.add_message(ruby_core::chat::ChatMessage::assistant(
                             &card_text,
                             Some(Emotion::Happy),
                         ));
                     }
-                    let now_ms = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis() as u64;
-                    if let Some(next) = state.orb_sm.lock().unwrap().complete_request_at(
+                    let used_tts = complete_reply_and_speak(
+                        &app,
+                        &state,
                         api_req_id,
+                        &api_resp.spoken_summary,
                         Emotion::Happy,
-                        api_resp.spoken_summary.len(),
-                        false,
-                        now_ms,
-                    ) {
-                        crate::emit_orb_state(&app, &state.seq_counter, next);
-                    }
+                        tts_engine.clone(),
+                    )
+                    .await;
                     return Ok(ChatTurnResult {
                         response_text: card_text,
                         emotion: Emotion::Happy,
                         served_backend: format!("api_skill:{}", api_resp.skill_id),
-                        tts_engine: "none".into(),
+                        tts_engine: used_tts,
                         suggested_action: None,
                         memories_used: Vec::new(),
                     });
                 }
                 Err(e) => {
-                    let err_text = format!("API skill '{}' failed: {e}", routed.skill_id);
-                    if let Some(next) = state.orb_sm.lock().unwrap().fail_request(api_req_id) {
-                        crate::emit_orb_state(&app, &state.seq_counter, next);
+                    let skill_id = routed.skill_id.clone();
+                    *state.last_failed_skill.lock().unwrap() = Some((routed, skill_id.clone()));
+                    tracing::warn!(skill = %skill_id, technical_error = %e, "api_skill_failed");
+                    state.logger.log(
+                        "WARN",
+                        "api_skills",
+                        &format!("API skill '{skill_id}' error chain: {e}"),
+                    );
+                    let friendly = friendly_api_skill_error(&skill_id, &e);
+                    {
+                        let mut session = state.chat_session.lock().await;
+                        session.add_message(ruby_core::chat::ChatMessage::user(trimmed));
+                        session.add_message(ruby_core::chat::ChatMessage::assistant(
+                            &friendly,
+                            Some(Emotion::Neutral),
+                        ));
                     }
+                    let used_tts = complete_reply_and_speak(
+                        &app,
+                        &state,
+                        api_req_id,
+                        &friendly,
+                        Emotion::Neutral,
+                        tts_engine.clone(),
+                    )
+                    .await;
                     return Ok(ChatTurnResult {
-                        response_text: err_text,
+                        response_text: friendly,
                         emotion: Emotion::Neutral,
-                        served_backend: format!("api_skill:{}", routed.skill_id),
-                        tts_engine: "none".into(),
+                        served_backend: format!("api_skill:{skill_id}"),
+                        tts_engine: used_tts,
                         suggested_action: None,
                         memories_used: Vec::new(),
                     });
@@ -397,7 +642,24 @@ pub async fn send_chat_message(
         recall_t0.elapsed().as_millis() as u64,
     );
 
-    let mut sys_content = persona_frag;
+    let app_cfg_snapshot = get_app_config().unwrap_or_default();
+    let cap_status = ruby_core::chat::RubyCapabilitiesStatus {
+        memory_enabled: !state.private_chat.load(Ordering::SeqCst),
+        alarms_todos_enabled: true,
+        morning_briefing_enabled: true,
+        dictation_enabled: true,
+        voice_live_enabled: app_cfg_snapshot.voice_enabled,
+        computer_use_enabled: app_cfg_snapshot.computer_use_enabled,
+        mission_mode_enabled: app_cfg_snapshot.computer_use_enabled,
+        background_tasks_enabled: true,
+        remote_telegram_enabled: state.remote_adapter.get_status().paired,
+    };
+    let capabilities_frag = ruby_core::chat::build_capabilities_prompt_section(
+        state.api_skill_executor.registry(),
+        &cap_status,
+    );
+
+    let mut sys_content = format!("{persona_frag}\n\n{capabilities_frag}");
     if !memories_used.is_empty() {
         sys_content.push_str("\n\n");
         sys_content.push_str(&ruby_memory::format_memories_as_passive_data(
@@ -507,21 +769,21 @@ pub async fn send_chat_message(
             ));
         }
 
-        if let Some(next) =
-            state
-                .orb_sm
-                .lock()
-                .unwrap()
-                .complete_request(chat_req_id, final_emotion, true)
-        {
-            crate::emit_orb_state(&app, &state.seq_counter, next);
-        }
+        let used_tts = complete_reply_and_speak(
+            &app,
+            &state,
+            chat_req_id,
+            &final_text,
+            final_emotion,
+            tts_engine.clone(),
+        )
+        .await;
 
         return Ok(ChatTurnResult {
             response_text: final_text,
             emotion: final_emotion,
             served_backend: chat_resp.served_backend,
-            tts_engine: "none".into(),
+            tts_engine: used_tts,
             suggested_action: None,
             memories_used: Vec::new(),
         });
@@ -537,160 +799,10 @@ pub async fn send_chat_message(
         ));
     }
 
-    // 4. Update Orb to Speaking with detected emotion via OrbStateMachine
-    if let Some(next) = state
-        .orb_sm
-        .lock()
-        .unwrap()
-        .complete_request(chat_req_id, emotion, true)
-    {
-        crate::emit_orb_state(&app, &state.seq_counter, next);
-    }
-
-    // 5. Streaming sentence-by-sentence TTS via Fallback Chain (starts speaking on first full sentence)
-    state.tts_cancel_token.store(false, Ordering::SeqCst);
-    let stream_cancel = Arc::clone(&state.tts_cancel_token);
-    let streaming_enabled = state.persona_config.lock().unwrap().streaming_tts_enabled;
-
-    let sentences = if streaming_enabled {
-        ruby_core::persona::split_sentences_for_streaming(&answer_text)
-    } else {
-        vec![answer_text.clone()]
-    };
-    let first_chunk = sentences.first().cloned().unwrap_or_default();
-    let rest_chunks: Vec<String> = sentences.into_iter().skip(1).collect();
-
-    let (wav_bytes, tts_engine_used) =
-        if tts_engine.as_deref() == Some("none") || first_chunk.is_empty() {
-            (vec![], "none")
-        } else if let Some(ref pref) = tts_engine {
-            let pref_lower = pref.to_ascii_lowercase();
-            if let Some(engine) = state.tts_chain.engines.iter().find(|e| {
-                let name_lower = e.engine_name().to_ascii_lowercase();
-                name_lower.contains(&pref_lower) || pref_lower.contains(&name_lower)
-            }) {
-                match engine.synthesize(&first_chunk, None).await {
-                    Ok(bytes) => (bytes, engine.engine_name()),
-                    Err(_) => state
-                        .tts_chain
-                        .synthesize(&first_chunk, None, &stream_cancel)
-                        .await
-                        .unwrap_or_else(|_| (vec![], "none")),
-                }
-            } else {
-                state
-                    .tts_chain
-                    .synthesize(&first_chunk, None, &stream_cancel)
-                    .await
-                    .unwrap_or_else(|_| (vec![], "none"))
-            }
-        } else {
-            state
-                .tts_chain
-                .synthesize(&first_chunk, None, &stream_cancel)
-                .await
-                .unwrap_or_else(|_| (vec![], "none"))
-        };
-
-    // 6. Non-blocking queued sentence playback with instant cancellation + 30fps RMS & 700ms ease-out
-    let playback = Arc::clone(&state.tts_playback);
-    let tts_chain = Arc::clone(&state.tts_chain);
-    let app_clone = app.clone();
-    let state_orb = Arc::clone(&state.orb_sm);
-    let seq_counter = Arc::clone(&state.seq_counter);
-    let tts_opt = tts_engine.clone();
-    let reply_chars = answer_text.len();
-    let will_play_tts = !wav_bytes.is_empty() && tts_opt.as_deref() != Some("none");
-
-    {
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        if let Some(next) = state.orb_sm.lock().unwrap().complete_request_at(
-            chat_req_id,
-            emotion,
-            reply_chars,
-            will_play_tts,
-            now_ms,
-        ) {
-            crate::emit_orb_state(&app, &state.seq_counter, next);
-        }
-    }
-
-    tokio::spawn(async move {
-        let rms_app = app_clone.clone();
-        let rms_playback = Arc::clone(&playback);
-        let rms_done = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let rms_done_flag = Arc::clone(&rms_done);
-        let rms_task = if will_play_tts {
-            Some(tokio::spawn(async move {
-                while !rms_done_flag.load(Ordering::SeqCst) {
-                    let rms = rms_playback.current_rms();
-                    let _ = rms_app.emit("orb_tts_rms", serde_json::json!({ "rms": rms }));
-                    tokio::time::sleep(std::time::Duration::from_millis(33)).await;
-                }
-                let _ = rms_app.emit("orb_tts_rms", serde_json::json!({ "rms": 0.0 }));
-            }))
-        } else {
-            None
-        };
-
-        if !wav_bytes.is_empty() && !stream_cancel.load(Ordering::SeqCst) {
-            playback.play(&wav_bytes, || {}, || {}).await;
-        }
-        if tts_opt.as_deref() != Some("none") {
-            for sent in rest_chunks {
-                if stream_cancel.load(Ordering::SeqCst) {
-                    break;
-                }
-                if let Ok((next_wav, _)) = tts_chain.synthesize(&sent, None, &stream_cancel).await {
-                    if !next_wav.is_empty() && !stream_cancel.load(Ordering::SeqCst) {
-                        playback.play(&next_wav, || {}, || {}).await;
-                    }
-                }
-            }
-        }
-        rms_done.store(true, Ordering::SeqCst);
-        if let Some(t) = rms_task {
-            let _ = t.await;
-        }
-
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        if let Some(next) = state_orb
-            .lock()
-            .unwrap()
-            .finish_speaking_at(Some(chat_req_id), now_ms)
-        {
-            crate::emit_orb_state(&app_clone, &seq_counter, next);
-        }
-        // Tick through speaking hold + 700ms emotion ease-out
-        for _ in 0..450 {
-            tokio::time::sleep(std::time::Duration::from_millis(33)).await;
-            let t_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64;
-            let (changed, done) = {
-                let mut sm = state_orb.lock().unwrap();
-                let ev = sm.tick(t_ms);
-                let cur = sm.current();
-                let finished = cur.operational == ruby_core::OperationalState::Idle
-                    && cur.emotion == Emotion::Neutral
-                    && cur.ease_progress == 0.0;
-                (ev, finished)
-            };
-            if let Some(next) = changed {
-                crate::emit_orb_state(&app_clone, &seq_counter, next);
-            }
-            if done {
-                break;
-            }
-        }
-    });
+    // 4-6. Complete request, speak reply if read_every_reply_aloud, and ease back to Idle/Neutral
+    let tts_engine_used =
+        complete_reply_and_speak(&app, &state, chat_req_id, &answer_text, emotion, tts_engine)
+            .await;
 
     // Spawn cheap background memory proposal pass (USER message only, never if Private chat ON)
     if !state.private_chat.load(Ordering::SeqCst) {
@@ -1487,10 +1599,11 @@ pub fn move_orb_window(app: AppHandle, x: i32, y: i32) -> Result<(), String> {
     let window = app
         .get_webview_window("orb")
         .ok_or("orb window not found")?;
-    window
+    let res = window
         .set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }))
-        .map_err(|e| format!("set_position failed: {e}"))?;
-    Ok(())
+        .map_err(|e| format!("set_position failed: {e}"));
+    tracing::info!(x, y, ok = res.is_ok(), err = ?res.as_ref().err(), "move_orb_window_result");
+    res
 }
 
 /// Toggles the main console window visibility on a clean orb click (<4 px movement).
@@ -1550,6 +1663,20 @@ pub async fn finish_orb_drag(
 
     let (corner, snap_x, snap_y) =
         crate::snap_corner_position(orb_x, orb_y, orb_w, orb_h, work, margin_phys);
+
+    tracing::info!(
+        drag_x,
+        drag_y,
+        orb_x,
+        orb_y,
+        orb_w,
+        orb_h,
+        scale_factor,
+        corner = ?corner,
+        snap_x,
+        snap_y,
+        "finish_orb_drag_snapping"
+    );
 
     // ~200ms cubic ease-out animation (12 steps * ~16ms) with zero bounce/pulse
     let steps = 12;
@@ -4173,6 +4300,14 @@ pub struct AppConfigPayload {
     pub direct_audio_ask_ruby: bool,
     #[serde(default = "default_home_country")]
     pub home_country: String,
+    #[serde(default = "default_true")]
+    pub read_every_reply_aloud: bool,
+    #[serde(default = "default_thinking_level")]
+    pub chat_thinking_level: String,
+}
+
+fn default_thinking_level() -> String {
+    "high".to_string()
 }
 
 fn default_ask_ruby_hotkey() -> String {
@@ -4265,6 +4400,8 @@ impl Default for AppConfigPayload {
             end_of_speech_silence_ms: default_end_of_speech_silence_ms(),
             direct_audio_ask_ruby: true,
             home_country: default_home_country(),
+            read_every_reply_aloud: true,
+            chat_thinking_level: default_thinking_level(),
         }
     }
 }

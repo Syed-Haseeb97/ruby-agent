@@ -85,6 +85,8 @@ pub struct ModelRequest {
     pub temperature: Option<f32>,
     pub max_tokens: Option<u32>,
     pub text_observation: Option<String>,
+    #[serde(default)]
+    pub thinking_level: Option<String>,
 }
 
 impl ModelRequest {
@@ -98,6 +100,7 @@ impl ModelRequest {
             temperature: None,
             max_tokens: None,
             text_observation: None,
+            thinking_level: None,
         }
     }
 
@@ -610,40 +613,55 @@ impl ModelProvider for GeminiProvider {
 
         parts.push(json!({ "text": &request.prompt }));
 
-        let mut gen_cfg = json!({
-            "thinkingConfig": {
-                "thinkingLevel": ruby_gemini::thinking_level_for_model(&self.model)
-            }
-        });
-        if request
+        let is_transcript = request
             .system_instruction
             .as_deref()
             .map(|s| s.contains(r#""transcript""#))
-            .unwrap_or(false)
-        {
-            gen_cfg["responseMimeType"] = json!("application/json");
-            gen_cfg["responseSchema"] = json!({
-                "type": "OBJECT",
-                "properties": {
-                    "transcript": { "type": "STRING" }
-                },
-                "required": ["transcript"]
-            });
-            gen_cfg["temperature"] = json!(request.temperature.unwrap_or(0.0));
-        }
-        let mut body = json!({
-            "contents": [{ "parts": parts }],
-            "generationConfig": gen_cfg
-        });
+            .unwrap_or(false);
 
-        if let Some(sys) = &request.system_instruction {
-            body["systemInstruction"] = json!({
-                "parts": [{ "text": sys }]
-            });
-        }
+        let initial_level = if let Some(ref cfg_level) = request.thinking_level {
+            ruby_gemini::thinking_level_for_chat(&self.model, Some(cfg_level))
+        } else {
+            ruby_gemini::thinking_level_for_model(&self.model)
+        };
+        let mut thinking_level_opt: Option<&'static str> = Some(initial_level);
+        let mut max_tokens_budget: u32 = request.max_tokens.unwrap_or(4096).max(4096);
 
-        let mut retried_without_thinking = false;
-        let (status, resp_text) = loop {
+        let (status, resp_text, parsed) = loop {
+            let mut gen_cfg = json!({
+                "maxOutputTokens": max_tokens_budget
+            });
+            if let Some(level) = thinking_level_opt {
+                gen_cfg["thinkingConfig"] = json!({ "thinkingLevel": level });
+            }
+            if let Some(temp) = request.temperature {
+                gen_cfg["temperature"] = json!(temp);
+            }
+            if let Some(ref schema) = request.json_schema {
+                gen_cfg["responseMimeType"] = json!("application/json");
+                gen_cfg["responseSchema"] = schema.clone();
+            } else if is_transcript {
+                gen_cfg["responseMimeType"] = json!("application/json");
+                gen_cfg["responseSchema"] = json!({
+                    "type": "OBJECT",
+                    "properties": {
+                        "transcript": { "type": "STRING" }
+                    },
+                    "required": ["transcript"]
+                });
+                gen_cfg["temperature"] = json!(request.temperature.unwrap_or(0.0));
+            }
+
+            let mut body = json!({
+                "contents": [{ "parts": parts.clone() }],
+                "generationConfig": gen_cfg
+            });
+            if let Some(sys) = &request.system_instruction {
+                body["systemInstruction"] = json!({
+                    "parts": [{ "text": sys }]
+                });
+            }
+
             let resp = self
                 .client
                 .post(&url)
@@ -666,23 +684,41 @@ impl ModelProvider for GeminiProvider {
                 .await
                 .map_err(|e| ProviderError::Network(e.to_string()))?;
 
-            if !retried_without_thinking
+            if thinking_level_opt.is_some()
                 && ruby_gemini::is_thinking_invalid_argument(status.as_u16(), &resp_text)
             {
                 tracing::warn!(
                     status = status.as_u16(),
+                    level = ?thinking_level_opt,
                     "provider_thinking_config_rejected_retrying"
                 );
-                if let Some(gc) = body
-                    .get_mut("generationConfig")
-                    .and_then(|v| v.as_object_mut())
-                {
-                    gc.remove("thinkingConfig");
-                }
-                retried_without_thinking = true;
+                thinking_level_opt = match thinking_level_opt {
+                    Some("high") => Some("medium"),
+                    _ => None,
+                };
                 continue;
             }
-            break (status, resp_text);
+
+            if status.is_success() {
+                let parsed_val: serde_json::Value =
+                    serde_json::from_str(&resp_text).map_err(|e| {
+                        ProviderError::Other(format!("Failed to parse Gemini response JSON: {e}"))
+                    })?;
+                let finish_reason = parsed_val["candidates"][0]["finishReason"]
+                    .as_str()
+                    .unwrap_or("");
+                if finish_reason == "MAX_TOKENS" && max_tokens_budget < 8192 {
+                    tracing::warn!(
+                        max_tokens_budget,
+                        "provider_finish_reason_max_tokens_retrying_larger_limit"
+                    );
+                    max_tokens_budget = 8192;
+                    continue;
+                }
+                break (status, resp_text, Some(parsed_val));
+            }
+
+            break (status, resp_text, None);
         };
 
         if status.as_u16() == 429 {
@@ -700,9 +736,8 @@ impl ModelProvider for GeminiProvider {
             return Err(ProviderError::Other(format!("HTTP {status}: {resp_text}")));
         }
 
-        let parsed: serde_json::Value = serde_json::from_str(&resp_text).map_err(|e| {
-            ProviderError::Other(format!("Failed to parse Gemini response JSON: {e}"))
-        })?;
+        let parsed = parsed
+            .ok_or_else(|| ProviderError::Other("Missing parsed Gemini response".to_string()))?;
 
         let text = parsed["candidates"][0]["content"]["parts"]
             .as_array()
@@ -1106,11 +1141,21 @@ pub fn build_provider_chain_from_env() -> Arc<ProviderChain> {
 /// ProviderChain adapter for ChatClient interface.
 pub struct ProviderChainChatClient {
     pub chain: Arc<ProviderChain>,
+    pub chat_thinking_level: std::sync::Mutex<String>,
 }
 
 impl ProviderChainChatClient {
     pub fn new(chain: Arc<ProviderChain>) -> Self {
-        Self { chain }
+        Self {
+            chain,
+            chat_thinking_level: std::sync::Mutex::new("high".to_string()),
+        }
+    }
+
+    pub fn set_thinking_level(&self, level: &str) {
+        if let Ok(mut g) = self.chat_thinking_level.lock() {
+            *g = level.to_string();
+        }
     }
 }
 
@@ -1121,6 +1166,7 @@ impl ruby_gemini::ChatClient for ProviderChainChatClient {
         history: &[ruby_gemini::ChatMessage],
         message: &str,
     ) -> Result<ruby_gemini::ChatTurnResponse, ruby_gemini::GeminiError> {
+        let mut system_parts = Vec::new();
         let mut full_prompt = String::new();
         for msg in history {
             match msg.role {
@@ -1131,13 +1177,35 @@ impl ruby_gemini::ChatClient for ProviderChainChatClient {
                     full_prompt.push_str(&format!("Assistant: {}\n", msg.content))
                 }
                 ruby_gemini::ChatRole::System => {
-                    full_prompt.push_str(&format!("System: {}\n", msg.content))
+                    system_parts.push(msg.content.clone());
                 }
             }
         }
         full_prompt.push_str(&format!("User: {message}\nAssistant:"));
 
-        let req = ModelRequest::new_text(full_prompt);
+        let mut req = ModelRequest::new_text(full_prompt);
+        if !system_parts.is_empty() {
+            req.system_instruction = Some(system_parts.join("\n\n"));
+        }
+        req.max_tokens = Some(4096);
+        req.thinking_level = self
+            .chat_thinking_level
+            .lock()
+            .ok()
+            .map(|g| g.clone())
+            .or_else(|| Some("high".to_string()));
+        req.json_schema = Some(json!({
+            "type": "OBJECT",
+            "properties": {
+                "response": { "type": "STRING" },
+                "emotion": {
+                    "type": "STRING",
+                    "enum": ["neutral", "happy", "excited", "sad", "empathetic", "curious", "surprised"]
+                }
+            },
+            "required": ["response", "emotion"]
+        }));
+
         let resp = self.chain.execute_with_failover(&req).await.map_err(|e| {
             ruby_gemini::GeminiError::Api(format!("ProviderChain chat generation failed: {e}"))
         })?;
@@ -1513,6 +1581,7 @@ mod tests {
             temperature: None,
             max_tokens: None,
             text_observation: None,
+            thinking_level: None,
         };
 
         // Audio request must skip text_provider and be served by audio_provider

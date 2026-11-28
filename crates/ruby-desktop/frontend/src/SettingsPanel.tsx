@@ -31,6 +31,8 @@ export interface AppConfigPayload {
   end_of_speech_silence_ms?: number;
   direct_audio_ask_ruby?: boolean;
   home_country?: string;
+  read_every_reply_aloud?: boolean;
+  chat_thinking_level?: "low" | "medium" | "high";
 }
 
 export interface ProviderDescriptor {
@@ -81,6 +83,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
     offline_stt_enabled: false,
     gemini_cli_enabled: false,
     auto_rollback_on_failure: true,
+    read_every_reply_aloud: true,
+    chat_thinking_level: "high",
   });
 
   const [rootsInput, setRootsInput] = useState("D:\\projects");
@@ -779,6 +783,28 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                 />
               </div>
             </div>
+
+            <div className="pt-2 border-t border-line flex items-center justify-between gap-3">
+              <div>
+                <label
+                  htmlFor="read-every-reply-aloud"
+                  className="text-xs font-medium text-fg cursor-pointer"
+                >
+                  Read every reply aloud
+                </label>
+                <p className="text-[11px] text-muted">
+                  Automatically speak assistant replies, API-skill answers, and spoken errors (interruptible).
+                </p>
+              </div>
+              <input
+                id="read-every-reply-aloud"
+                type="checkbox"
+                checked={config.read_every_reply_aloud ?? true}
+                onChange={(e) =>
+                  setConfig((p) => ({ ...p, read_every_reply_aloud: e.target.checked }))
+                }
+              />
+            </div>
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <label className="inline-flex items-center gap-2 text-xs text-fg">
                 <input
@@ -860,6 +886,29 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose })
                   placeholder="gemini-3.5-flash-lite"
                   className="w-full bg-surface border border-line rounded-lg px-2.5 py-1.5 text-xs font-mono"
                 />
+              </div>
+              <div className="md:col-span-2">
+                <label
+                  htmlFor="chat-thinking-level"
+                  className="block font-mono text-[10px] uppercase text-muted mb-1"
+                >
+                  Thinking Level (Primary Chat)
+                </label>
+                <select
+                  id="chat-thinking-level"
+                  value={config.chat_thinking_level ?? "high"}
+                  onChange={(e) =>
+                    setConfig((p) => ({
+                      ...p,
+                      chat_thinking_level: e.target.value as "low" | "medium" | "high",
+                    }))
+                  }
+                  className="w-full bg-surface border border-line rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                >
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High (Recommended)</option>
+                </select>
               </div>
             </div>
 

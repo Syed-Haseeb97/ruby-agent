@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   Bell,
   Brain,
-  PanelLeft,
+  Menu,
   PanelRight,
   ShieldAlert,
   X,
@@ -170,6 +170,9 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
   }, []);
 
   // Layout state
+  const [isNarrow, setIsNarrow] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth < 820 : false
+  );
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth >= 820 : true
   );
@@ -177,10 +180,13 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
   const [rightTab, setRightTab] = useState<RightPanelTab>("activity");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
+  const [thinkingActivity, setThinkingActivity] = useState<string | null>(null);
 
   useEffect(() => {
     const onResize = () => {
-      if (window.innerWidth < 820) {
+      const narrow = window.innerWidth < 820;
+      setIsNarrow(narrow);
+      if (narrow) {
         setSidebarOpen(false);
       }
     };
@@ -452,6 +458,18 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       };
 
+      const qLower = trimmed.toLowerCase();
+      const inferredActivity =
+        qLower.includes("weather") || qLower.includes("forecast") || qLower.includes("mausam")
+          ? "Checking Open-Meteo..."
+          : qLower.includes("memory") || qLower.startsWith("recall ") || qLower.startsWith("remember ")
+            ? "Searching memory..."
+            : qLower.includes("on my screen") || qLower.includes("screenshot")
+              ? "Looking at your screen..."
+              : qLower.startsWith("/yes ")
+                ? "Running tool..."
+                : null;
+      setThinkingActivity(inferredActivity);
       setMessages((prev) => [...prev, userMsg]);
       setIsThinking(true);
       setErrorBanner(null);
@@ -501,6 +519,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
         ]);
       } finally {
         setIsThinking(false);
+        setThinkingActivity(null);
       }
     },
     [isThinking, selectedTts, cuConfirmation, handleTogglePrivate, appendLog]
@@ -731,11 +750,12 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
         if (paletteOpen) setPaletteOpen(false);
         else if (activeDrawer !== "none") setActiveDrawer("none");
         else if (isHelpOpen) setIsHelpOpen(false);
+        else if (isNarrow && sidebarOpen) setSidebarOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleNewSession, paletteOpen, activeDrawer, isHelpOpen]);
+  }, [handleNewSession, paletteOpen, activeDrawer, isHelpOpen, isNarrow, sidebarOpen]);
 
   const handleSelectProvider = useCallback(
     async (providerId: string) => {
@@ -869,31 +889,81 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
     />
   );
 
+  const closeSidebarIfNarrow = () => {
+    if (isNarrow) setSidebarOpen(false);
+  };
+
+  const sidebarNode = (
+    <Sidebar
+      sessions={sidebarSessions}
+      activeId={activeSessionId}
+      onSelect={(id) => {
+        handleSelectSession(id);
+        closeSidebarIfNarrow();
+      }}
+      onNew={() => {
+        handleNewSession();
+        closeSidebarIfNarrow();
+      }}
+      providerLabel={currentProviderModel}
+      light={themeState.light}
+      onToggleTheme={toggleTheme}
+      onOpenPalette={() => {
+        setPaletteOpen(true);
+        closeSidebarIfNarrow();
+      }}
+      onOpenMemory={() => {
+        setIsMemoryOpen(true);
+        closeSidebarIfNarrow();
+      }}
+      onOpenSettings={() => {
+        setIsSettingsOpen(true);
+        closeSidebarIfNarrow();
+      }}
+      onOpenDoctor={() => {
+        setIsDoctorOpen(true);
+        closeSidebarIfNarrow();
+      }}
+      activeDrawer={activeDrawer}
+      onOpenDrawer={(d) => {
+        setActiveDrawer((prev) => (prev === d ? "none" : d));
+        closeSidebarIfNarrow();
+      }}
+      awarenessOn={awarenessOn}
+      onToggleAwareness={() => {
+        setAwarenessOn((v) => !v);
+        closeSidebarIfNarrow();
+      }}
+      onCaptureSelection={() => {
+        handleCaptureSelection();
+        closeSidebarIfNarrow();
+      }}
+      onOpenHelp={() => {
+        setIsHelpOpen(true);
+        closeSidebarIfNarrow();
+      }}
+    />
+  );
+
   return (
     <div
       data-testid="console-shell"
-      className="ruby-console-root flex h-screen w-screen overflow-hidden bg-bg text-fg font-sans antialiased"
+      className="ruby-console-root relative flex h-screen w-screen overflow-hidden bg-bg text-fg font-sans antialiased"
     >
-      {sidebarOpen && (
-        <Sidebar
-          sessions={sidebarSessions}
-          activeId={activeSessionId}
-          onSelect={handleSelectSession}
-          onNew={handleNewSession}
-          providerLabel={currentProviderModel}
-          light={themeState.light}
-          onToggleTheme={toggleTheme}
-          onOpenPalette={() => setPaletteOpen(true)}
-          onOpenMemory={() => setIsMemoryOpen(true)}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-          onOpenDoctor={() => setIsDoctorOpen(true)}
-          onOpenDrawer={(d) => setActiveDrawer((prev) => (prev === d ? "none" : d))}
-          awarenessOn={awarenessOn}
-          onToggleAwareness={() => setAwarenessOn((v) => !v)}
-          onCaptureSelection={handleCaptureSelection}
-          onOpenHelp={() => setIsHelpOpen(true)}
-        />
-      )}
+      {sidebarOpen &&
+        (isNarrow ? (
+          <div
+            data-testid="sidebar-overlay"
+            className="fixed inset-0 z-40 flex bg-black/45 backdrop-blur-[2px]"
+            onClick={() => setSidebarOpen(false)}
+          >
+            <div onClick={(e) => e.stopPropagation()} className="h-full">
+              {sidebarNode}
+            </div>
+          </div>
+        ) : (
+          sidebarNode
+        ))}
 
       {/* Center workspace */}
       <div className="relative flex min-w-0 flex-1 flex-col bg-bg">
@@ -907,7 +977,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
               aria-label="Toggle sidebar"
               className="grid size-8 place-items-center rounded-lg text-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/55"
             >
-              <PanelLeft size={15} />
+              <Menu size={16} />
             </button>
             {messages.length > 0 && (
               <span className="truncate text-[13px] font-medium text-fg">
@@ -1537,6 +1607,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
         <Chat
           messages={messages}
           running={isThinking}
+          activityLabel={cuIsActing ? "Running tool..." : thinkingActivity}
           onApprove={(id, ok) => {
             const msg = messages.find((m) => m.approvals?.some((a) => a.id === id));
             if (msg) handleApproveInMessage(msg.id, id, ok);

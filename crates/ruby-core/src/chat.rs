@@ -118,22 +118,11 @@ pub fn clean_spoken_text(text: &str) -> String {
     cleaned.trim().to_string()
 }
 
-/// Robustly parses model output into user-facing spoken text and validated Emotion.
-/// Implements markdown-fence unwrapping, inner JSON detection, distress prompt override,
-/// and safe fallback to plain text.
-pub fn parse_emotion_response(raw_text: &str, user_text: &str) -> (String, Emotion) {
-    let raw_trimmed = raw_text.trim();
-    if raw_trimmed.is_empty() {
-        return (
-            "I received an empty reply from the model. Please try again.".to_string(),
-            Emotion::Neutral,
-        );
-    }
-
-    // Unfence markdown blocks
-    let mut candidate = raw_trimmed;
-    if candidate.starts_with("```") {
-        let lines: Vec<&str> = candidate.lines().collect();
+/// Strips an optional outer markdown code fence (```json ... ``` or ``` ... ```).
+fn unwrap_markdown_fence(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("```") {
+        let lines: Vec<&str> = trimmed.lines().collect();
         let start = if !lines.is_empty() && lines[0].starts_with("```") {
             1
         } else {
@@ -144,27 +133,114 @@ pub fn parse_emotion_response(raw_text: &str, user_text: &str) -> (String, Emoti
         } else {
             lines.len()
         };
-        candidate = lines[start..end].join("\n").leak();
+        return lines[start..end].join("\n").trim().to_string();
     }
+    trimmed.to_string()
+}
 
-    let parsed_val: Result<serde_json::Value, _> = serde_json::from_str(candidate);
-    let payload = match parsed_val {
-        Ok(v) => Some(v),
-        Err(_) => {
-            // Attempt to slice between first '{' and last '}'
-            if let (Some(first), Some(last)) = (candidate.find('{'), candidate.rfind('}')) {
-                if last > first {
-                    serde_json::from_str::<serde_json::Value>(&candidate[first..=last]).ok()
-                } else {
-                    None
+/// Decodes a JSON string literal starting just after its opening quote `"`.
+/// Continues even if truncated before the closing quote, unescaping `\"`, `\\`, `\/`, `\n`, `\r`, `\t`, `\uXXXX`.
+fn decode_lenient_json_string(after_open_quote: &str) -> String {
+    let mut out = String::with_capacity(after_open_quote.len());
+    let mut chars = after_open_quote.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            break;
+        }
+        if c == '\\' {
+            match chars.next() {
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some('/') => out.push('/'),
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('b') => out.push('\x08'),
+                Some('f') => out.push('\x0c'),
+                Some('u') => {
+                    let mut hex = String::with_capacity(4);
+                    for _ in 0..4 {
+                        if let Some(&h) = chars.peek() {
+                            if h.is_ascii_hexdigit() {
+                                hex.push(h);
+                                chars.next();
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    if hex.len() == 4 {
+                        if let Ok(code) = u32::from_str_radix(&hex, 16) {
+                            if let Some(ch) = char::from_u32(code) {
+                                out.push(ch);
+                            }
+                        }
+                    }
                 }
-            } else {
-                None
+                Some(other) => out.push(other),
+                None => break,
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Finds a JSON key string value even when the enclosing JSON object is truncated mid-stream.
+fn extract_lenient_json_field(candidate: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let mut search_from = 0;
+    while let Some(rel_idx) = candidate[search_from..].find(&needle) {
+        let after_key = &candidate[search_from + rel_idx + needle.len()..];
+        let after_ws = after_key.trim_start();
+        if let Some(after_colon) = after_ws.strip_prefix(':') {
+            let after_val_ws = after_colon.trim_start();
+            if let Some(after_quote) = after_val_ws.strip_prefix('"') {
+                return Some(decode_lenient_json_string(after_quote));
             }
         }
-    };
+        search_from += rel_idx + needle.len();
+    }
+    None
+}
 
+/// Checks if a string appears to be raw JSON payload (complete or truncated) that must never reach the user.
+fn looks_like_raw_json_payload(s: &str) -> bool {
+    let t = s.trim_start();
+    t.starts_with('{')
+        && (t.contains("\"response\"")
+            || t.contains("\"answer\"")
+            || t.contains("\"text\"")
+            || t.contains("\"emotion\""))
+}
+
+/// Robustly parses model output into user-facing spoken text and validated Emotion.
+/// Implements markdown-fence unwrapping, strict JSON parse, slice-parse, tolerant truncated-JSON
+/// extraction (never leaking raw JSON braces), distress prompt override, and safe fallback.
+pub fn parse_emotion_response(raw_text: &str, user_text: &str) -> (String, Emotion) {
+    let raw_trimmed = raw_text.trim();
+    if raw_trimmed.is_empty() {
+        return (
+            "I received an empty reply from the model. Please try again.".to_string(),
+            Emotion::Neutral,
+        );
+    }
+
+    let candidate = unwrap_markdown_fence(raw_trimmed);
     let support_emotion = infer_support_emotion(user_text);
+
+    let payload = serde_json::from_str::<serde_json::Value>(&candidate)
+        .ok()
+        .or_else(|| {
+            if let (Some(first), Some(last)) = (candidate.find('{'), candidate.rfind('}')) {
+                if last > first {
+                    return serde_json::from_str::<serde_json::Value>(&candidate[first..=last])
+                        .ok();
+                }
+            }
+            None
+        });
 
     if let Some(json_obj) = payload.and_then(|v| v.as_object().cloned()) {
         let answer_str = json_obj
@@ -184,17 +260,97 @@ pub fn parse_emotion_response(raw_text: &str, user_text: &str) -> (String, Emoti
                 return (clean_answer, emotion);
             }
         }
+        // JSON object parsed cleanly without an answer (e.g. {"emotion": "happy"} or empty "response"):
+        // never leak raw JSON braces to the user.
+        return (
+            "I received an empty reply from the model. Please try again.".to_string(),
+            Emotion::Neutral,
+        );
+    }
+
+    // Tolerant extractor for truncated JSON (missing closing quote/brace) or JSON embedded in prose
+    let tolerant_answer = extract_lenient_json_field(&candidate, "response")
+        .or_else(|| extract_lenient_json_field(&candidate, "answer"))
+        .or_else(|| extract_lenient_json_field(&candidate, "text"));
+    if let Some(answer) = tolerant_answer {
+        let clean_answer = clean_spoken_text(&answer);
+        if !clean_answer.is_empty() {
+            let emotion_str = extract_lenient_json_field(&candidate, "emotion")
+                .unwrap_or_else(|| "neutral".to_string());
+            let emotion = support_emotion.unwrap_or_else(|| normalize_emotion(&emotion_str));
+            return (clean_answer, emotion);
+        }
+    }
+
+    if looks_like_raw_json_payload(&candidate) {
+        return (
+            "I received an incomplete reply from the model. Please try again.".to_string(),
+            support_emotion.unwrap_or(Emotion::Neutral),
+        );
     }
 
     // Safe fallback: plain text answer with distress or neutral emotion
     let fallback_emotion = support_emotion.unwrap_or(Emotion::Neutral);
     let cleaned = clean_spoken_text(raw_trimmed);
-    let final_text = if cleaned.is_empty() {
+    let final_text = if cleaned.is_empty() || looks_like_raw_json_payload(&cleaned) {
         "I received an empty reply from the model. Please try again.".to_string()
     } else {
         cleaned
     };
     (final_text, fallback_emotion)
+}
+
+/// Live feature availability flags used to build Ruby's dynamic capability prompt.
+#[derive(Debug, Clone, Default)]
+pub struct RubyCapabilitiesStatus {
+    pub memory_enabled: bool,
+    pub alarms_todos_enabled: bool,
+    pub morning_briefing_enabled: bool,
+    pub dictation_enabled: bool,
+    pub voice_live_enabled: bool,
+    pub computer_use_enabled: bool,
+    pub mission_mode_enabled: bool,
+    pub background_tasks_enabled: bool,
+    pub remote_telegram_enabled: bool,
+}
+
+/// Builds a concise (<400 tokens) capability inventory for the system prompt from the
+/// currently loaded API skills and live feature toggles.
+pub fn build_capabilities_prompt_section(
+    registry: &crate::api_skills::ApiSkillRegistry,
+    features: &RubyCapabilitiesStatus,
+) -> String {
+    let mut skills: Vec<&crate::api_skills::ApiSkillManifest> = registry.manifests();
+    skills.sort_by(|a, b| a.id.cmp(&b.id));
+
+    let skill_lines: Vec<String> = skills
+        .iter()
+        .map(|s| {
+            let eg = s
+                .trigger_phrases
+                .first()
+                .map(|p| format!(" e.g. \"{p}\""))
+                .unwrap_or_default();
+            let short_desc: String = s.description.chars().take(55).collect();
+            format!("- {}: {}{}", s.id, short_desc.trim_end_matches('.'), eg)
+        })
+        .collect();
+
+    let state = |on: bool| if on { "ON" } else { "OFF" };
+    format!(
+        "[Ruby Capabilities]\nAPI Skills ({}):\n{}\nFeatures: Memory={}, Alarms/Todos={}, Briefing={}, Dictation={}, VoiceLive={}, ComputerUse={}, MissionMode={}, BackgroundTasks={}, TelegramRemote={}",
+        skill_lines.len(),
+        skill_lines.join("\n"),
+        state(features.memory_enabled),
+        state(features.alarms_todos_enabled),
+        state(features.morning_briefing_enabled),
+        state(features.dictation_enabled),
+        state(features.voice_live_enabled),
+        state(features.computer_use_enabled),
+        state(features.mission_mode_enabled),
+        state(features.background_tasks_enabled),
+        state(features.remote_telegram_enabled),
+    )
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
@@ -546,19 +702,67 @@ mod tests {
         for raw in &[
             r#"{"emotion": "happy"}"#,
             r#"{"response": "  ", "emotion": "happy"}"#,
+            "",
         ] {
             let (answer, emotion) = parse_emotion_response(raw, "");
-            assert_eq!(answer, raw.trim());
+            assert!(!answer.contains('{'));
+            assert!(!answer.contains("\"response\""));
             assert_eq!(emotion, Emotion::Neutral);
         }
     }
 
     #[test]
-    fn test_malformed_json_is_kept_as_plain_text() {
-        let raw = r#"{"response": "broken", "emotion": "#;
-        let (answer, emotion) = parse_emotion_response(raw, "");
-        assert_eq!(answer, raw.trim());
+    fn test_truncated_and_escaped_json_never_leaks_braces() {
+        // Exact real bug format: unterminated JSON
+        let truncated = r#"{"response": "I'm sorry about that.\nLine \"two\" \u2014 fixed", "emotion": "neutral"#;
+        let (answer, emotion) = parse_emotion_response(truncated, "");
+        assert_eq!(answer, "I'm sorry about that.\nLine \"two\" \u{2014} fixed");
+        assert!(!answer.contains("{\"response\""));
         assert_eq!(emotion, Emotion::Neutral);
+
+        // Truncated right inside the response string before closing quote
+        let mid_string = "{\"response\": \"Hello world";
+        let (ans2, emo2) = parse_emotion_response(mid_string, "");
+        assert_eq!(ans2, "Hello world");
+        assert_eq!(emo2, Emotion::Neutral);
+
+        // Truncated fenced JSON
+        let fenced = "```json\n{\"response\": \"Broken fence\", \"emotion\": \"happy";
+        let (ans3, emo3) = parse_emotion_response(fenced, "");
+        assert_eq!(ans3, "Broken fence");
+        assert_eq!(emo3, Emotion::Happy);
+    }
+
+    #[test]
+    fn test_capabilities_prompt_includes_all_loaded_skills_under_400_tokens() {
+        let reg = crate::api_skills::ApiSkillRegistry::load_default();
+        assert_eq!(reg.len(), 12);
+        let status = RubyCapabilitiesStatus {
+            memory_enabled: true,
+            alarms_todos_enabled: true,
+            morning_briefing_enabled: true,
+            dictation_enabled: true,
+            voice_live_enabled: false,
+            computer_use_enabled: false,
+            mission_mode_enabled: false,
+            background_tasks_enabled: true,
+            remote_telegram_enabled: false,
+        };
+        let prompt = build_capabilities_prompt_section(&reg, &status);
+        for skill in reg.manifests() {
+            assert!(
+                prompt.contains(&skill.id),
+                "capabilities prompt missing skill {}",
+                skill.id
+            );
+        }
+        assert!(prompt.contains("Memory=ON"));
+        assert!(prompt.contains("ComputerUse=OFF"));
+        let word_count = prompt.split_whitespace().count();
+        assert!(
+            word_count < 320,
+            "capabilities prompt too long ({word_count} words / ~tokens)"
+        );
     }
 
     #[test]

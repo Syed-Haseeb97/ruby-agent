@@ -10,10 +10,13 @@ This file documents every intentional difference between the shipped Ruby deskto
    - **Removed**: Extra keyboard hint line under the composer in conversation mode (hints remain inside Help and Command Palette).
 3. **Slash Commands (`Composer.tsx` & `ConsoleView.tsx`)**:
    - Replaced reference mock slash commands with real Ruby commands: `/yes`, `/private`, `/memory`, `/doctor`, `/settings`, `/briefing`, `/alarms`, and `/voice`.
-4. **Sidebar Footer (`Sidebar.tsx`)**:
-   - Replaced mock workspace switcher with a static `Ruby` header.
-   - Added a compact icon row in the sidebar footer for Ruby drawers/actions (`Briefing`, `Alarms`, `Operator`, `Mission`, `Voice`, `Remote`) alongside `Memory`, `Settings`, `Doctor`, `Awareness` (with live ON/OFF status dot), `Capture Selection`, `Help`, `Theme Toggle`, and `Command Palette`.
-5. **Right Inspector Panel (`RightPanel.tsx`)**:
+4. **Header & Sidebar (`ConsoleView.tsx` & `Sidebar.tsx`)**:
+   - **Header** matches reference (`h-12`): three-lines hamburger toggle (`Menu`) on left, active session title only when a conversation is open (no `"Ruby Console"` on home), and right workbench toggle (`PanelRight`).
+   - **Sidebar**: Replaced mock workspace switcher with static `Ruby` header; added a scrollable **Features** section of full-width labeled rows (`Briefing`, `Alarms & Todos`, `Operator`, `Mission`, `Voice Live`, `Remote`, `Memory`, `Doctor`, `Awareness` with ON/OFF dot, `Capture selection`, `Settings`, `Help & shortcuts`). Footer keeps **only** the Theme toggle and Command Palette button.
+   - Narrow viewports (`< 820px`) open the sidebar as an overlay drawer with backdrop scrim that closes on selection or `Escape`.
+5. **Light Mode Polish (`theme.css`)**:
+   - Documented light-mode contrast and hairline overrides inside `.light` and `@media (prefers-color-scheme: light)`: `--line: rgba(24, 20, 16, 0.16)`, `--line-strong: rgba(24, 20, 16, 0.30)`, `--muted: #57534e`, `--accent: #b84725`, `--accent-2: #4f46e5`, `--add: #15803d`, `--del: #b91c1c`, `--warn: #b45309`, plus stronger `--shadow-card` / `--shadow-float` and custom styled native checkboxes/radios/selects (`accent-color: var(--accent)`). All `fg-soft`, `muted`, and `accent` combinations achieve `>= 4.5:1` contrast against `bg`, `surface`, and `elevated`.
+6. **Right Inspector Panel (`RightPanel.tsx`)**:
    - `Activity` tab maps to real Ruby Computer Use steps, Mission status, and Background Jobs (with `Logs` and `Cancel` actions).
    - `Code` tab extracts fenced code blocks from real assistant replies.
    - `Logs` tab is strictly read-only (no terminal input line) and displays selected background job logs (`get_background_job_logs`) above the `Runtime` log section.

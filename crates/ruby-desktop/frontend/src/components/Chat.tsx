@@ -3,6 +3,7 @@ import { ArrowDown, Play, Sparkles, X } from "lucide-react";
 import { ConsoleMarkdown } from "../ConsoleMarkdown";
 import { ApprovalCard, FileChip, MemoryChips, TracePill } from "./Blocks";
 import HeroScene from "./HeroScene";
+import ThinkingIndicator from "./ThinkingIndicator";
 import type { ChatMessage, StarterPrompt } from "./types";
 
 export const DEFAULT_STARTER_PROMPTS: StarterPrompt[] = [
@@ -27,6 +28,7 @@ export const DEFAULT_STARTER_PROMPTS: StarterPrompt[] = [
 export interface ChatProps {
   messages: ChatMessage[];
   running: boolean;
+  activityLabel?: string | null;
   onApprove: (id: string, ok: boolean) => void;
   onRunSuggestedAction?: (prompt: string, action: string) => void;
   onDismissSuggestedAction?: (messageId: string) => void;
@@ -39,6 +41,7 @@ export interface ChatProps {
 export default function Chat({
   messages,
   running,
+  activityLabel,
   onApprove,
   onRunSuggestedAction,
   onDismissSuggestedAction,
@@ -160,7 +163,7 @@ export default function Chat({
             return (
               <div key={m.id} className="rise space-y-3">
                 {showThinking ? (
-                  <div className="shimmer text-[13px]">Thinking…</div>
+                  <ThinkingIndicator activityLabel={activityLabel} />
                 ) : (
                   <>
                     {hasActivity && m.traces && <TracePill traces={m.traces} />}
@@ -239,6 +242,11 @@ export default function Chat({
               </div>
             );
           })}
+          {running && messages[messages.length - 1]?.role !== "assistant" && (
+            <div className="rise py-1">
+              <ThinkingIndicator activityLabel={activityLabel} />
+            </div>
+          )}
           <div ref={endRef} />
         </div>
       </div>
