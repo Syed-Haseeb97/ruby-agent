@@ -2,20 +2,21 @@
 //! Coordinates the transparent floating Liquid Orb window,
 //! the Editorial Control Console, typed IPC, and Win32 window properties.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, Window};
 use windows::Win32::{
-    Foundation::HWND,
+    Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
     Graphics::Dwm::{
         DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMNCRENDERINGPOLICY,
         DWMNCRP_DISABLED, DWMWA_NCRENDERING_POLICY, DWMWA_WINDOW_CORNER_PREFERENCE,
     },
     UI::Controls::MARGINS,
+    UI::Shell::{DefSubclassProc, SetWindowSubclass},
     UI::WindowsAndMessaging::{
-        GetWindowLongW, SetWindowDisplayAffinity, SetWindowLongW, GWL_EXSTYLE,
-        WINDOW_DISPLAY_AFFINITY, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_TOOLWINDOW,
+        GetWindowLongW, GetWindowRect, SetWindowDisplayAffinity, SetWindowLongW, GWL_EXSTYLE,
+        HTCLIENT, HTTRANSPARENT, WINDOW_DISPLAY_AFFINITY, WM_NCHITTEST, WS_EX_APPWINDOW,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     },
 };
 
@@ -58,6 +59,9 @@ pub struct AppState {
     pub metrics: Arc<ruby_core::MetricsCollector>,
     pub mission_active_summary: Arc<Mutex<Option<ruby_core::mission::MissionSummary>>>,
     pub mission_kill_switch: Arc<AtomicBool>,
+    pub mission_kill_notify: Arc<tokio::sync::Notify>,
+    pub mission_running: Arc<AtomicBool>,
+    pub kill_switch_ack: Arc<KillSwitchAckTracker>,
     pub task_router: Arc<ruby_core::TaskRouter>,
     pub watcher_engine: Arc<ruby_core::watchers::WatcherEngine>,
     pub awareness_guard: ruby_core::screen_awareness::ScreenAwarenessGuard,
@@ -75,6 +79,158 @@ pub struct AppState {
     pub provider_chat_client: Arc<ruby_core::provider_chain::ProviderChainChatClient>,
     pub read_every_reply_aloud: Arc<AtomicBool>,
     pub chat_thinking_level: Arc<Mutex<String>>,
+    pub storage_health: Arc<Mutex<StorageHealth>>,
+}
+
+/// Tracks active cancellable tasks so emergency kill switch waits until all aborted
+/// tasks drop their RAII acknowledgement guards before resetting kill-switch state.
+#[derive(Default)]
+pub struct KillSwitchAckTracker {
+    active_tasks: AtomicUsize,
+    notify: tokio::sync::Notify,
+}
+
+impl KillSwitchAckTracker {
+    pub fn acquire(self: &Arc<Self>) -> KillSwitchTaskGuard {
+        self.active_tasks.fetch_add(1, Ordering::SeqCst);
+        KillSwitchTaskGuard {
+            tracker: Arc::clone(self),
+        }
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.active_tasks.load(Ordering::SeqCst)
+    }
+
+    pub async fn wait_for_all_acked(&self, timeout: std::time::Duration) -> bool {
+        if self.active_count() == 0 {
+            return true;
+        }
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let notified = self.notify.notified();
+            if self.active_count() == 0 {
+                return true;
+            }
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let _ = tokio::time::timeout(remaining, notified).await;
+            if self.active_count() == 0 {
+                return true;
+            }
+        }
+    }
+}
+
+pub struct KillSwitchTaskGuard {
+    tracker: Arc<KillSwitchAckTracker>,
+}
+
+impl Drop for KillSwitchTaskGuard {
+    fn drop(&mut self) {
+        self.tracker.active_tasks.fetch_sub(1, Ordering::SeqCst);
+        self.tracker.notify.notify_waiters();
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum StorageHealth {
+    Healthy,
+    Degraded { reasons: Vec<String> },
+}
+
+/// Quarantine a corrupt SQLite file by renaming it to `<name>.corrupt-<timestamp>` (plus an
+/// incrementing suffix if that target already exists) so a fresh database can be created.
+pub fn quarantine_corrupt_db_file(db_path: &std::path::Path) -> Option<std::path::PathBuf> {
+    if !db_path.exists() {
+        return None;
+    }
+    let ts = chrono::Utc::now().timestamp();
+    let parent = db_path.parent().unwrap_or(std::path::Path::new("."));
+    let file_name = db_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "database.db".to_string());
+    let mut candidate = parent.join(format!("{file_name}.corrupt-{ts}"));
+    let mut attempt = 1u32;
+    while candidate.exists() {
+        candidate = parent.join(format!("{file_name}.corrupt-{ts}-{attempt}"));
+        attempt += 1;
+    }
+    match std::fs::rename(db_path, &candidate) {
+        Ok(()) => {
+            tracing::warn!(
+                original = %db_path.display(),
+                quarantined = %candidate.display(),
+                "Quarantined unreadable SQLite database"
+            );
+            Some(candidate)
+        }
+        Err(rename_err) => {
+            tracing::error!(
+                original = %db_path.display(),
+                quarantined = %candidate.display(),
+                error = %rename_err,
+                "Failed to quarantine corrupt SQLite database"
+            );
+            None
+        }
+    }
+}
+
+/// Opens a file-backed store; on failure, logs the original error, renames any existing file to
+/// `*.corrupt-<timestamp>`, and retries with a fresh file. Only if that retry also fails does it
+/// fall back to an in-memory store while recording a degraded reason.
+pub fn open_store_with_recovery<T, E, OpenFn, MemFn>(
+    label: &str,
+    db_path: &std::path::Path,
+    open_fn: OpenFn,
+    open_mem_fn: MemFn,
+    degraded_reasons: &mut Vec<String>,
+) -> T
+where
+    E: std::fmt::Display,
+    OpenFn: Fn(&std::path::Path) -> Result<T, E>,
+    MemFn: FnOnce() -> T,
+{
+    match open_fn(db_path) {
+        Ok(store) => store,
+        Err(orig_err) => {
+            tracing::error!(
+                store = label,
+                path = %db_path.display(),
+                error = %orig_err,
+                "Failed to open SQLite store; quarantining corrupt file and retrying fresh open"
+            );
+            let _ = quarantine_corrupt_db_file(db_path);
+            match open_fn(db_path) {
+                Ok(store) => {
+                    tracing::warn!(
+                        store = label,
+                        path = %db_path.display(),
+                        "Recovered SQLite store using a fresh file after quarantining corrupt DB"
+                    );
+                    store
+                }
+                Err(retry_err) => {
+                    tracing::error!(
+                        store = label,
+                        path = %db_path.display(),
+                        original_error = %orig_err,
+                        retry_error = %retry_err,
+                        "Fresh SQLite store open also failed; running in-memory in degraded mode"
+                    );
+                    degraded_reasons.push(format!(
+                        "{label} DB unavailable ({orig_err}; fresh retry failed: {retry_err}); running in-memory"
+                    ));
+                    open_mem_fn()
+                }
+            }
+        }
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -90,6 +246,60 @@ pub fn emit_orb_state(app: &tauri::AppHandle, seq_counter: &AtomicU64, state: Or
 
 /// Corner preference constant: DWMWCP_DONOTROUND = 1
 const DWMWCP_DONOTROUND: u32 = 1;
+
+/// Circular hit-test helper for the transparent square orb window.
+/// Returns `HTCLIENT` (1) when `(screen_x, screen_y)` lies within the inscribed circle
+/// of `[left, top, right, bottom)`, or `HTTRANSPARENT` (-1) in the transparent corners.
+pub(crate) fn orb_circle_nchittest(
+    screen_x: i32,
+    screen_y: i32,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+) -> isize {
+    let w = (right - left).max(0) as i64;
+    let h = (bottom - top).max(0) as i64;
+    if w == 0 || h == 0 {
+        return HTTRANSPARENT as isize;
+    }
+    let radius = w.min(h) / 2;
+    let cx = left as i64 + w / 2;
+    let cy = top as i64 + h / 2;
+    let dx = screen_x as i64 - cx;
+    let dy = screen_y as i64 - cy;
+    if dx * dx + dy * dy <= radius * radius {
+        HTCLIENT as isize
+    } else {
+        HTTRANSPARENT as isize
+    }
+}
+
+unsafe extern "system" fn orb_nchittest_subclass_proc(
+    hwnd: HWND,
+    msg: u32,
+    w_param: WPARAM,
+    l_param: LPARAM,
+    _uid_subclass: usize,
+    _dw_ref_data: usize,
+) -> LRESULT {
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if msg == WM_NCHITTEST {
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect).is_ok() {
+                let x = (l_param.0 & 0xFFFF) as i16 as i32;
+                let y = ((l_param.0 >> 16) & 0xFFFF) as i16 as i32;
+                if orb_circle_nchittest(x, y, rect.left, rect.top, rect.right, rect.bottom)
+                    == HTTRANSPARENT as isize
+                {
+                    return LRESULT(HTTRANSPARENT as isize);
+                }
+            }
+        }
+        DefSubclassProc(hwnd, msg, w_param, l_param)
+    }));
+    res.unwrap_or(LRESULT(0))
+}
 
 /// Configures the orb window for full per-pixel transparency, no frame, no border, no shadow,
 /// no rounded corners, excluded from Alt+Tab and taskbar, non-activating.
@@ -144,6 +354,9 @@ pub fn configure_orb_window_win32(window: &Window) {
                 cyBottomHeight: -1,
             };
             let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+
+            // 6. Install WM_NCHITTEST subclass so transparent corners pass clicks straight through at OS level.
+            let _ = SetWindowSubclass(hwnd, Some(orb_nchittest_subclass_proc), 0x5255_4259, 0);
         }
 
         tracing::info!(
@@ -416,12 +629,33 @@ pub fn run() {
         Arc::clone(&unified_confirmations),
     ));
 
-    let db_path = ruby_memory::get_default_db_path();
-    let sqlite_store: Arc<ruby_memory::SqliteMemoryStore> =
-        match ruby_memory::SqliteMemoryStore::open(&db_path) {
-            Ok(s) => Arc::new(s),
-            Err(_) => Arc::new(ruby_memory::SqliteMemoryStore::open_in_memory().unwrap()),
-        };
+    let mut storage_degraded_reasons: Vec<String> = Vec::new();
+    let sqlite_store: Arc<ruby_memory::SqliteMemoryStore> = match ruby_memory::get_default_db_path()
+    {
+        Ok(db_path) => Arc::new(open_store_with_recovery(
+            "memory",
+            &db_path,
+            |p| ruby_memory::SqliteMemoryStore::open(p),
+            || {
+                ruby_memory::SqliteMemoryStore::open_in_memory()
+                    .expect("in-memory SQLite memory store failed")
+            },
+            &mut storage_degraded_reasons,
+        )),
+        Err(path_err) => {
+            tracing::error!(
+                error = %path_err,
+                "Failed to resolve memory DB path; running memory store in-memory (degraded)"
+            );
+            storage_degraded_reasons.push(format!(
+                "memory DB path resolution failed ({path_err}); running in-memory"
+            ));
+            Arc::new(
+                ruby_memory::SqliteMemoryStore::open_in_memory()
+                    .expect("in-memory SQLite memory store failed"),
+            )
+        }
+    };
     let memory_store: Arc<dyn ruby_memory::MemoryStore> =
         Arc::clone(&sqlite_store) as Arc<dyn ruby_memory::MemoryStore>;
 
@@ -512,10 +746,23 @@ pub fn run() {
 
     let ruby_paths = ruby_config::RubyPaths::resolve();
     let jobs_db_path = ruby_paths.jobs_db_path.clone();
-    let job_store = Arc::new(
-        ruby_core::tasks::SqliteJobStore::new(&jobs_db_path)
-            .unwrap_or_else(|_| ruby_core::tasks::SqliteJobStore::new_in_memory().unwrap()),
-    );
+    let job_store = Arc::new(open_store_with_recovery(
+        "background_jobs",
+        &jobs_db_path,
+        ruby_core::tasks::SqliteJobStore::new,
+        || {
+            ruby_core::tasks::SqliteJobStore::new_in_memory()
+                .expect("in-memory SQLite job store failed")
+        },
+        &mut storage_degraded_reasons,
+    ));
+    let storage_health = Arc::new(Mutex::new(if storage_degraded_reasons.is_empty() {
+        StorageHealth::Healthy
+    } else {
+        StorageHealth::Degraded {
+            reasons: storage_degraded_reasons,
+        }
+    }));
     let tool_backend = Arc::new(ruby_core::tasks::LocalToolBackend::new(
         ruby_paths.workspace_dir.clone(),
         false,
@@ -542,7 +789,7 @@ pub fn run() {
             ruby_actions::computer_use::WindowsComputerUseExecutor::new(false),
         );
         let security_inspector =
-            Arc::new(ruby_actions::computer_use::WindowsPlatformSecurityInspector);
+            Arc::new(ruby_actions::computer_use::WindowsPlatformSecurityInspector::new());
         let cu_cfg = ruby_config::ComputerUseConfig::load();
         let capturer = Arc::new(ruby_remote::DefaultRemoteScreenCapturer::new(
             screen_executor,
@@ -578,6 +825,10 @@ pub fn run() {
         streaming_tts_enabled: startup_app_cfg.streaming_tts_enabled,
     };
 
+    let mission_kill_switch = Arc::new(AtomicBool::new(false));
+    let mission_kill_notify = Arc::new(tokio::sync::Notify::new());
+    let kill_switch_ack = Arc::new(KillSwitchAckTracker::default());
+
     let builder = tauri::Builder::default().manage(AppState {
         orb_sm: Arc::clone(&orb_sm_ref),
         seq_counter: Arc::clone(&seq_counter_ref),
@@ -603,7 +854,10 @@ pub fn run() {
         logger: Arc::clone(&logger),
         metrics: Arc::clone(&metrics),
         mission_active_summary: Arc::new(Mutex::new(None)),
-        mission_kill_switch: Arc::new(AtomicBool::new(false)),
+        mission_kill_switch: Arc::clone(&mission_kill_switch),
+        mission_kill_notify: Arc::clone(&mission_kill_notify),
+        mission_running: Arc::new(AtomicBool::new(false)),
+        kill_switch_ack: Arc::clone(&kill_switch_ack),
         task_router,
         watcher_engine: Arc::clone(&watcher_engine),
         awareness_guard: awareness_guard.clone(),
@@ -621,6 +875,7 @@ pub fn run() {
         provider_chat_client,
         read_every_reply_aloud: Arc::new(AtomicBool::new(startup_app_cfg.read_every_reply_aloud)),
         chat_thinking_level: Arc::new(Mutex::new(startup_app_cfg.chat_thinking_level.clone())),
+        storage_health: Arc::clone(&storage_health),
     });
 
     #[cfg(feature = "test-capture")]
@@ -741,6 +996,7 @@ pub fn run() {
         commands::save_memory_settings_cmd,
         commands::get_memory_db_info_cmd,
         commands::open_memory_folder_cmd,
+        commands::get_storage_health,
         commands::summarize_session_now_cmd,
         commands::list_api_skills_cmd,
         commands::toggle_api_skill_cmd,
@@ -868,6 +1124,7 @@ pub fn run() {
         commands::save_memory_settings_cmd,
         commands::get_memory_db_info_cmd,
         commands::open_memory_folder_cmd,
+        commands::get_storage_health,
         commands::summarize_session_now_cmd,
         commands::list_api_skills_cmd,
         commands::toggle_api_skill_cmd,
@@ -912,6 +1169,9 @@ pub fn run() {
     let cu_active_goal_setup = Arc::clone(&computer_use_active_goal);
     let vl_manager_setup = Arc::clone(&voice_live_manager);
     let bg_supervisor_setup = Arc::clone(&bg_supervisor);
+    let mission_kill_switch_setup = Arc::clone(&mission_kill_switch);
+    let mission_kill_notify_setup = Arc::clone(&mission_kill_notify);
+    let kill_switch_ack_setup = Arc::clone(&kill_switch_ack);
     let seq_counter_setup = Arc::clone(&seq_counter_ref);
     let orb_sm_setup = Arc::clone(&orb_sm_ref);
     let provider_chain_setup = Arc::clone(&provider_chain);
@@ -919,6 +1179,12 @@ pub fn run() {
 
     builder
         .setup(move |app| {
+            {
+                let health = app.state::<AppState>().storage_health.lock().unwrap().clone();
+                if matches!(health, StorageHealth::Degraded { .. }) {
+                    let _ = app.emit("storage_health_changed", &health);
+                }
+            }
             let app_cfg = commands::get_app_config().unwrap_or_default();
             if let Some(orb_win) = app.get_webview_window("orb") {
                 // Set WebView2 DefaultBackgroundColor to fully transparent (A=0)
@@ -1009,6 +1275,9 @@ pub fn run() {
             let cu_active_goal = Arc::clone(&cu_active_goal_setup);
             let vl_manager = Arc::clone(&vl_manager_setup);
             let bg_supervisor_thread = Arc::clone(&bg_supervisor_setup);
+            let mission_ks_thread = Arc::clone(&mission_kill_switch_setup);
+            let mission_kn_thread = Arc::clone(&mission_kill_notify_setup);
+            let kill_ack_thread = Arc::clone(&kill_switch_ack_setup);
 
             let handle_for_bg = app_handle.clone();
             bg_supervisor_setup.set_event_callback(Arc::new(move |id, status, output| {
@@ -1284,6 +1553,8 @@ pub fn run() {
                                 HotKeyAction::KillSwitchTriggered => {
                                     kill_switch.store(true, Ordering::SeqCst);
                                     cu_kill_switch.cancel();
+                                    mission_ks_thread.store(true, Ordering::SeqCst);
+                                    mission_kn_thread.notify_waiters();
                                     *cu_active_goal.lock().unwrap() = None;
                                     let _ = vl_manager.stop().await;
                                     dictation_engine.cancel().await;
@@ -1294,11 +1565,32 @@ pub fn run() {
                                         let exec = ruby_actions::computer_use::WindowsComputerUseExecutor::new(false);
                                         let _ = exec.release_all_held_inputs().await;
                                     }
+                                    // Reset kill_switch ONLY after all active aborted tasks acknowledge
+                                    // (drop their KillSwitchTaskGuard) so we never race ahead of abort cleanup.
+                                    let all_acked = reset_kill_switch_after_abort_when_acked(
+                                        &kill_switch,
+                                        &mission_ks_thread,
+                                        &kill_ack_thread,
+                                        std::time::Duration::from_secs(5),
+                                    )
+                                    .await;
+                                    let (status_str, notice_str) = if all_acked {
+                                        (
+                                            "engaged",
+                                            "KILL SWITCH ENGAGED (1200ms Esc-hold): All active operations aborted and acknowledged. Synthetic inputs released. Ruby remains running.",
+                                        )
+                                    } else {
+                                        (
+                                            "engaged_awaiting_ack",
+                                            "KILL SWITCH ENGAGED (1200ms Esc-hold): Timed out waiting for active tasks to acknowledge abort; kill switch remains latched.",
+                                        )
+                                    };
                                     let _ = app_handle.emit(
                                         "kill_switch_triggered",
                                         serde_json::json!({
-                                            "status": "engaged",
-                                            "notice": "KILL SWITCH ENGAGED (1200ms Esc-hold): All active operations aborted. Synthetic inputs released. Ruby remains running.",
+                                            "status": status_str,
+                                            "all_acked": all_acked,
+                                            "notice": notice_str,
                                         }),
                                     );
                                     // Notice to console UI and orb: stays RUNNING per Z1!
@@ -1317,6 +1609,21 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running ruby application");
+}
+
+pub(crate) async fn reset_kill_switch_after_abort_when_acked(
+    kill_switch: &AtomicBool,
+    mission_kill_switch: &AtomicBool,
+    ack_tracker: &KillSwitchAckTracker,
+    timeout: std::time::Duration,
+) -> bool {
+    if ack_tracker.wait_for_all_acked(timeout).await {
+        kill_switch.store(false, Ordering::SeqCst);
+        mission_kill_switch.store(false, Ordering::SeqCst);
+        true
+    } else {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -1430,5 +1737,135 @@ mod snap_tests {
         let csp = val["app"]["security"]["csp"].as_str().unwrap_or("");
         assert!(!csp.contains("fonts.googleapis.com"));
         assert!(!csp.contains("fonts.gstatic.com"));
+    }
+
+    #[test]
+    fn test_open_store_with_recovery_quarantines_corrupt_file_and_recovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("corrupt.db");
+        std::fs::write(&db_path, b"not a valid sqlite database").unwrap();
+
+        let mut reasons = Vec::new();
+        let store = open_store_with_recovery(
+            "memory",
+            &db_path,
+            |p| ruby_memory::SqliteMemoryStore::open(p),
+            || ruby_memory::SqliteMemoryStore::open_in_memory().unwrap(),
+            &mut reasons,
+        );
+        assert!(
+            reasons.is_empty(),
+            "quarantine + fresh file retry should keep storage healthy, got: {reasons:?}"
+        );
+        assert!(db_path.exists(), "fresh db file should be created");
+
+        let quarantined: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("corrupt.db.corrupt-")
+            })
+            .collect();
+        assert_eq!(
+            quarantined.len(),
+            1,
+            "corrupt DB must be renamed to *.corrupt-<timestamp>"
+        );
+        drop(store);
+    }
+
+    #[test]
+    fn test_open_store_with_recovery_degrades_to_in_memory_when_retry_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("blocked.db");
+        std::fs::write(&db_path, b"corrupt bytes").unwrap();
+
+        let mut reasons = Vec::new();
+        let _store = open_store_with_recovery(
+            "background_jobs",
+            &db_path,
+            |_p| -> Result<ruby_core::tasks::SqliteJobStore, &'static str> {
+                Err("simulated disk I/O failure")
+            },
+            || ruby_core::tasks::SqliteJobStore::new_in_memory().unwrap(),
+            &mut reasons,
+        );
+
+        assert_eq!(reasons.len(), 1);
+        assert!(reasons[0].contains("background_jobs"));
+        assert!(reasons[0].contains("simulated disk I/O failure"));
+    }
+
+    #[tokio::test]
+    async fn test_kill_switch_waits_for_task_acknowledgement_before_reset() {
+        let ks = Arc::new(AtomicBool::new(true));
+        let mission_ks = Arc::new(AtomicBool::new(true));
+        let tracker = Arc::new(KillSwitchAckTracker::default());
+        let guard = tracker.acquire();
+        assert_eq!(tracker.active_count(), 1);
+
+        // If task does NOT acknowledge within timeout, kill_switch MUST stay latched (true).
+        let acked_early = reset_kill_switch_after_abort_when_acked(
+            &ks,
+            &mission_ks,
+            &tracker,
+            std::time::Duration::from_millis(40),
+        )
+        .await;
+        assert!(!acked_early);
+        assert!(ks.load(Ordering::SeqCst));
+        assert!(mission_ks.load(Ordering::SeqCst));
+
+        // Now drop guard asynchronously after 30ms -> kill_switch resets only AFTER ack.
+        let ks_wait = Arc::clone(&ks);
+        let tracker_drop = Arc::clone(&tracker);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            assert!(
+                ks_wait.load(Ordering::SeqCst),
+                "kill_switch must still be true before task ack"
+            );
+            drop(guard);
+            assert_eq!(tracker_drop.active_count(), 0);
+        });
+
+        let acked = reset_kill_switch_after_abort_when_acked(
+            &ks,
+            &mission_ks,
+            &tracker,
+            std::time::Duration::from_secs(2),
+        )
+        .await;
+        assert!(acked);
+        assert!(
+            !ks.load(Ordering::SeqCst),
+            "kill_switch must reset once all aborted tasks acknowledge"
+        );
+        assert!(!mission_ks.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn test_orb_circle_nchittest_returns_htclient_inside_and_httransparent_outside() {
+        // 72x72 box at (100, 100)..(172, 172): center (136, 136), radius = 36
+        assert_eq!(
+            orb_circle_nchittest(136, 136, 100, 100, 172, 172),
+            HTCLIENT as isize
+        );
+        // Corner (102, 102) is outside inscribed circle (dx=-34, dy=-34 => 2312 > 1296)
+        assert_eq!(
+            orb_circle_nchittest(102, 102, 100, 100, 172, 172),
+            HTTRANSPARENT as isize
+        );
+        // Negative secondary-monitor coordinates handled properly
+        assert_eq!(
+            orb_circle_nchittest(-500 + 36, 50, -500, 14, -428, 86),
+            HTCLIENT as isize
+        );
+        assert_eq!(
+            orb_circle_nchittest(-499, 15, -500, 14, -428, 86),
+            HTTRANSPARENT as isize
+        );
     }
 }

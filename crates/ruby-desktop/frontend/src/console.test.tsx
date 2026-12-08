@@ -443,4 +443,87 @@ describe("AI Chat ConsoleView & Parity Suite", () => {
       }
     }
   });
+
+  it("shows a persistent degraded-storage banner when get_storage_health is degraded", async () => {
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_storage_health") {
+        return {
+          status: "degraded",
+          reasons: ["memory DB unavailable; running in-memory"],
+        };
+      }
+      if (cmd === "get_app_config") {
+        return {
+          provider_order: ["gemini"],
+          chat_thinking_level: "high",
+          read_every_reply_aloud: true,
+        };
+      }
+      if (cmd === "list_memories_cmd") return [];
+      if (cmd === "list_alarms") return [];
+      if (cmd === "list_todos_cmd") return [];
+      if (cmd === "list_proposals_cmd") return [];
+      if (cmd === "list_background_jobs") return [];
+      return null;
+    });
+
+    const { findByTestId } = render(<ConsoleView />);
+    const banner = await findByTestId("storage-degraded-banner");
+    expect(banner.textContent).toContain("Storage degraded (in-memory only)");
+    expect(banner.textContent).toContain("memory DB unavailable; running in-memory");
+  });
+
+  it("sends orderedKeys (not order) for update_provider_chain_order and snake_case + selectedText/sourceWindow for run_selected_text_action_cmd", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 });
+    mockInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "is_first_run") return Promise.resolve(false);
+      if (cmd === "get_private_chat_cmd") return Promise.resolve(false);
+      if (cmd === "get_provider_chain_status")
+        return Promise.resolve([
+          { name: "gemini-primary", model: "gemini-3.8-flash", healthy: true },
+          { name: "gemini-fallback", model: "gemini-3.5-flash-lite", healthy: true },
+        ]);
+      if (cmd === "capture_selected_text_cmd") {
+        return Promise.resolve(["Helo wrld", "Notepad"]);
+      }
+      if (cmd === "run_selected_text_action_cmd") {
+        return Promise.resolve({ output_text: "Hello world", can_replace: true });
+      }
+      if (cmd === "list_memories_cmd" || cmd === "list_alarms" || cmd === "list_todos_cmd" || cmd === "list_proposals_cmd" || cmd === "list_background_jobs") {
+        return Promise.resolve([]);
+      }
+      return Promise.resolve(null);
+    });
+
+    render(<ConsoleView />);
+
+    await waitFor(() =>
+      expect(mockInvoke).toHaveBeenCalledWith("get_provider_chain_status")
+    );
+
+    const providerBtn = await screen.findByLabelText("Select model provider");
+    fireEvent.click(providerBtn);
+    const fallbackItem = await screen.findByText("gemini-3.5-flash-lite");
+    fireEvent.click(fallbackItem);
+
+    await waitFor(() =>
+      expect(mockInvoke).toHaveBeenCalledWith("update_provider_chain_order", {
+        orderedKeys: ["gemini-fallback", "gemini-primary"],
+      })
+    );
+
+    const captureBtn = await screen.findByText("Capture selection");
+    fireEvent.click(captureBtn);
+
+    const fixGrammarBtn = await screen.findByText("Fix grammar");
+    fireEvent.click(fixGrammarBtn);
+
+    await waitFor(() =>
+      expect(mockInvoke).toHaveBeenCalledWith("run_selected_text_action_cmd", {
+        action: "fix_grammar",
+        selectedText: "Helo wrld",
+        sourceWindow: "Notepad",
+      })
+    );
+  });
 });

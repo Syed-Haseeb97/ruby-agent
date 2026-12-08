@@ -43,6 +43,63 @@ struct ClipboardSnapshotEntry {
     bytes: Vec<u8>,
 }
 
+const MAX_CLIPBOARD_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_CLIPBOARD_UTF16_UNITS: usize = 1_000_000;
+
+/// Captures all HGLOBAL-backed clipboard formats currently open in the clipboard,
+/// strictly validating non-zero `GlobalSize` within `MAX_CLIPBOARD_SNAPSHOT_BYTES`.
+unsafe fn capture_open_clipboard_snapshot() -> Vec<ClipboardSnapshotEntry> {
+    let mut snapshot = Vec::new();
+    let mut format = 0u32;
+    loop {
+        format = EnumClipboardFormats(format);
+        if format == 0 {
+            break;
+        }
+        if !is_hglobal_clipboard_format(format) {
+            continue;
+        }
+        if let Ok(handle) = GetClipboardData(format) {
+            if !handle.0.is_null() {
+                let size = GlobalSize(HGLOBAL(handle.0));
+                if size > 0 && size <= MAX_CLIPBOARD_SNAPSHOT_BYTES {
+                    let ptr = GlobalLock(HGLOBAL(handle.0)) as *const u8;
+                    if !ptr.is_null() {
+                        let slice = std::slice::from_raw_parts(ptr, size);
+                        let data = slice.to_vec();
+                        let _ = GlobalUnlock(HGLOBAL(handle.0));
+                        snapshot.push(ClipboardSnapshotEntry {
+                            format,
+                            bytes: data,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    snapshot
+}
+
+/// Decodes a UTF-16LE byte buffer returned from an `HGLOBAL` whose byte length
+/// was obtained via `GlobalSize`, stopping at either the first NUL code unit or the
+/// end of the valid `GlobalSize` allocation (so unterminated buffers never read OOB).
+pub(crate) fn decode_bounded_utf16_bytes(raw: &[u8]) -> Option<String> {
+    if raw.len() < 2 {
+        return None;
+    }
+    let max_units = (raw.len() / 2).min(MAX_CLIPBOARD_UTF16_UNITS);
+    let mut units = Vec::with_capacity(max_units);
+    let (pairs, _) = raw[..max_units * 2].as_chunks::<2>();
+    for chunk in pairs {
+        let u = u16::from_le_bytes(*chunk);
+        if u == 0 {
+            break;
+        }
+        units.push(u);
+    }
+    Some(String::from_utf16_lossy(&units))
+}
+
 /// Waits until Ctrl and Win modifier keys are physically released before injecting input.
 /// Prevents Windows from combining injected keystrokes with physically held modifier keys.
 pub fn wait_for_modifiers_physically_released(timeout: Duration) -> Result<(), PlatformError> {
@@ -131,35 +188,7 @@ pub fn paste_text_with_clipboard_restore(text: &str) -> Result<(), PlatformError
         let mut snapshot: Vec<ClipboardSnapshotEntry> = Vec::new();
 
         if OpenClipboard(HWND(std::ptr::null_mut())).is_ok() {
-            let mut format = 0u32;
-            loop {
-                format = EnumClipboardFormats(format);
-                if format == 0 {
-                    break;
-                }
-
-                if !is_hglobal_clipboard_format(format) {
-                    continue;
-                }
-
-                if let Ok(handle) = GetClipboardData(format) {
-                    if !handle.0.is_null() {
-                        let size = GlobalSize(HGLOBAL(handle.0));
-                        if size > 0 {
-                            let ptr = GlobalLock(HGLOBAL(handle.0)) as *const u8;
-                            if !ptr.is_null() {
-                                let mut data = vec![0u8; size];
-                                std::ptr::copy_nonoverlapping(ptr, data.as_mut_ptr(), size);
-                                let _ = GlobalUnlock(HGLOBAL(handle.0));
-                                snapshot.push(ClipboardSnapshotEntry {
-                                    format,
-                                    bytes: data,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
+            snapshot = capture_open_clipboard_snapshot();
             let _ = CloseClipboard();
         }
 
@@ -215,21 +244,18 @@ pub fn read_clipboard_unicode_text() -> Result<Option<String>, PlatformError> {
             if handle.0.is_null() {
                 return Ok(None);
             }
-            let ptr = GlobalLock(HGLOBAL(handle.0)) as *const u16;
+            let byte_size = GlobalSize(HGLOBAL(handle.0));
+            if !(2..=MAX_CLIPBOARD_SNAPSHOT_BYTES).contains(&byte_size) {
+                return Ok(None);
+            }
+            let ptr = GlobalLock(HGLOBAL(handle.0)) as *const u8;
             if ptr.is_null() {
                 return Ok(None);
             }
-            let mut len = 0usize;
-            while *ptr.add(len) != 0 {
-                len += 1;
-                if len > 1_000_000 {
-                    break;
-                }
-            }
-            let slice = std::slice::from_raw_parts(ptr, len);
-            let s = String::from_utf16_lossy(slice);
+            let raw = std::slice::from_raw_parts(ptr, byte_size);
+            let decoded = decode_bounded_utf16_bytes(raw);
             let _ = GlobalUnlock(HGLOBAL(handle.0));
-            Ok(Some(s))
+            Ok(decoded)
         })();
         let _ = CloseClipboard();
         result
@@ -250,33 +276,7 @@ pub fn capture_selection_with_clipboard_restore(
     unsafe {
         let mut snapshot: Vec<ClipboardSnapshotEntry> = Vec::new();
         if OpenClipboard(HWND(std::ptr::null_mut())).is_ok() {
-            let mut format = 0u32;
-            loop {
-                format = EnumClipboardFormats(format);
-                if format == 0 {
-                    break;
-                }
-                if !is_hglobal_clipboard_format(format) {
-                    continue;
-                }
-                if let Ok(handle) = GetClipboardData(format) {
-                    if !handle.0.is_null() {
-                        let size = GlobalSize(HGLOBAL(handle.0));
-                        if size > 0 {
-                            let ptr = GlobalLock(HGLOBAL(handle.0)) as *const u8;
-                            if !ptr.is_null() {
-                                let mut data = vec![0u8; size];
-                                std::ptr::copy_nonoverlapping(ptr, data.as_mut_ptr(), size);
-                                let _ = GlobalUnlock(HGLOBAL(handle.0));
-                                snapshot.push(ClipboardSnapshotEntry {
-                                    format,
-                                    bytes: data,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
+            snapshot = capture_open_clipboard_snapshot();
             let _ = EmptyClipboard();
             let _ = CloseClipboard();
         }
@@ -841,5 +841,24 @@ mod tests {
 
             let _ = CloseClipboard();
         }
+    }
+
+    #[test]
+    fn test_decode_bounded_utf16_bytes_respects_globalsize_without_nul_terminator() {
+        // Missing NUL terminator and odd trailing byte: must stop safely at buffer bounds.
+        let mut raw = Vec::new();
+        for ch in "Hello".encode_utf16() {
+            raw.extend_from_slice(&ch.to_le_bytes());
+        }
+        raw.push(0x41); // Odd trailing byte must not be read as partial u16
+        assert_eq!(decode_bounded_utf16_bytes(&raw).as_deref(), Some("Hello"));
+
+        // With NUL terminator mid-buffer, stops at NUL
+        let mut with_nul = Vec::new();
+        for ch in "Hi\0Trailing".encode_utf16() {
+            with_nul.extend_from_slice(&ch.to_le_bytes());
+        }
+        assert_eq!(decode_bounded_utf16_bytes(&with_nul).as_deref(), Some("Hi"));
+        assert_eq!(decode_bounded_utf16_bytes(&[0x41]), None);
     }
 }

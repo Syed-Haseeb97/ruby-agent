@@ -53,5 +53,17 @@ def test_negative_secret_scan():
 
     print("\n[SUCCESS] All 11 negative test fixtures successfully caught by secret_scan.py!")
 
+def test_ci_workflows_gate_npm_test_and_gitleaks():
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for wf in (".github/workflows/ci.yml", ".github/workflows/release.yml"):
+        wf_path = os.path.join(repo_root, wf)
+        with open(wf_path, "r", encoding="utf-8") as f:
+            content = f.read()
+        assert "npm test" in content, f"{wf} must run npm test"
+        assert "gitleaks/gitleaks-action" in content, f"{wf} must run gitleaks"
+        print(f"[VERIFIED] {wf} enforces npm test and gitleaks")
+
+
 if __name__ == "__main__":
     test_negative_secret_scan()
+    test_ci_workflows_gate_npm_test_and_gitleaks()

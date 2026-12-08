@@ -35,6 +35,9 @@ pub fn is_browser_target(proc_name: &str, win_title: &str) -> bool {
 /// Abstract security and elevation inspector for the active desktop session.
 #[async_trait]
 pub trait PlatformSecurityInspector: Send + Sync {
+    fn inspector_name(&self) -> &'static str {
+        "PlatformSecurityInspector"
+    }
     async fn is_session_locked(&self) -> bool;
     async fn is_foreground_elevated_or_secure_desktop(&self) -> bool;
     async fn check_type_guardrails(&self, is_browser: bool) -> Result<(), String>;
@@ -51,6 +54,10 @@ pub struct MockPlatformSecurityInspector {
 
 #[async_trait]
 impl PlatformSecurityInspector for MockPlatformSecurityInspector {
+    fn inspector_name(&self) -> &'static str {
+        "MockPlatformSecurityInspector"
+    }
+
     async fn is_session_locked(&self) -> bool {
         self.session_locked
     }
@@ -70,18 +77,101 @@ impl PlatformSecurityInspector for MockPlatformSecurityInspector {
     }
 }
 
+/// Trait abstracting the OS input-desktop lock check so `WindowsPlatformSecurityInspector`
+/// can be unit-tested with deterministic mock states.
+pub trait InputDesktopProbe: Send + Sync {
+    /// Returns `Ok(true)` if the active input desktop is unlocked (`"Default"`),
+    /// `Ok(false)` if locked / on a secure desktop (e.g. `"Winlogon"` or access denied),
+    /// or `Err(reason)` if the state cannot be determined (callers MUST fail closed).
+    fn is_input_desktop_unlocked(&self) -> Result<bool, String>;
+}
+
+/// Native Windows implementation of `InputDesktopProbe` using `OpenInputDesktop`
+/// and `GetUserObjectInformationW(UOI_NAME)`.
+#[cfg(windows)]
+#[derive(Default)]
+pub struct WindowsInputDesktopProbe;
+
+#[cfg(windows)]
+impl InputDesktopProbe for WindowsInputDesktopProbe {
+    fn is_input_desktop_unlocked(&self) -> Result<bool, String> {
+        use std::ffi::c_void;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::StationsAndDesktops::{
+            CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_ACCESS_FLAGS,
+            DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, UOI_NAME,
+        };
+
+        unsafe {
+            let hdesk = OpenInputDesktop(
+                DESKTOP_CONTROL_FLAGS(0),
+                false,
+                DESKTOP_ACCESS_FLAGS(DESKTOP_READOBJECTS.0),
+            )
+            .map_err(|e| format!("OpenInputDesktop failed: {e}"))?;
+
+            let mut buf = [0u16; 256];
+            let mut needed: u32 = 0;
+            let info_res = GetUserObjectInformationW(
+                HANDLE(hdesk.0),
+                UOI_NAME,
+                Some(buf.as_mut_ptr() as *mut c_void),
+                (buf.len() * std::mem::size_of::<u16>()) as u32,
+                Some(&mut needed),
+            );
+            let _ = CloseDesktop(hdesk);
+            info_res.map_err(|e| format!("GetUserObjectInformationW(UOI_NAME) failed: {e}"))?;
+
+            let nul_pos = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            let name = String::from_utf16_lossy(&buf[..nul_pos]);
+            Ok(name.eq_ignore_ascii_case("Default"))
+        }
+    }
+}
+
 /// Native Windows implementation of PlatformSecurityInspector.
 #[cfg(windows)]
-pub struct WindowsPlatformSecurityInspector;
+pub struct WindowsPlatformSecurityInspector {
+    probe: Arc<dyn InputDesktopProbe>,
+}
+
+#[cfg(windows)]
+impl Default for WindowsPlatformSecurityInspector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(windows)]
+impl WindowsPlatformSecurityInspector {
+    pub fn new() -> Self {
+        Self {
+            probe: Arc::new(WindowsInputDesktopProbe),
+        }
+    }
+
+    pub fn with_probe(probe: Arc<dyn InputDesktopProbe>) -> Self {
+        Self { probe }
+    }
+}
 
 #[cfg(windows)]
 #[async_trait]
 impl PlatformSecurityInspector for WindowsPlatformSecurityInspector {
+    fn inspector_name(&self) -> &'static str {
+        "WindowsPlatformSecurityInspector"
+    }
+
     async fn is_session_locked(&self) -> bool {
-        use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-        unsafe {
-            let hwnd = GetForegroundWindow();
-            hwnd.0.is_null()
+        match self.probe.is_input_desktop_unlocked() {
+            Ok(true) => false,
+            Ok(false) => true,
+            Err(err) => {
+                warn!(
+                    "Unable to determine input desktop lock state; failing closed as locked: {err}"
+                );
+                true
+            }
         }
     }
 
@@ -247,14 +337,31 @@ impl ComputerUseAgentLoop {
         confirmation_broker: Option<Arc<dyn ConfirmationBroker>>,
         cancellation_token: KillSwitchToken,
     ) -> Self {
+        #[cfg(windows)]
+        let (security_inspector, uia_inspector): (
+            Arc<dyn PlatformSecurityInspector>,
+            Arc<dyn UiaInspector>,
+        ) = (
+            Arc::new(WindowsPlatformSecurityInspector::new()),
+            Arc::new(super::uia::WindowsUiaInspector),
+        );
+        #[cfg(not(windows))]
+        let (security_inspector, uia_inspector): (
+            Arc<dyn PlatformSecurityInspector>,
+            Arc<dyn UiaInspector>,
+        ) = (
+            Arc::new(MockPlatformSecurityInspector::default()),
+            Arc::new(super::uia::MockUiaInspector::new()),
+        );
+
         Self {
             config,
             executor,
             model_client,
             confirmation_broker,
             cancellation_token,
-            security_inspector: Arc::new(MockPlatformSecurityInspector::default()),
-            uia_inspector: Arc::new(super::uia::MockUiaInspector::new()),
+            security_inspector,
+            uia_inspector,
             audit_log: Arc::new(std::sync::Mutex::new(Vec::new())),
             window_override: Arc::new(std::sync::Mutex::new(None)),
             browser_safety_policy: Arc::new(ruby_policy::BrowserSafetyPolicy::default()),
@@ -271,7 +378,7 @@ impl ComputerUseAgentLoop {
 
     #[cfg(windows)]
     pub fn with_windows_inspector(mut self) -> Self {
-        self.security_inspector = Arc::new(WindowsPlatformSecurityInspector);
+        self.security_inspector = Arc::new(WindowsPlatformSecurityInspector::new());
         self
     }
 
@@ -684,6 +791,43 @@ mod tests {
     use crate::computer_use::action::MouseButton;
     use crate::computer_use::executor::MockComputerUseExecutor;
 
+    fn mock_agent(
+        config: ComputerUseAgentConfig,
+        executor: Arc<dyn ComputerUseExecutor>,
+        model_client: Arc<dyn ComputerUseModelClient>,
+        confirmation_broker: Option<Arc<dyn ConfirmationBroker>>,
+        cancellation_token: KillSwitchToken,
+    ) -> ComputerUseAgentLoop {
+        ComputerUseAgentLoop::new(
+            config,
+            executor,
+            model_client,
+            confirmation_broker,
+            cancellation_token,
+        )
+        .with_security_inspector(Arc::new(MockPlatformSecurityInspector::default()))
+        .with_uia_inspector(Arc::new(crate::computer_use::uia::MockUiaInspector::new()))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_agent_loop_new_uses_real_inspectors_on_windows() {
+        let executor = Arc::new(MockComputerUseExecutor::default());
+        let model = Arc::new(MockComputerUseModelClient::new(vec![]));
+        let agent = ComputerUseAgentLoop::new(
+            ComputerUseAgentConfig::default(),
+            executor,
+            model,
+            None,
+            KillSwitchToken::new(),
+        );
+        assert_eq!(
+            agent.security_inspector.inspector_name(),
+            "WindowsPlatformSecurityInspector"
+        );
+        assert_eq!(agent.uia_inspector.inspector_name(), "WindowsUiaInspector");
+    }
+
     #[tokio::test]
     async fn test_agent_loop_success_path() {
         let executor = Arc::new(MockComputerUseExecutor::default());
@@ -703,7 +847,7 @@ mod tests {
         ]));
 
         let cancel_token = KillSwitchToken::new();
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             ComputerUseAgentConfig::default(),
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -735,7 +879,7 @@ mod tests {
             cancel_token_clone.cancel();
         });
 
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             ComputerUseAgentConfig::default(),
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -765,7 +909,7 @@ mod tests {
         cancel_token.cancel(); // Pre-cancelled
         assert!(cancel_token.is_cancelled());
 
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             ComputerUseAgentConfig::default(),
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -795,7 +939,7 @@ mod tests {
             },
         ]));
         let cancel_token2 = KillSwitchToken::new();
-        let agent2 = ComputerUseAgentLoop::new(
+        let agent2 = mock_agent(
             ComputerUseAgentConfig::default(),
             Arc::clone(&executor2) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model2) as Arc<dyn ComputerUseModelClient>,
@@ -833,7 +977,7 @@ mod tests {
         ]));
 
         let cancel_token = KillSwitchToken::new();
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             ComputerUseAgentConfig::default(),
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -857,7 +1001,7 @@ mod tests {
         ]));
 
         let cancel_token = KillSwitchToken::new();
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             ComputerUseAgentConfig::default(),
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -887,7 +1031,7 @@ mod tests {
         };
 
         let cancel_token = KillSwitchToken::new();
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             config,
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -920,7 +1064,7 @@ mod tests {
         };
 
         let cancel_token = KillSwitchToken::new();
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             config,
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -950,7 +1094,7 @@ mod tests {
         };
 
         let cancel_token = KillSwitchToken::new();
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             config,
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -978,7 +1122,7 @@ mod tests {
         let cancel_token = KillSwitchToken::new();
         let cancel_token_clone = cancel_token.clone();
 
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             ComputerUseAgentConfig::default(),
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -1012,7 +1156,7 @@ mod tests {
         let cancel_token = KillSwitchToken::new();
         let cancel_token_clone = cancel_token.clone();
 
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             ComputerUseAgentConfig::default(),
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -1049,7 +1193,7 @@ mod tests {
         });
 
         let cancel_token = KillSwitchToken::new();
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             ComputerUseAgentConfig::default(),
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -1080,7 +1224,7 @@ mod tests {
         });
 
         let cancel_token = KillSwitchToken::new();
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             ComputerUseAgentConfig::default(),
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -1113,7 +1257,7 @@ mod tests {
         });
 
         let cancel_token = KillSwitchToken::new();
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             ComputerUseAgentConfig::default(),
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -1211,7 +1355,7 @@ mod tests {
         ]));
 
         let cancel_token = KillSwitchToken::new();
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             ComputerUseAgentConfig::default(),
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -1249,7 +1393,7 @@ mod tests {
         ]));
 
         let cancel_token = KillSwitchToken::new();
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             ComputerUseAgentConfig::default(),
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -1290,7 +1434,7 @@ mod tests {
         // Cap browser actions at 1
         let browser_policy = Arc::new(ruby_policy::BrowserSafetyPolicy::new(vec!["*".into()], 1));
 
-        let agent = ComputerUseAgentLoop::new(
+        let agent = mock_agent(
             ComputerUseAgentConfig::default(),
             Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
             Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
@@ -1317,5 +1461,77 @@ mod tests {
                 other
             ),
         }
+    }
+
+    struct StubDesktopProbe {
+        result: Result<bool, String>,
+    }
+
+    impl InputDesktopProbe for StubDesktopProbe {
+        fn is_input_desktop_unlocked(&self) -> Result<bool, String> {
+            self.result.clone()
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn test_windows_inspector_session_lock_unlocked_locked_and_fail_closed() {
+        let unlocked = WindowsPlatformSecurityInspector::with_probe(Arc::new(StubDesktopProbe {
+            result: Ok(true),
+        }));
+        assert!(!unlocked.is_session_locked().await);
+
+        let locked = WindowsPlatformSecurityInspector::with_probe(Arc::new(StubDesktopProbe {
+            result: Ok(false),
+        }));
+        assert!(locked.is_session_locked().await);
+
+        let unknown = WindowsPlatformSecurityInspector::with_probe(Arc::new(StubDesktopProbe {
+            result: Err("OpenInputDesktop access denied".into()),
+        }));
+        assert!(
+            unknown.is_session_locked().await,
+            "indeterminate desktop state must fail closed as locked"
+        );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn test_agent_loop_aborts_when_input_desktop_state_cannot_be_determined() {
+        let executor = Arc::new(MockComputerUseExecutor::default());
+        let model = Arc::new(MockComputerUseModelClient::new(vec![
+            ComputerAction::Click {
+                x: 100,
+                y: 100,
+                button: MouseButton::Left,
+            },
+        ]));
+        let inspector = Arc::new(WindowsPlatformSecurityInspector::with_probe(Arc::new(
+            StubDesktopProbe {
+                result: Err("GetUserObjectInformationW failed".into()),
+            },
+        )));
+
+        let agent = mock_agent(
+            ComputerUseAgentConfig::default(),
+            Arc::clone(&executor) as Arc<dyn ComputerUseExecutor>,
+            Arc::clone(&model) as Arc<dyn ComputerUseModelClient>,
+            None,
+            KillSwitchToken::new(),
+        )
+        .with_security_inspector(inspector)
+        .with_window_override("Notepad", "notepad.exe");
+
+        let res = agent.run("Click something").await;
+        assert_eq!(res, TaskStatus::Failed("Session is locked".into()));
+        assert!(
+            executor.recorded_actions.lock().unwrap().is_empty(),
+            "no computer-use action may execute when session lock state is indeterminate"
+        );
+        assert_eq!(
+            *executor.release_calls.lock().unwrap(),
+            1,
+            "held inputs must be released when failing closed on session lock"
+        );
     }
 }

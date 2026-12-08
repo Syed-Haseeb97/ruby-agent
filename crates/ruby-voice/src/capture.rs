@@ -43,8 +43,45 @@ impl CpalAudioCapture {
     }
 }
 
+impl Drop for CpalAudioCapture {
+    fn drop(&mut self) {
+        self.is_recording.store(false, Ordering::SeqCst);
+        if let Some(handle) = self.worker_handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn resample_mono_f32_to_i16(raw_mono: &[f32], sample_rate: u32) -> Vec<i16> {
+    if raw_mono.is_empty() {
+        return Vec::new();
+    }
+    if sample_rate == 16_000 {
+        return raw_mono
+            .iter()
+            .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0) as i16)
+            .collect();
+    }
+    let ratio = sample_rate as f64 / 16_000.0;
+    let target_len = (raw_mono.len() as f64 / ratio) as usize;
+    let mut out = Vec::with_capacity(target_len);
+    for i in 0..target_len {
+        let src_idx = (i as f64 * ratio) as usize;
+        if src_idx < raw_mono.len() {
+            let s = raw_mono[src_idx].clamp(-1.0, 1.0);
+            out.push((s * 32767.0) as i16);
+        }
+    }
+    out
+}
+
 impl AudioSource for CpalAudioCapture {
     fn start_recording(&mut self) -> Result<(), VoiceError> {
+        // Ensure any leftover recording worker is cleanly stopped and joined first.
+        if self.worker_handle.is_some() {
+            let _ = self.stop_recording();
+        }
+
         let is_recording = Arc::new(AtomicBool::new(true));
         self.is_recording = Arc::clone(&is_recording);
         let is_rec_worker = Arc::clone(&is_recording);
@@ -140,40 +177,33 @@ impl AudioSource for CpalAudioCapture {
             let mut raw_mono = Vec::new();
             let mut channel_idx = 0;
 
-            while is_rec_worker.load(Ordering::SeqCst) || !consumer.is_empty() {
+            while is_rec_worker.load(Ordering::SeqCst) {
+                let mut drained_any = false;
                 while let Ok(sample) = consumer.pop() {
+                    drained_any = true;
                     if channel_idx == 0 {
                         raw_mono.push(sample);
                     }
                     channel_idx = (channel_idx + 1) % channels;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                if !drained_any {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
             }
 
+            // Pause and drop hardware stream BEFORE draining remaining ringbuffer samples so
+            // callbacks cannot keep writing into `producer` during final drain.
+            let _ = stream.pause();
             drop(stream);
 
-            // Resample to 16,000 Hz if needed
-            let samples: Vec<i16> = if sample_rate == 16000 {
-                raw_mono
-                    .into_iter()
-                    .map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16)
-                    .collect()
-            } else {
-                let ratio = sample_rate as f64 / 16000.0;
-                let target_len = (raw_mono.len() as f64 / ratio) as usize;
-                let mut out = Vec::with_capacity(target_len);
-
-                for i in 0..target_len {
-                    let src_idx = (i as f64 * ratio) as usize;
-                    if src_idx < raw_mono.len() {
-                        let s = raw_mono[src_idx].clamp(-1.0, 1.0);
-                        out.push((s * 32767.0) as i16);
-                    }
+            while let Ok(sample) = consumer.pop() {
+                if channel_idx == 0 {
+                    raw_mono.push(sample);
                 }
-                out
-            };
+                channel_idx = (channel_idx + 1) % channels;
+            }
 
-            Ok(samples)
+            Ok(resample_mono_f32_to_i16(&raw_mono, sample_rate))
         });
 
         match init_rx.recv() {
@@ -181,10 +211,18 @@ impl AudioSource for CpalAudioCapture {
                 self.worker_handle = Some(worker_handle);
                 Ok(())
             }
-            Ok(Err(e)) => Err(e),
-            Err(_) => Err(VoiceError::Device(
-                "Audio thread initialization failed".to_string(),
-            )),
+            Ok(Err(e)) => {
+                self.is_recording.store(false, Ordering::SeqCst);
+                let _ = worker_handle.join();
+                Err(e)
+            }
+            Err(_) => {
+                self.is_recording.store(false, Ordering::SeqCst);
+                let _ = worker_handle.join();
+                Err(VoiceError::Device(
+                    "Audio thread initialization failed".to_string(),
+                ))
+            }
         }
     }
 
@@ -472,6 +510,45 @@ mod tests {
         assert!(
             remaining.is_empty(),
             "Discarded pre-roll should clear audio buffer"
+        );
+    }
+
+    #[test]
+    fn test_cpal_capture_stop_when_idle_and_drop_stops_worker() {
+        let mut cap = CpalAudioCapture::new();
+        // Stopping when not recording returns empty buffer without error
+        assert!(cap.stop_recording().unwrap().is_empty());
+
+        // Simulate an active recording worker handle and verify stop_recording + Drop join it
+        let flag = Arc::clone(&cap.is_recording);
+        flag.store(true, Ordering::SeqCst);
+        let flag_worker = Arc::clone(&flag);
+        cap.worker_handle = Some(std::thread::spawn(move || {
+            while flag_worker.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            Ok(vec![123i16, 456i16])
+        }));
+        let samples = cap.stop_recording().unwrap();
+        assert_eq!(samples, vec![123, 456]);
+        assert!(!flag.load(Ordering::SeqCst));
+
+        // Simulate active worker on Drop
+        let finished = Arc::new(AtomicBool::new(false));
+        let finished_w = Arc::clone(&finished);
+        let flag_w2 = Arc::clone(&cap.is_recording);
+        flag_w2.store(true, Ordering::SeqCst);
+        cap.worker_handle = Some(std::thread::spawn(move || {
+            while flag_w2.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            finished_w.store(true, Ordering::SeqCst);
+            Ok(Vec::new())
+        }));
+        drop(cap);
+        assert!(
+            finished.load(Ordering::SeqCst),
+            "Drop on CpalAudioCapture must stop and join recording thread"
         );
     }
 }

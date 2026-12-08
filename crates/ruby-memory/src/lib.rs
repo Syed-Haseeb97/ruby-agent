@@ -22,6 +22,8 @@ pub enum MemoryError {
     RefusedWriteOrigin(String),
     #[error("Memory entry not found with ID: {0}")]
     NotFound(i64),
+    #[error("Local app-data directory could not be resolved")]
+    LocalAppDataUnavailable,
 }
 
 impl From<rusqlite::Error> for MemoryError {
@@ -408,25 +410,40 @@ pub fn format_memories_as_passive_data(memories: &[MemoryEntry]) -> String {
 }
 
 /// Resolves the default persistent SQLite database path for Ruby.
-/// Defaults to %LOCALAPPDATA%\Ruby\ruby_memory.db, configurable via RUBY_MEMORY_DB_PATH.
-pub fn get_default_db_path() -> PathBuf {
-    if let Ok(custom) = std::env::var("RUBY_MEMORY_DB_PATH") {
-        let p = PathBuf::from(custom);
-        if let Some(parent) = p.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        return p;
-    }
+/// Defaults to the OS local app-data dir (e.g. %LOCALAPPDATA%\Ruby\ruby_memory.db via
+/// `dirs::data_local_dir`, which queries `SHGetKnownFolderPath(FOLDERID_LocalAppData)` on Windows),
+/// configurable via `RUBY_MEMORY_DB_PATH`. Returns a typed error if the directory cannot be resolved.
+pub fn get_default_db_path() -> Result<PathBuf, MemoryError> {
+    let custom = std::env::var("RUBY_MEMORY_DB_PATH")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    resolve_default_db_path_with(custom, dirs::data_local_dir)
+}
 
-    let local_appdata = std::env::var("LOCALAPPDATA")
-        .unwrap_or_else(|_| r"C:\Users\ADMIN\AppData\Local".to_string());
-    let fallback = PathBuf::from(local_appdata)
-        .join("Ruby")
-        .join("ruby_memory.db");
-    if let Some(p) = fallback.parent() {
-        let _ = fs::create_dir_all(p);
+fn resolve_default_db_path_with<F>(
+    env_override: Option<String>,
+    resolve_local_dir: F,
+) -> Result<PathBuf, MemoryError>
+where
+    F: FnOnce() -> Option<PathBuf>,
+{
+    let db_path = if let Some(custom) = env_override {
+        PathBuf::from(custom)
+    } else {
+        let local_appdata = resolve_local_dir().ok_or(MemoryError::LocalAppDataUnavailable)?;
+        local_appdata.join("Ruby").join("ruby_memory.db")
+    };
+    if let Some(parent) = db_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| {
+                MemoryError::Sqlite(format!(
+                    "Failed to create database directory '{}': {e}",
+                    parent.display()
+                ))
+            })?;
+        }
     }
-    fallback
+    Ok(db_path)
 }
 
 pub trait MemoryStore: Send + Sync {
@@ -1470,10 +1487,25 @@ impl SqliteMemoryStore {
     }
 }
 
+/// Escapes raw user text into a safe FTS5 MATCH query by quoting every token
+/// and joining with OR so punctuation (`-`, `:`, `"`, `*`) and operators (`NOT`, `NEAR`)
+/// never trigger `fts5: syntax error`.
+pub fn escape_fts5_query(raw: &str) -> String {
+    raw.split_whitespace()
+        .filter(|tok| !tok.is_empty())
+        .map(|tok| format!("\"{}\"", tok.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" OR ")
+}
+
 impl MemoryStore for SqliteMemoryStore {
     fn search_memories(&self, query: &str, limit: usize) -> Result<Vec<MemoryEntry>, MemoryError> {
         let clean_query = query.trim();
         if clean_query.is_empty() {
+            return self.get_recent_memories(limit);
+        }
+        let fts_query = escape_fts5_query(clean_query);
+        if fts_query.is_empty() {
             return self.get_recent_memories(limit);
         }
 
@@ -1489,7 +1521,7 @@ impl MemoryStore for SqliteMemoryStore {
              LIMIT ?2",
         )?;
 
-        let rows = stmt.query_map(params![clean_query, limit as i64], Self::map_memory_row)?;
+        let rows = stmt.query_map(params![fts_query, limit as i64], Self::map_memory_row)?;
 
         let mut entries = Vec::new();
         for r in rows {
@@ -1885,5 +1917,57 @@ mod tests {
             elapsed_ms < 500.0,
             "10,000-row FTS5 retrieval took {elapsed_ms:.2} ms (generous CI/laptop bound < 500 ms)"
         );
+    }
+
+    #[test]
+    fn test_resolve_default_db_path_returns_error_when_local_appdata_unavailable() {
+        let err = resolve_default_db_path_with(None, || None).unwrap_err();
+        assert_eq!(err, MemoryError::LocalAppDataUnavailable);
+    }
+
+    #[test]
+    fn test_resolve_default_db_path_uses_local_appdata_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let expected_root = dir.path().to_path_buf();
+        let path = resolve_default_db_path_with(None, || Some(expected_root.clone())).unwrap();
+        assert_eq!(path, expected_root.join("Ruby").join("ruby_memory.db"));
+        assert!(path.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn test_resolve_default_db_path_respects_env_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let custom = dir.path().join("custom").join("mem.db");
+        let path = resolve_default_db_path_with(Some(custom.to_string_lossy().to_string()), || {
+            panic!("local app-data lookup should not run when override is provided")
+        })
+        .unwrap();
+        assert_eq!(path, custom);
+        assert!(path.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn test_get_default_db_path_succeeds_on_host() {
+        let path = get_default_db_path().expect("host local app-data dir should resolve");
+        assert!(path.file_name().is_some());
+    }
+
+    #[test]
+    fn test_search_memories_quotes_fts5_special_characters() {
+        let store = SqliteMemoryStore::open_in_memory().unwrap();
+        store
+            .add_memory("notes", "Compiler error: foo-bar NOT baz")
+            .unwrap();
+
+        for q in ["error: foo-bar", "NOT NEAR * \"unclosed", "foo-bar:baz"] {
+            let res = store.search_memories(q, 10);
+            assert!(
+                res.is_ok(),
+                "FTS5 query '{q}' must not fail with syntax error: {:?}",
+                res.err()
+            );
+        }
+        let hits = store.search_memories("error: foo-bar", 10).unwrap();
+        assert_eq!(hits.len(), 1);
     }
 }

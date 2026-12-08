@@ -121,6 +121,7 @@ pub struct MissionSupervisor {
     pub config: MissionConfig,
     pub status: MissionStatus,
     pub kill_switch: Arc<AtomicBool>,
+    pub kill_notify: Arc<tokio::sync::Notify>,
     pub step_records: Vec<MissionStepRecord>,
     pub logger: RedactedJsonLogger,
     pub audit_log_path: PathBuf,
@@ -140,6 +141,7 @@ impl MissionSupervisor {
             config,
             status: MissionStatus::Created,
             kill_switch: Arc::new(AtomicBool::new(false)),
+            kill_notify: Arc::new(tokio::sync::Notify::new()),
             step_records: Vec::new(),
             logger,
             audit_log_path,
@@ -165,6 +167,18 @@ impl MissionSupervisor {
         checkpoint_manager: Arc<crate::checkpoint::CheckpointManager>,
     ) -> Self {
         self.checkpoint_manager = checkpoint_manager;
+        self
+    }
+
+    /// Attaches a shared external kill-switch token (e.g. from Tauri AppState).
+    pub fn with_kill_switch(mut self, kill_switch: Arc<AtomicBool>) -> Self {
+        self.kill_switch = kill_switch;
+        self
+    }
+
+    /// Attaches a shared wakeup notifier for the kill switch so `tokio::select!` wakes immediately.
+    pub fn with_kill_notify(mut self, kill_notify: Arc<tokio::sync::Notify>) -> Self {
+        self.kill_notify = kill_notify;
         self
     }
 
@@ -316,6 +330,14 @@ impl MissionSupervisor {
             self.config.goal
         );
 
+        if self.kill_switch.load(Ordering::SeqCst) {
+            self.status = MissionStatus::CancelledKillSwitch;
+            if let Some(ref updater) = self.progress_updater {
+                updater.finish(false, Some("Mission cancelled via emergency kill switch"));
+            }
+            return Ok(self.build_summary(start_time.elapsed().as_secs()));
+        }
+
         // Supervised dry-run mode:
         // Previews the initial prompt and target workspace without executing live changes
         if self.config.dry_run {
@@ -400,9 +422,23 @@ impl MissionSupervisor {
                 .checkpoint_manager
                 .take_snapshot(&self.config.workspace_root, &step_checkpoint_id);
 
-            let raw_reply_res = agy
-                .run_step(&current_prompt, &self.config.workspace_root)
-                .await;
+            let raw_reply_res = tokio::select! {
+                biased;
+                _ = wait_for_kill_switch(&self.kill_switch, &self.kill_notify) => {
+                    warn!("Mission kill switch triggered mid-step {}; aborting step and rolling back", step);
+                    self.status = MissionStatus::CancelledKillSwitch;
+                    if let Some(ref updater) = self.progress_updater {
+                        updater.finish(false, Some("Mission cancelled mid-step via emergency kill switch"));
+                    }
+                    if self.config.auto_rollback_on_failure {
+                        let _ = self
+                            .checkpoint_manager
+                            .rollback_last_step(&self.config.workspace_root);
+                    }
+                    break;
+                }
+                res = agy.run_step(&current_prompt, &self.config.workspace_root) => res,
+            };
             let raw_reply = match raw_reply_res {
                 Ok(r) => r,
                 Err(e) => {
@@ -431,17 +467,19 @@ impl MissionSupervisor {
             let duration_ms = step_start.elapsed().as_millis() as u64;
 
             // Output size bounding: truncate if exceeding per-step cap
-            let (bounded_reply, reply_status) =
-                if raw_reply.len() > self.config.max_output_bytes_per_step {
-                    let truncated = format!(
-                        "{}... [TRUNCATED_MAX_BYTES_{}]",
-                        &raw_reply[..self.config.max_output_bytes_per_step],
-                        self.config.max_output_bytes_per_step
-                    );
-                    (truncated, "TruncatedOutput")
-                } else {
-                    (raw_reply, "Success")
-                };
+            let (bounded_reply, reply_status) = if raw_reply.len()
+                > self.config.max_output_bytes_per_step
+            {
+                let cut = floor_char_boundary(&raw_reply, self.config.max_output_bytes_per_step);
+                let truncated = format!(
+                    "{}... [TRUNCATED_MAX_BYTES_{}]",
+                    &raw_reply[..cut],
+                    self.config.max_output_bytes_per_step
+                );
+                (truncated, "TruncatedOutput")
+            } else {
+                (raw_reply, "Success")
+            };
 
             if let Some(ref updater) = self.progress_updater {
                 if step == 1 {
@@ -687,6 +725,7 @@ impl AgyClient for ProcessAgyClient {
         cmd.stdin(std::process::Stdio::null());
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::piped());
+        cmd.kill_on_drop(true);
 
         let child = cmd
             .spawn()
@@ -707,7 +746,8 @@ impl AgyClient for ProcessAgyClient {
                 }
                 let mut text = stdout.to_string();
                 if text.len() > self.max_output_bytes {
-                    text.truncate(self.max_output_bytes);
+                    let cut = floor_char_boundary(&text, self.max_output_bytes);
+                    text.truncate(cut);
                     text.push_str("\n[... output capped]");
                 }
                 Ok(text)
@@ -799,6 +839,7 @@ impl GeminiCliClient {
         cmd.stdin(std::process::Stdio::null());
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::piped());
+        cmd.kill_on_drop(true);
         cmd
     }
 }
@@ -828,7 +869,8 @@ impl AgyClient for GeminiCliClient {
                 }
                 let mut text = stdout.to_string();
                 if text.len() > self.max_output_bytes {
-                    text.truncate(self.max_output_bytes);
+                    let cut = floor_char_boundary(&text, self.max_output_bytes);
+                    text.truncate(cut);
                     text.push_str("\n[... output capped]");
                 }
                 Ok(text)
@@ -909,6 +951,29 @@ pub fn create_mission_client(
         }
         _ => Ok(Arc::new(ProcessAgyClient::new(agy_path))),
     }
+}
+
+async fn wait_for_kill_switch(kill_switch: &AtomicBool, notify: &tokio::sync::Notify) {
+    loop {
+        if kill_switch.load(Ordering::SeqCst) {
+            return;
+        }
+        tokio::select! {
+            _ = notify.notified() => {}
+            _ = tokio::time::sleep(std::time::Duration::from_millis(25)) => {}
+        }
+    }
+}
+
+fn floor_char_boundary(s: &str, max_bytes: usize) -> usize {
+    if max_bytes >= s.len() {
+        return s.len();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
 }
 
 #[cfg(test)]
@@ -1861,5 +1926,86 @@ mod tests {
         .expect("Must allow gemini backend when gemini_cli_enabled is true");
 
         assert_eq!(client.client_name(), "GeminiCliClient");
+    }
+
+    #[tokio::test]
+    async fn test_mission_supervisor_external_kill_switch_halts_immediately() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = MissionConfig {
+            mission_id: "m-ext-ks".to_string(),
+            goal: "Test external kill switch".to_string(),
+            workspace_root: dir.path().to_path_buf(),
+            allowed_roots: vec![dir.path().to_path_buf()],
+            dry_run: true,
+            ..Default::default()
+        };
+        let ext_ks = Arc::new(AtomicBool::new(false));
+        let mut supervisor = MissionSupervisor::new(config, dir.path().join("logs"))
+            .with_kill_switch(Arc::clone(&ext_ks));
+        ext_ks.store(true, Ordering::SeqCst);
+
+        let mock = MockAgyClient::new(vec![Ok("STEP 1".to_string())]);
+        let summary = supervisor.run_mission(&mock).await.unwrap();
+        assert_eq!(summary.final_status, MissionStatus::CancelledKillSwitch);
+        assert_eq!(summary.total_steps, 0);
+    }
+
+    #[tokio::test]
+    async fn test_mission_supervisor_kill_switch_interrupts_hanging_run_step_via_select() {
+        struct HangingAgyClient;
+        #[async_trait]
+        impl AgyClient for HangingAgyClient {
+            async fn run_step(
+                &self,
+                _prompt: &str,
+                _workspace: &Path,
+            ) -> Result<String, CoreError> {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                Ok("should never complete".to_string())
+            }
+            fn client_name(&self) -> &'static str {
+                "HangingAgyClient"
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = MissionConfig {
+            mission_id: "m-midstep-ks".to_string(),
+            goal: "Hang on step 1".to_string(),
+            workspace_root: dir.path().to_path_buf(),
+            allowed_roots: vec![dir.path().to_path_buf()],
+            dry_run: false,
+            auto_rollback_on_failure: false,
+            ..Default::default()
+        };
+        let ext_ks = Arc::new(AtomicBool::new(false));
+        let ext_notify = Arc::new(tokio::sync::Notify::new());
+        let mut supervisor = MissionSupervisor::new(config, dir.path().join("logs"))
+            .with_kill_switch(Arc::clone(&ext_ks))
+            .with_kill_notify(Arc::clone(&ext_notify));
+
+        let ks_trigger = Arc::clone(&ext_ks);
+        let notify_trigger = Arc::clone(&ext_notify);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            ks_trigger.store(true, Ordering::SeqCst);
+            notify_trigger.notify_waiters();
+        });
+
+        let start = std::time::Instant::now();
+        let summary = supervisor.run_mission(&HangingAgyClient).await.unwrap();
+        assert_eq!(summary.final_status, MissionStatus::CancelledKillSwitch);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "mission kill switch must abort agy.run_step() mid-step via select!"
+        );
+    }
+
+    #[test]
+    fn test_mission_floor_char_boundary_multibyte_no_panic() {
+        let s = "₹".repeat(40); // 120 bytes
+        let cut = floor_char_boundary(&s, 100);
+        assert!(cut <= 100 && s.is_char_boundary(cut));
+        assert_eq!(cut, 99);
     }
 }

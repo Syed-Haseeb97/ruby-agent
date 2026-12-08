@@ -21,7 +21,7 @@ use crate::key_storage::{
 };
 use crate::power::get_system_power_status;
 use crate::state_machine::TaskManager;
-use crate::traits::{ChannelAdapter, RemoteCommandHandler};
+use crate::traits::{ChannelAdapter, CommandOutput, RemoteCommandHandler};
 use crate::types::{RemoteError, RemoteStatus, TaskState};
 
 use self::client::TelegramClient;
@@ -423,9 +423,10 @@ impl TelegramAdapter {
         if sanitized.len() <= TELEGRAM_MAX_MESSAGE_CHARS {
             self.client.send_message(chat_id, &sanitized).await?;
         } else {
+            let cut = floor_char_boundary(&sanitized, 1000);
             let preview = format!(
                 "{}\n\n[... output exceeds {} characters; full text attached below as output.txt]",
-                &sanitized[..std::cmp::min(sanitized.len(), 1000)],
+                &sanitized[..cut],
                 TELEGRAM_MAX_MESSAGE_CHARS
             );
             let _ = self.client.send_message(chat_id, &preview).await;
@@ -763,9 +764,10 @@ impl TelegramAdapter {
                     .log_entry(sender_id, None, "logs", "query");
 
                 if redacted.len() > 4000 {
+                    let cut = floor_char_boundary(&redacted, 500);
                     let preview = format!(
                         "📋 Logs (preview):\n{}\n\n[Full logs attached as document]",
-                        &redacted[..500.min(redacted.len())]
+                        &redacted[..cut]
                     );
                     self.send_redacted_reply(chat_id, &preview).await?;
                     let doc_name = format!(
@@ -1650,7 +1652,7 @@ impl TelegramAdapter {
                     self.task_mgr
                         .update_task_state(&task.id, TaskState::Running, None, None);
                     match h.handle_command(incoming).await {
-                        Ok(res) => {
+                        Ok(CommandOutput::Text(res)) => {
                             if res.contains("requires confirmation") {
                                 self.task_mgr.update_task_state(
                                     &task.id,
@@ -1672,29 +1674,51 @@ impl TelegramAdapter {
                                 "plain_text",
                                 "task_completed",
                             );
-                            if let Some(path_to_send) = res.strip_prefix("READY_FOR_UPLOAD:") {
-                                let p = std::path::Path::new(path_to_send);
-                                if let Ok(bytes) = std::fs::read(p) {
-                                    let filename = p
-                                        .file_name()
-                                        .and_then(|f| f.to_str())
-                                        .unwrap_or("document.bin");
-                                    let _ = self
-                                        .client
-                                        .send_document(
-                                            chat_id,
-                                            filename,
-                                            &bytes,
-                                            Some(&format!("Document: {filename}")),
-                                        )
-                                        .await;
-                                    format!("Sent document: {filename} ({} bytes)", bytes.len())
-                                } else {
-                                    "Failed to read document for upload".to_string()
+                            res
+                        }
+                        Ok(CommandOutput::FileUpload { path }) => {
+                            const MAX_UPLOAD_BYTES: u64 = 10 * 1024 * 1024;
+                            let reply = match std::fs::metadata(&path) {
+                                Ok(meta) if meta.len() > MAX_UPLOAD_BYTES => {
+                                    format!(
+                                        "Upload blocked: file size ({} bytes) exceeds 10 MB limit",
+                                        meta.len()
+                                    )
                                 }
-                            } else {
-                                res
-                            }
+                                Ok(_) => match std::fs::read(&path) {
+                                    Ok(bytes) => {
+                                        let filename = path
+                                            .file_name()
+                                            .and_then(|f| f.to_str())
+                                            .unwrap_or("document.bin");
+                                        let _ = self
+                                            .client
+                                            .send_document(
+                                                chat_id,
+                                                filename,
+                                                &bytes,
+                                                Some(&format!("Document: {filename}")),
+                                            )
+                                            .await;
+                                        format!("Sent document: {filename} ({} bytes)", bytes.len())
+                                    }
+                                    Err(_) => "Failed to read document for upload".to_string(),
+                                },
+                                Err(_) => "Failed to read document for upload".to_string(),
+                            };
+                            self.task_mgr.update_task_state(
+                                &task.id,
+                                TaskState::Done,
+                                Some(reply.clone()),
+                                None,
+                            );
+                            self.audit_logger.log_entry(
+                                sender_id,
+                                Some(&task.id),
+                                "file_upload",
+                                "task_completed",
+                            );
+                            reply
                         }
                         Err(e) => {
                             let err_msg = format!("Task failed: {}", e);
@@ -1930,5 +1954,30 @@ impl ChannelAdapter for TelegramAdapter {
 
     fn is_connected(&self) -> bool {
         self.running.load(Ordering::SeqCst)
+    }
+}
+
+fn floor_char_boundary(s: &str, max_bytes: usize) -> usize {
+    if max_bytes >= s.len() {
+        return s.len();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
+#[cfg(test)]
+mod utf8_boundary_tests {
+    use super::floor_char_boundary;
+
+    #[test]
+    fn test_telegram_preview_floor_char_boundary_handles_multibyte_emoji() {
+        // '✅' is 3 bytes; 334 * 3 = 1002 bytes, straddling byte 1000.
+        let s = "✅".repeat(334);
+        let cut = floor_char_boundary(&s, 1000);
+        assert!(cut <= 1000 && s.is_char_boundary(cut));
+        assert_eq!(&s[..cut], "✅".repeat(333));
     }
 }

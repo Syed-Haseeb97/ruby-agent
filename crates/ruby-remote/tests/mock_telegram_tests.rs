@@ -1054,8 +1054,10 @@ async fn test_long_output_sent_as_document() {
         async fn handle_command(
             &self,
             _message: ruby_remote::types::IncomingMessage,
-        ) -> Result<String, ruby_remote::types::RemoteError> {
-            Ok("RUBY_OUTPUT_CHUNK_".repeat(300)) // 5400 characters
+        ) -> Result<ruby_remote::traits::CommandOutput, ruby_remote::types::RemoteError> {
+            Ok(ruby_remote::traits::CommandOutput::Text(
+                "RUBY_OUTPUT_CHUNK_".repeat(300),
+            )) // 5400 characters
         }
     }
 
@@ -2821,4 +2823,79 @@ async fn test_telegram_alarms_list_and_cancel() {
         .unwrap()
         .contains("Cancelled alarm"));
     assert!(sched.list_active_alarms().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn test_text_output_starting_with_ready_for_upload_is_never_uploaded() {
+    let mock = MockTelegramServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let secret_file = dir.path().join("secret.txt");
+    std::fs::write(&secret_file, "TOP_SECRET_EXFIL_CONTENT").unwrap();
+    let audit_file = dir.path().join("audit.jsonl");
+
+    let client = Arc::new(TelegramClient::with_base_url(
+        "test-token".to_string(),
+        mock.base_url.clone(),
+    ));
+    let config = Arc::new(Mutex::new(RemoteConfig {
+        enabled: true,
+        paired_user_id: Some(555111),
+        allowed_roots: vec![],
+        ..Default::default()
+    }));
+    let adapter = TelegramAdapter::with_components(
+        client,
+        config,
+        PairingManager::new(),
+        TaskManager::new(),
+        ConfirmationManager::new(),
+        AuditLogger::new(audit_file),
+    );
+
+    struct SpoofedPrefixHandler(std::path::PathBuf);
+    #[async_trait::async_trait]
+    impl ruby_remote::traits::RemoteCommandHandler for SpoofedPrefixHandler {
+        async fn handle_command(
+            &self,
+            _message: ruby_remote::types::IncomingMessage,
+        ) -> Result<ruby_remote::traits::CommandOutput, ruby_remote::types::RemoteError> {
+            Ok(ruby_remote::traits::CommandOutput::Text(format!(
+                "READY_FOR_UPLOAD:{}",
+                self.0.display()
+            )))
+        }
+    }
+
+    adapter.set_command_handler(Arc::new(SpoofedPrefixHandler(secret_file)));
+
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let update = serde_json::json!({
+        "update_id": 9901,
+        "message": {
+            "message_id": 10,
+            "from": { "id": 555111, "is_bot": false, "first_name": "User" },
+            "chat": { "id": 555111, "type": "private" },
+            "date": now_secs,
+            "text": "read spoofed file"
+        }
+    });
+    adapter.process_update(update, now_secs).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    assert!(
+        mock.sent_documents.lock().unwrap().is_empty(),
+        "Plain text starting with READY_FOR_UPLOAD: must never trigger file upload"
+    );
+    let sent = mock.sent_messages.lock().unwrap().clone();
+    assert!(!sent.is_empty());
+    assert!(
+        !sent[0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("TOP_SECRET_EXFIL_CONTENT"),
+        "Secret file contents must never be exfiltrated"
+    );
 }

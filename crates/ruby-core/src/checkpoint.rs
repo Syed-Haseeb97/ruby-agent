@@ -190,7 +190,7 @@ impl CheckpointManager {
     /// Strictly verifies that HEAD does not move and `reset --hard` is never called.
     pub fn rollback_last_step(&self, repo_dir: &Path) -> Result<String, CoreError> {
         let mut hist = self.history.lock().unwrap();
-        let last = hist.pop().ok_or_else(|| {
+        let last = hist.last().cloned().ok_or_else(|| {
             CoreError::Execution("No checkpoints available in history to rollback".into())
         })?;
 
@@ -207,7 +207,33 @@ impl CheckpointManager {
             .ok()
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
 
-        // 1. Restore working tree from the checkpoint commit (strictly does NOT stage the real index!)
+        // 1. Enumerate files present in the checkpoint tree so pre-existing untracked files
+        // captured in the snapshot are preserved instead of wiped by `git clean -fd`.
+        let tree_res = Command::new("git")
+            .args([
+                "ls-tree",
+                "-r",
+                "--name-only",
+                "-z",
+                &last.commit_or_stash_sha,
+            ])
+            .current_dir(repo_dir)
+            .output()
+            .map_err(|e| CoreError::Execution(format!("Failed to execute git ls-tree: {e}")))?;
+        if !tree_res.status.success() {
+            let err = String::from_utf8_lossy(&tree_res.stderr);
+            return Err(CoreError::Execution(format!(
+                "Rollback ls-tree failed: {err}"
+            )));
+        }
+        let snapshot_files: std::collections::HashSet<String> = tree_res
+            .stdout
+            .split(|&b| b == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect();
+
+        // 2. Restore working tree from the checkpoint commit (strictly does NOT stage the real index!)
         let restore_res = Command::new("git")
             .args([
                 "restore",
@@ -228,22 +254,52 @@ impl CheckpointManager {
             )));
         }
 
-        // 2. Clean untracked files introduced during the failed step (respecting .gitignore, no -x)
-        let clean_res = Command::new("git")
-            .args(["clean", "-fd"])
+        // 3. Remove ONLY untracked files introduced after the checkpoint (not in snapshot_files)
+        let untracked_res = Command::new("git")
+            .args(["ls-files", "--others", "--exclude-standard", "-z"])
             .current_dir(repo_dir)
             .output()
-            .map_err(|e| CoreError::Execution(format!("Failed to execute git clean: {e}")))?;
-
-        if !clean_res.status.success() {
-            let err = String::from_utf8_lossy(&clean_res.stderr);
-            warn!("git clean failed: {err}");
+            .map_err(|e| CoreError::Execution(format!("Failed to execute git ls-files: {e}")))?;
+        if !untracked_res.status.success() {
+            let err = String::from_utf8_lossy(&untracked_res.stderr);
             return Err(CoreError::Execution(format!(
-                "Rollback git clean failed: {err}"
+                "Rollback untracked scan failed: {err}"
             )));
         }
+        for raw_rel in untracked_res
+            .stdout
+            .split(|&b| b == 0)
+            .filter(|s| !s.is_empty())
+        {
+            let rel = String::from_utf8_lossy(raw_rel);
+            if !snapshot_files.contains(rel.as_ref()) {
+                let target = repo_dir.join(rel.as_ref());
+                if target.is_file() || target.is_symlink() {
+                    std::fs::remove_file(&target).map_err(|e| {
+                        CoreError::Execution(format!(
+                            "Failed to remove newly created untracked file '{}': {e}",
+                            rel
+                        ))
+                    })?;
+                    // Prune empty parent directories up to repo_dir
+                    let mut cur = target.parent();
+                    while let Some(dir) = cur {
+                        if dir == repo_dir {
+                            break;
+                        }
+                        if std::fs::remove_dir(dir).is_err() {
+                            break;
+                        }
+                        cur = dir.parent();
+                    }
+                }
+            }
+        }
 
-        // 3. Verify HEAD did not move
+        // Pop checkpoint only after restore + cleanup succeed
+        hist.pop();
+
+        // 4. Verify HEAD did not move
         if let Some(hb) = head_before {
             if let Ok(head_after_res) = Command::new("git")
                 .args(["rev-parse", "HEAD"])
@@ -495,6 +551,61 @@ mod tests {
         assert_eq!(
             initial_head, head_after,
             "HEAD must not move during rollback"
+        );
+    }
+
+    #[test]
+    fn test_rollback_preserves_preexisting_untracked_files_and_deletes_new_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+
+        Command::new("git")
+            .args(["init"])
+            .current_dir(repo)
+            .output()
+            .unwrap();
+        Command::new("git")
+            .args(["config", "user.email", "test@example.com"])
+            .current_dir(repo)
+            .output()
+            .unwrap();
+        Command::new("git")
+            .args(["config", "user.name", "Test"])
+            .current_dir(repo)
+            .output()
+            .unwrap();
+        std::fs::write(repo.join("tracked.txt"), "v1").unwrap();
+        Command::new("git")
+            .args(["add", "."])
+            .current_dir(repo)
+            .output()
+            .unwrap();
+        Command::new("git")
+            .args(["commit", "-m", "init"])
+            .current_dir(repo)
+            .output()
+            .unwrap();
+
+        // Pre-existing untracked file present BEFORE checkpoint
+        std::fs::write(repo.join("preexisting_untracked.txt"), "keep-me").unwrap();
+
+        let mgr = CheckpointManager::new();
+        mgr.take_snapshot(repo, "step-1").unwrap();
+
+        // Failed step mutates preexisting untracked file and creates a brand-new untracked file
+        std::fs::write(repo.join("preexisting_untracked.txt"), "corrupted").unwrap();
+        std::fs::write(repo.join("created_in_failed_step.txt"), "delete-me").unwrap();
+
+        mgr.rollback_last_step(repo).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(repo.join("preexisting_untracked.txt")).unwrap(),
+            "keep-me",
+            "Pre-existing untracked file must be preserved and restored"
+        );
+        assert!(
+            !repo.join("created_in_failed_step.txt").exists(),
+            "Newly created untracked file from failed step must be removed"
         );
     }
 }

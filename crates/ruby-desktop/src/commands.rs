@@ -1171,7 +1171,10 @@ pub async fn start_computer_use_task(
     let active_goal_ref = Arc::clone(&state.computer_use_active_goal);
     let task_id_clone = task_id.clone();
 
+    let _guard = state.kill_switch_ack.acquire();
+
     tokio::spawn(async move {
+        let _guard = _guard;
         let status = agent_loop.run(&goal_clone).await;
         let audit = agent_loop.get_audit_log();
         *audit_ref.lock().unwrap() = audit.clone();
@@ -1260,11 +1263,15 @@ pub fn resolve_mission_client(
             #[cfg(not(test))]
             {
                 let gemini_path = std::env::var("GEMINI_PATH")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
                     .map(std::path::PathBuf::from)
-                    .unwrap_or_else(|_| {
-                        std::path::PathBuf::from(
-                            "C:\\Users\\ADMIN\\AppData\\Roaming\\npm\\gemini.cmd",
-                        )
+                    .unwrap_or_else(|| {
+                        std::env::var_os("APPDATA")
+                            .map(|app| std::path::PathBuf::from(app).join("npm").join("gemini.cmd"))
+                            .filter(|p| p.exists())
+                            .unwrap_or_else(|| std::path::PathBuf::from("gemini.cmd"))
                     });
                 let mut gemini = ruby_core::mission::GeminiCliClient::new(gemini_path);
                 if let Some(key) = ruby_gemini::get_api_key_for_slot(ruby_gemini::KeySlot::General)
@@ -1286,8 +1293,11 @@ pub fn resolve_mission_client(
             #[cfg(not(test))]
             {
                 let agy_path = std::env::var("AGY_PATH")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
                     .map(std::path::PathBuf::from)
-                    .unwrap_or_else(|_| std::path::PathBuf::from("D:\\ADMIN\\bin\\agy.exe"));
+                    .unwrap_or_else(|| std::path::PathBuf::from("agy.exe"));
                 Ok(Arc::new(ruby_core::mission::ProcessAgyClient::new(
                     agy_path,
                 )))
@@ -1297,10 +1307,12 @@ pub fn resolve_mission_client(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn start_mission_mode(
     app: AppHandle,
     state: State<'_, AppState>,
     goal: String,
+    workspace_root: Option<String>,
     max_steps: Option<usize>,
     max_hours: Option<u64>,
     dry_run: Option<bool>,
@@ -1332,10 +1344,17 @@ pub async fn start_mission_mode(
         std::path::PathBuf::from("D:\\"),
     ];
 
+    let resolved_workspace = workspace_root
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| ruby_paths.workspace_dir.clone());
+
     let config = ruby_core::mission::MissionConfig {
         mission_id: mission_id.clone(),
         goal: trimmed.to_string(),
-        workspace_root: ruby_paths.workspace_dir.clone(),
+        workspace_root: resolved_workspace,
         allowed_roots,
         max_steps: max_steps.unwrap_or(30),
         max_wall_clock_seconds: max_hours.unwrap_or(8) * 3600,
@@ -1346,7 +1365,10 @@ pub async fn start_mission_mode(
     };
 
     state.mission_kill_switch.store(false, Ordering::SeqCst);
-    let mut supervisor = ruby_core::mission::MissionSupervisor::new(config, log_dir);
+    state.mission_running.store(true, Ordering::SeqCst);
+    let mut supervisor = ruby_core::mission::MissionSupervisor::new(config, log_dir)
+        .with_kill_switch(Arc::clone(&state.mission_kill_switch))
+        .with_kill_notify(Arc::clone(&state.mission_kill_notify));
 
     // Update orb state to Acting via OrbStateMachine
     {
@@ -1364,13 +1386,18 @@ pub async fn start_mission_mode(
     );
 
     let summary_ref = Arc::clone(&state.mission_active_summary);
+    let running_ref = Arc::clone(&state.mission_running);
     let app_clone = app.clone();
     let state_orb = Arc::clone(&state.orb_sm);
     let seq_counter = Arc::clone(&state.seq_counter);
     let mission_id_clone = mission_id.clone();
 
+    let mission_guard = state.kill_switch_ack.acquire();
+
     tokio::spawn(async move {
+        let _mission_guard = mission_guard;
         let summary_res = supervisor.run_mission(&*client).await;
+        running_ref.store(false, Ordering::SeqCst);
         if let Ok(ref s) = summary_res {
             *summary_ref.lock().unwrap() = Some(s.clone());
         }
@@ -1396,6 +1423,8 @@ pub async fn start_mission_mode(
 #[tauri::command]
 pub fn stop_mission_mode(app: AppHandle, state: State<'_, AppState>) -> Result<bool, String> {
     state.mission_kill_switch.store(true, Ordering::SeqCst);
+    state.mission_kill_notify.notify_waiters();
+    state.mission_running.store(false, Ordering::SeqCst);
     let _ = app.emit(
         "mission_stopped",
         serde_json::json!({ "reason": "user_kill_switch" }),
@@ -1407,9 +1436,19 @@ pub fn stop_mission_mode(app: AppHandle, state: State<'_, AppState>) -> Result<b
 
 #[tauri::command]
 pub fn get_mission_mode_status(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let active = state.mission_running.load(Ordering::SeqCst);
     let summary_opt = state.mission_active_summary.lock().unwrap().clone();
     if let Some(s) = summary_opt {
         Ok(serde_json::json!({
+            "active": active,
+            "summary": {
+                "mission_id": s.mission_id,
+                "goal": s.goal,
+                "total_steps": s.total_steps,
+                "elapsed_seconds": s.elapsed_seconds,
+                "final_status": format!("{:?}", s.final_status),
+                "skipped_destructive_count": s.skipped_destructive_count,
+            },
             "mission_id": s.mission_id,
             "status": format!("{:?}", s.final_status),
             "step_count": s.total_steps,
@@ -1418,7 +1457,9 @@ pub fn get_mission_mode_status(state: State<'_, AppState>) -> Result<serde_json:
         }))
     } else {
         Ok(serde_json::json!({
-            "status": "idle",
+            "active": active,
+            "summary": null,
+            "status": if active { "running" } else { "idle" },
             "mission_id": null
         }))
     }
@@ -2034,10 +2075,7 @@ pub async fn connect_google_account(
         |url| {
             #[cfg(windows)]
             {
-                std::process::Command::new("cmd")
-                    .args(["/C", "start", "", url])
-                    .spawn()
-                    .map_err(|e| e.to_string())?;
+                ruby_platform::os_traits::windows_native::shell_execute_open(url)?;
             }
             let _ = url;
             Ok(())
@@ -3365,7 +3403,7 @@ pub fn save_memory_settings_cmd(
 
 #[tauri::command]
 pub fn get_memory_db_info_cmd() -> Result<serde_json::Value, String> {
-    let path = ruby_memory::get_default_db_path();
+    let path = ruby_memory::get_default_db_path().map_err(|e| e.to_string())?;
     let size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     Ok(serde_json::json!({
         "path": path.to_string_lossy(),
@@ -3375,7 +3413,7 @@ pub fn get_memory_db_info_cmd() -> Result<serde_json::Value, String> {
 
 #[tauri::command]
 pub fn open_memory_folder_cmd() -> Result<(), String> {
-    let path = ruby_memory::get_default_db_path();
+    let path = ruby_memory::get_default_db_path().map_err(|e| e.to_string())?;
     let folder = path.parent().unwrap_or(std::path::Path::new("."));
     #[cfg(windows)]
     {
@@ -3952,6 +3990,11 @@ async fn try_handle_alarm_or_briefing_chat(
     }
 
     Ok(None)
+}
+
+#[tauri::command]
+pub fn get_storage_health(state: State<'_, AppState>) -> crate::StorageHealth {
+    state.storage_health.lock().unwrap().clone()
 }
 
 #[cfg(test)]

@@ -30,5 +30,5 @@ pub use telegram::{
     CapturedScreen, DefaultRemoteScreenCapturer, MockRemoteScreenCapturer, RemoteScreenCapturer,
     TelegramAdapter,
 };
-pub use traits::{ChannelAdapter, NoopCommandHandler, RemoteCommandHandler};
+pub use traits::{ChannelAdapter, CommandOutput, NoopCommandHandler, RemoteCommandHandler};
 pub use types::{IncomingMessage, RemoteError, RemoteStatus, RemoteTask, TaskState};

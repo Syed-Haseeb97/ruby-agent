@@ -93,7 +93,11 @@ impl UiaTreeObservation {
         let total_nodes = root.count_nodes();
         let mut formatted = root.format_text(0);
         if formatted.len() > MAX_UIA_TEXT_BYTES {
-            formatted.truncate(MAX_UIA_TEXT_BYTES);
+            let mut cut = MAX_UIA_TEXT_BYTES;
+            while cut > 0 && !formatted.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            formatted.truncate(cut);
             formatted.push_str("\n[... UIA tree truncated at 32 KB]");
         }
         // An app is considered empty or unsupported if it only returns a naked root window with 0 controls
@@ -150,6 +154,9 @@ impl Observation {
 /// Abstract UI Automation inspector trait enabling hermetic testability.
 #[async_trait]
 pub trait UiaInspector: Send + Sync {
+    fn inspector_name(&self) -> &'static str {
+        "UiaInspector"
+    }
     async fn inspect_window(
         &self,
         window_title: &str,
@@ -220,6 +227,10 @@ impl MockUiaInspector {
 
 #[async_trait]
 impl UiaInspector for MockUiaInspector {
+    fn inspector_name(&self) -> &'static str {
+        "MockUiaInspector"
+    }
+
     async fn inspect_window(
         &self,
         window_title: &str,
@@ -256,6 +267,10 @@ pub struct WindowsUiaInspector;
 #[cfg(windows)]
 #[async_trait]
 impl UiaInspector for WindowsUiaInspector {
+    fn inspector_name(&self) -> &'static str {
+        "WindowsUiaInspector"
+    }
+
     async fn inspect_window(
         &self,
         window_title: &str,
@@ -351,5 +366,15 @@ mod tests {
             .await
             .unwrap();
         assert!(unknown.is_empty_or_unsupported);
+    }
+
+    #[test]
+    fn test_uia_tree_observation_multibyte_truncation_no_panic() {
+        let big_name = "₹".repeat(MAX_UIA_TEXT_BYTES / 3 + 10);
+        let root = UiaNode::new(&big_name, "Window");
+        let obs = UiaTreeObservation::new("Win".into(), "app.exe".into(), root);
+        assert!(obs
+            .formatted_tree
+            .contains("[... UIA tree truncated at 32 KB]"));
     }
 }

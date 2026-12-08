@@ -155,4 +155,21 @@ mod tests {
         assert!(!all_notices.contains("InjectedPanicSecretKey"));
         assert!(all_notices.contains("[REDACTED]"));
     }
+
+    #[test]
+    fn test_release_profile_uses_panic_unwind_for_supervision() {
+        let workspace_toml = include_str!("../../../Cargo.toml");
+        let release_section = workspace_toml
+            .split("[profile.release]")
+            .nth(1)
+            .expect("workspace Cargo.toml must define [profile.release]");
+        assert!(
+            release_section.contains("panic = \"unwind\""),
+            "[profile.release] must set panic = \"unwind\" so run_supervised_task can catch panics"
+        );
+        assert!(
+            !release_section.contains("panic = \"abort\""),
+            "[profile.release] must not set panic = \"abort\""
+        );
+    }
 }

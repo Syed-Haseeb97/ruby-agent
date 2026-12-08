@@ -356,10 +356,11 @@ pub fn sanity_check_transcription(text: &str, audio_duration_secs: f64) -> Resul
         let trimmed = line.trim();
         if trimmed.starts_with("## ") || trimmed.starts_with("### ") || trimmed.starts_with("#### ")
         {
-            return Err(format!(
-                "markdown_header_detected: {:?}",
-                &trimmed[..trimmed.len().min(60)]
-            ));
+            let mut cut = trimmed.len().min(60);
+            while cut > 0 && !trimmed.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            return Err(format!("markdown_header_detected: {:?}", &trimmed[..cut]));
         }
     }
 
@@ -611,14 +612,7 @@ impl DictationClient for GeminiDictationClient {
                         .await
                         .map_err(|e| GeminiError::Serialization(e.to_string()))?;
 
-                    let raw_text = res_json["candidates"][0]["content"]["parts"]
-                        .as_array()
-                        .and_then(|parts| {
-                            parts
-                                .iter()
-                                .find_map(|p| p.get("text").and_then(|t| t.as_str()))
-                        })
-                        .unwrap_or("")
+                    let raw_text = crate::chat_client::extract_non_thought_text(&res_json)
                         .trim()
                         .to_string();
 
@@ -2606,5 +2600,47 @@ mod tests {
         let res = client.transcribe_and_cleanup(&wav, None).await.unwrap();
         assert_eq!(res, "Retried cleanly");
         assert_eq!(hits.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn test_sanity_check_markdown_header_multibyte_no_panic() {
+        // "## " (3 bytes) + 20 * '₹' (60 bytes) straddles byte 60
+        let s = format!("## {}", "₹".repeat(20));
+        let err = sanity_check_transcription(&s, 2.0).unwrap_err();
+        assert!(err.starts_with("markdown_header_detected:"));
+    }
+
+    #[tokio::test]
+    async fn test_dictation_skips_thought_parts() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://127.0.0.1:{}/v1beta", addr.port());
+
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = vec![0u8; 65536];
+                let _ = socket.read(&mut buf).await;
+                let body = r#"{"candidates":[{"content":{"parts":[{"thought":true,"text":"Let me think about the audio..."},{"text":"{\"transcript\":\"Actual spoken transcript\"}"}]}}]}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let client = GeminiDictationClient::with_full_options(
+            Some("gemini-3.5-flash-lite".to_string()),
+            Some("fake_api_key".to_string()),
+            Some(base_url),
+            TimeoutConfig::default(),
+            None,
+            false,
+        );
+        let wav = vec![0u8; 44 + 32000];
+        let res = client.transcribe_and_cleanup(&wav, None).await.unwrap();
+        assert_eq!(res, "Actual spoken transcript");
     }
 }

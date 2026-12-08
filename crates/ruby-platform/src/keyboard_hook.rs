@@ -2,8 +2,8 @@
 //! Runs on a dedicated OS thread, ignores LLKHF_INJECTED events, injects VK_NONAME
 //! to suppress the Windows Start Menu, and feeds the deterministic state machine.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -23,42 +23,68 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::hook_types::{AskRubyHotkeyConfig, HotKeyAction, RawKeyEvent};
 use crate::hotkey_machine::HotKeyStateMachine;
 
-// Global hook channels and hook handle
-static mut EVENT_SENDER: Option<Sender<RawKeyEvent>> = None;
-static mut HOOK_HANDLE: Option<HHOOK> = None;
+// Global hook channel and handle (atomic/mutex-guarded; FFI callback uses `try_lock` + `catch_unwind`)
+static EVENT_SENDER: Mutex<Option<Sender<RawKeyEvent>>> = Mutex::new(None);
+static HOOK_HANDLE: AtomicIsize = AtomicIsize::new(0);
 static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 
+fn current_hhook() -> HHOOK {
+    HHOOK(HOOK_HANDLE.load(Ordering::Acquire) as *mut _)
+}
+
+fn dispatch_raw_key_event_if_valid(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
+    if n_code < 0 || l_param.0 == 0 {
+        return;
+    }
+    let msg = w_param.0 as u32;
+    let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+    let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+    if !is_up && !is_down {
+        return;
+    }
+
+    let kbd = unsafe { *(l_param.0 as *const KBDLLHOOKSTRUCT) };
+    let is_injected = (kbd.flags.0 & LLKHF_INJECTED.0) != 0;
+    if is_injected {
+        return;
+    }
+
+    if let Ok(guard) = EVENT_SENDER.try_lock() {
+        if let Some(ref sender) = *guard {
+            let _ = sender.try_send(RawKeyEvent {
+                vk_code: kbd.vkCode as u16,
+                is_up,
+                is_injected: false,
+                timestamp_ms: 0, // Assigned by receiver based on monotonic clock
+            });
+        }
+    }
+}
+
+/// Guards an arbitrary closure inside the Win32 `extern "system"` hook procedure so
+/// panics cannot unwind across the FFI boundary.
+fn run_hook_callback_catch_unwind<F>(f: F)
+where
+    F: FnOnce(),
+{
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err() {
+        // Never allow panics across extern "system" Win32 callbacks; log is best-effort.
+    }
+}
+
 /// Win32 low-level keyboard hook callback procedure.
-/// Strict rule: does NO heavy work in the callback beyond posting to the channel.
+/// Strict rule: does NO heavy work in the callback beyond posting to the channel,
+/// uses lock-free / `try_lock` shared state, and catches panics before crossing FFI.
 unsafe extern "system" fn low_level_keyboard_proc(
     n_code: i32,
     w_param: WPARAM,
     l_param: LPARAM,
 ) -> LRESULT {
-    if n_code >= 0 {
-        let msg = w_param.0 as u32;
-        let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
-        let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+    run_hook_callback_catch_unwind(|| {
+        dispatch_raw_key_event_if_valid(n_code, w_param, l_param);
+    });
 
-        if is_up || is_down {
-            let kbd = *(l_param.0 as *const KBDLLHOOKSTRUCT);
-            let is_injected = (kbd.flags.0 & LLKHF_INJECTED.0) != 0;
-
-            // Only forward non-injected events or ignore in callback
-            if !is_injected {
-                if let Some(ref sender) = EVENT_SENDER {
-                    let _ = sender.try_send(RawKeyEvent {
-                        vk_code: kbd.vkCode as u16,
-                        is_up,
-                        is_injected: false,
-                        timestamp_ms: 0, // Assigned by receiver based on monotonic clock
-                    });
-                }
-            }
-        }
-    }
-
-    CallNextHookEx(HOOK_HANDLE.unwrap_or_default(), n_code, w_param, l_param)
+    CallNextHookEx(current_hhook(), n_code, w_param, l_param)
 }
 
 /// Injects unassigned VK_NONAME (0xFC) to suppress the Windows Start Menu.
@@ -122,8 +148,8 @@ impl KeyboardHookHandle {
         let (action_tx, action_rx) = crossbeam_channel::unbounded::<HotKeyAction>();
         let is_running = Arc::new(AtomicBool::new(true));
 
-        unsafe {
-            EVENT_SENDER = Some(raw_tx);
+        if let Ok(mut guard) = EVENT_SENDER.lock() {
+            *guard = Some(raw_tx);
         }
 
         let is_running_clone = Arc::clone(&is_running);
@@ -143,7 +169,7 @@ impl KeyboardHookHandle {
 
                     match hook {
                         Ok(h) => {
-                            HOOK_HANDLE = Some(h);
+                            HOOK_HANDLE.store(h.0 as isize, Ordering::Release);
                             info!(
                                 "Low-level keyboard hook installed successfully (thread: {})",
                                 thread_id
@@ -161,7 +187,7 @@ impl KeyboardHookHandle {
                             }
 
                             let _ = UnhookWindowsHookEx(h);
-                            HOOK_HANDLE = None;
+                            HOOK_HANDLE.store(0, Ordering::Release);
                             info!("Low-level keyboard hook uninstalled");
                         }
                         Err(e) => {
@@ -258,5 +284,40 @@ impl Drop for KeyboardHookHandle {
         if let Some(handle) = self.worker_thread.take() {
             let _ = handle.join();
         }
+        if let Ok(mut guard) = EVENT_SENDER.lock() {
+            *guard = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_keyboard_hook_has_no_static_mut_and_uses_catch_unwind() {
+        let src = include_str!("keyboard_hook.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
+        assert!(
+            !prod.contains("static mut"),
+            "keyboard_hook.rs must not use `static mut`"
+        );
+        assert!(prod.contains("catch_unwind"));
+    }
+
+    #[test]
+    fn test_hook_callback_catch_unwind_absorbs_panic() {
+        let res = std::panic::catch_unwind(|| {
+            run_hook_callback_catch_unwind(|| panic!("simulated panic in hook"));
+        });
+        assert!(res.is_ok(), "panic inside hook guard must not unwind out");
+    }
+
+    #[test]
+    fn test_atomic_hhook_storage_roundtrip() {
+        HOOK_HANDLE.store(0x1234isize, Ordering::Release);
+        assert_eq!(current_hhook().0 as isize, 0x1234isize);
+        HOOK_HANDLE.store(0, Ordering::Release);
+        assert!(current_hhook().0.is_null());
     }
 }

@@ -138,7 +138,8 @@ pub fn inspect_brain_directory(brain_dir: &Path, target_id: Option<&str>) -> Str
 
     let mut out = String::from("Antigravity Conversations (Recent Active):\n");
     for (id, _secs, arts) in convs {
-        let prefix = if id.len() >= 8 { &id[..8] } else { &id };
+        let cut = floor_char_boundary(&id, 8);
+        let prefix = &id[..cut];
         out.push_str(&format!("• {} ({}) - {} artifact(s)\n", prefix, id, arts));
     }
     out.push_str("\nSend /ag <id> to inspect conversation artifacts & summary.");
@@ -222,7 +223,8 @@ impl AgyBridge for DefaultAgyBridge {
 
         let mut text = String::from_utf8_lossy(&output.stdout).to_string();
         if text.len() > MAX_MCP_RESPONSE_BYTES {
-            text.truncate(MAX_MCP_RESPONSE_BYTES);
+            let cut = floor_char_boundary(&text, MAX_MCP_RESPONSE_BYTES);
+            text.truncate(cut);
         }
         Ok(sanitize_as_passive_data(&text))
     }
@@ -265,7 +267,8 @@ impl AgyBridge for DefaultAgyBridge {
 
         let mut text = String::from_utf8_lossy(&output.stdout).to_string();
         if text.len() > MAX_MCP_RESPONSE_BYTES {
-            text.truncate(MAX_MCP_RESPONSE_BYTES);
+            let cut = floor_char_boundary(&text, MAX_MCP_RESPONSE_BYTES);
+            text.truncate(cut);
         }
         Ok(sanitize_as_passive_data(&text))
     }
@@ -291,6 +294,17 @@ impl AgyBridge for DefaultAgyBridge {
         let report = inspect_brain_directory(&brain_dir, Some(trimmed));
         Ok(sanitize_as_passive_data(&report))
     }
+}
+
+fn floor_char_boundary(s: &str, max_bytes: usize) -> usize {
+    if max_bytes >= s.len() {
+        return s.len();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
 }
 
 #[cfg(test)]
@@ -392,5 +406,13 @@ mod tests {
         let res = bridge.run_prompt("   ", None).await;
         assert!(res.is_err());
         assert!(res.unwrap_err().to_string().contains("cannot be empty"));
+    }
+
+    #[test]
+    fn test_antigravity_floor_char_boundary_multibyte_no_panic() {
+        let id = "🔥🔥🔥-conv";
+        let cut = floor_char_boundary(id, 8);
+        assert!(cut <= 8 && id.is_char_boundary(cut));
+        assert_eq!(&id[..cut], "🔥🔥");
     }
 }

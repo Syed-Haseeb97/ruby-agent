@@ -108,7 +108,7 @@ pub fn clean_spoken_text(text: &str) -> String {
         }
     }
     // Remove accidental inline brackets like [emotion: ...]
-    if let Some(start) = cleaned.to_lowercase().find("[emotion:") {
+    if let Some(start) = cleaned.to_ascii_lowercase().find("[emotion:") {
         if let Some(end) = cleaned[start..].find(']') {
             let before = &cleaned[..start];
             let after = &cleaned[start + end + 1..];
@@ -1173,5 +1173,14 @@ mod tests {
         assert_eq!(compressed[2].content, "Assistant reply 9");
         assert_eq!(compressed[3].content, "User message 10");
         assert_eq!(compressed[4].content, "Assistant reply 10");
+    }
+
+    #[test]
+    fn test_clean_spoken_text_unicode_uppercase_i_no_panic() {
+        // 'İ' (U+0130) expands from 2 bytes to 3 bytes under `.to_lowercase()`,
+        // which previously shifted byte indices and panicked.
+        let out = clean_spoken_text("İstanbul [emotion: happy] hello");
+        assert!(!out.contains("[emotion:"));
+        assert!(out.contains("İstanbul"));
     }
 }

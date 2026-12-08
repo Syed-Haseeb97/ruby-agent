@@ -122,10 +122,9 @@ impl GeminiVisionComputerUseModelClient {
             match primary_res {
                 Ok(resp) if resp.status().is_success() => {
                     if let Ok(body) = resp.json::<serde_json::Value>().await {
-                        if let Some(text) =
-                            body["candidates"][0]["content"]["parts"][0]["text"].as_str()
-                        {
-                            return Self::parse_action_response(text);
+                        let text = ruby_gemini::chat_client::extract_non_thought_text(&body);
+                        if !text.trim().is_empty() {
+                            return Self::parse_action_response(&text);
                         }
                     }
                 }
@@ -157,10 +156,9 @@ impl GeminiVisionComputerUseModelClient {
             match fallback_res {
                 Ok(resp) if resp.status().is_success() => {
                     if let Ok(body) = resp.json::<serde_json::Value>().await {
-                        if let Some(text) =
-                            body["candidates"][0]["content"]["parts"][0]["text"].as_str()
-                        {
-                            return Self::parse_action_response(text);
+                        let text = ruby_gemini::chat_client::extract_non_thought_text(&body);
+                        if !text.trim().is_empty() {
+                            return Self::parse_action_response(&text);
                         }
                     }
                 }
@@ -542,5 +540,59 @@ mod tests {
         server_task.await.unwrap();
         assert_eq!(action.action_type_str(), "click");
         assert_eq!(action.coordinates(), Some((120, 240)));
+    }
+
+    #[tokio::test]
+    async fn test_gemini_vision_skips_thought_parts() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server_url = format!("http://127.0.0.1:{}", port);
+
+        let server_task = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = socket.read(&mut buf).await.unwrap();
+            let mock_gemini_response = json!({
+                "candidates": [{
+                    "content": {
+                        "parts": [
+                            { "thought": true, "text": "Internal reasoning trace: maybe click 0,0" },
+                            { "text": r#"{"action":"click","x":450,"y":320,"button":"Left"}"# }
+                        ]
+                    }
+                }]
+            });
+            let body = serde_json::to_string(&mock_gemini_response).unwrap();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
+
+        let client = GeminiVisionComputerUseModelClient::new(
+            "gemini-3.8-flash",
+            "gemini-3-flash-preview",
+            Some("test-secret-key-12345".to_string()),
+            false,
+        )
+        .with_base_url(&server_url);
+
+        let uia_obs = crate::computer_use::uia::UiaTreeObservation::new(
+            "Untitled - Notepad".into(),
+            "notepad.exe".into(),
+            crate::computer_use::uia::UiaNode::new("Notepad Root", "Window"),
+        );
+        let action = client
+            .propose_action_with_observation("Click button", 1, &[], &Observation::Uia(uia_obs))
+            .await
+            .unwrap();
+        server_task.await.unwrap();
+        assert_eq!(action.action_type_str(), "click");
+        assert_eq!(action.coordinates(), Some((450, 320)));
     }
 }

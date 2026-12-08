@@ -197,6 +197,9 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
   // Notices & Modals & Drawers
   const [notice, setNotice] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [storageHealth, setStorageHealth] = useState<
+    { status: "healthy" } | { status: "degraded"; reasons: string[] } | null
+  >(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isDoctorOpen, setIsDoctorOpen] = useState(false);
   const [isWizardOpen, setIsWizardOpen] = useState(false);
@@ -596,7 +599,25 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
       .then((p) => Array.isArray(p) && setPendingProposals(p))
       .catch(() => {});
 
+    invoke<{ status: "healthy" } | { status: "degraded"; reasons: string[] }>("get_storage_health")
+      .then((h) => h && setStorageHealth(h))
+      .catch(() => {});
+
     const unlisteners: Array<() => void> = [];
+
+    listen<{ status: "healthy" } | { status: "degraded"; reasons: string[] }>(
+      "storage_health_changed",
+      (ev) => {
+        if (ev.payload) {
+          setStorageHealth(ev.payload);
+          if (ev.payload.status === "degraded") {
+            appendLog(`Storage degraded: ${ev.payload.reasons.join("; ")}`);
+          }
+        }
+      }
+    )
+      .then((u) => unlisteners.push(u))
+      .catch(() => {});
 
     listen<string>("console_notice", (ev) => {
       setNotice(ev.payload);
@@ -762,12 +783,15 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
       setActiveProviderId(providerId);
       const found = providers.find((p) => p.id === providerId);
       if (found) setCurrentProviderModel(found.model);
-      const ordered = [providerId, ...providers.map((p) => p.id).filter((id) => id !== providerId)];
+      const orderedKeys = [
+        providerId,
+        ...providers.map((p) => p.id).filter((id) => id !== providerId),
+      ];
       try {
-        await invoke("update_provider_chain_order", { order: ordered });
+        await invoke("update_provider_chain_order", { orderedKeys });
         setNotice(`Primary provider set to ${providerId}`);
-      } catch {
-        // fallback silently if backend doesn't accept reorder
+      } catch (err) {
+        setErrorBanner(`Failed to reorder providers: ${String(err)}`);
       }
     },
     [providers]
@@ -1000,6 +1024,22 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
         </header>
 
         {/* Status / Alert Banners */}
+        {storageHealth?.status === "degraded" && (
+          <div
+            role="alert"
+            data-testid="storage-degraded-banner"
+            className="flex items-center justify-between gap-2 border-b border-del/40 bg-del/10 px-4 py-2 text-[12px] text-del"
+          >
+            <span className="flex items-center gap-1.5">
+              <ShieldAlert size={13} className="shrink-0" />
+              <span>
+                <strong>Storage degraded (in-memory only):</strong>{" "}
+                {storageHealth.reasons.join("; ") || "Local SQLite database could not be opened."} Changes will not persist after restart.
+              </span>
+            </span>
+          </div>
+        )}
+
         {notice && (
           <div
             role="status"
@@ -1700,9 +1740,14 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
               {selText}
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {["Summarize", "Explain", "Rewrite", "Fix grammar"].map((act) => (
+              {[
+                { label: "Summarize", action: "summarize" },
+                { label: "Explain", action: "explain" },
+                { label: "Rewrite", action: "rewrite" },
+                { label: "Fix grammar", action: "fix_grammar" },
+              ].map((item) => (
                 <button
-                  key={act}
+                  key={item.action}
                   type="button"
                   disabled={selBusy}
                   onClick={async () => {
@@ -1710,7 +1755,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                     try {
                       const res = await invoke<{ output_text: string; can_replace: boolean }>(
                         "run_selected_text_action_cmd",
-                        { action: act, text: selText }
+                        { action: item.action, selectedText: selText, sourceWindow: selWindow }
                       );
                       setSelResult(res);
                     } catch (err) {
@@ -1721,7 +1766,7 @@ export const ConsoleView: React.FC<ConsoleViewProps> = ({ initialMessages }) => 
                   }}
                   className="rounded-lg border border-line bg-surface px-2.5 py-1 text-[11.5px] text-fg hover:bg-hover disabled:opacity-50"
                 >
-                  {act}
+                  {item.label}
                 </button>
               ))}
             </div>

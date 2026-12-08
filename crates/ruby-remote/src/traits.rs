@@ -4,10 +4,27 @@ use crate::types::{IncomingMessage, RemoteError};
 use async_trait::async_trait;
 use std::sync::Arc;
 
+/// Typed output returned by a `RemoteCommandHandler` so untrusted text replies
+/// can never spoof a file upload via an in-band string prefix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandOutput {
+    Text(String),
+    FileUpload { path: std::path::PathBuf },
+}
+
+impl CommandOutput {
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(s) => Some(s.as_str()),
+            Self::FileUpload { .. } => None,
+        }
+    }
+}
+
 #[async_trait]
 pub trait RemoteCommandHandler: Send + Sync {
     /// Dispatches an incoming remote message, executing commands or creating tasks.
-    async fn handle_command(&self, message: IncomingMessage) -> Result<String, RemoteError>;
+    async fn handle_command(&self, message: IncomingMessage) -> Result<CommandOutput, RemoteError>;
 }
 
 #[async_trait]
@@ -45,7 +62,10 @@ pub struct NoopCommandHandler;
 
 #[async_trait]
 impl RemoteCommandHandler for NoopCommandHandler {
-    async fn handle_command(&self, _message: IncomingMessage) -> Result<String, RemoteError> {
-        Ok("received".to_string())
+    async fn handle_command(
+        &self,
+        _message: IncomingMessage,
+    ) -> Result<CommandOutput, RemoteError> {
+        Ok(CommandOutput::Text("received".to_string()))
     }
 }

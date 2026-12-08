@@ -108,11 +108,23 @@ fn default_timeout_secs() -> u64 {
     DEFAULT_TOOL_TIMEOUT_SECS
 }
 
+fn floor_char_boundary(s: &str, max_bytes: usize) -> usize {
+    if max_bytes >= s.len() {
+        return s.len();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
 /// Wraps and caps arbitrary tool output strictly as passive DATA, preventing prompt injection attacks.
 pub fn sanitize_as_passive_data(raw: &str) -> String {
     let mut text = raw.to_string();
     if text.len() > MAX_MCP_RESPONSE_BYTES {
-        text.truncate(MAX_MCP_RESPONSE_BYTES);
+        let cut = floor_char_boundary(&text, MAX_MCP_RESPONSE_BYTES);
+        text.truncate(cut);
         text.push_str("\n\n[... MCP response capped at 64 KB]");
     }
     format!("[DATA_OUTPUT]\n{}\n[/DATA_OUTPUT]", text)
@@ -214,16 +226,58 @@ impl StdioMcpClient {
         }
     }
 
-    /// Spawns the child process and performs MCP initialize handshake.
-    pub async fn start(&mut self) -> Result<(), McpError> {
-        let mut cmd = Command::new(&self.command);
+    /// Builds a sanitized child command that clears inherited parent secrets
+    /// and forwards only a minimal OS runtime allowlist plus explicit server env.
+    fn build_sanitized_command(&self) -> Command {
+        const SAFE_ENV_ALLOWLIST: &[&str] = &[
+            "PATH",
+            "PATHEXT",
+            "SYSTEMROOT",
+            "WINDIR",
+            "COMSPEC",
+            "TEMP",
+            "TMP",
+            "USERPROFILE",
+            "HOME",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "ProgramData",
+            "HOMEDRIVE",
+            "HOMEPATH",
+            "SystemDrive",
+            "ALLUSERSPROFILE",
+        ];
+        #[cfg(windows)]
+        let resolved_cmd = if self.command.eq_ignore_ascii_case("npx") {
+            "npx.cmd"
+        } else {
+            self.command.as_str()
+        };
+        #[cfg(not(windows))]
+        let resolved_cmd = self.command.as_str();
+
+        let mut cmd = Command::new(resolved_cmd);
         cmd.args(&self.args);
+        cmd.env_clear();
+        for key in SAFE_ENV_ALLOWLIST {
+            if let Some(val) = std::env::var_os(key) {
+                cmd.env(key, val);
+            }
+        }
         for (k, v) in &self.env {
             cmd.env(k, v);
         }
         cmd.stdin(std::process::Stdio::piped());
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::null());
+        cmd
+    }
+
+    /// Spawns the child process and performs MCP initialize handshake.
+    pub async fn start(&mut self) -> Result<(), McpError> {
+        let mut cmd = self.build_sanitized_command();
 
         let mut child = cmd.spawn().map_err(|e| {
             McpError::Process(format!(
@@ -644,18 +698,20 @@ pub struct McpRegistry {
 
 impl McpRegistry {
     /// Resolves the isolated Playwright profile directory.
-    /// Defaults to %LOCALAPPDATA%\Ruby\playwright_profile, configurable via RUBY_PLAYWRIGHT_PROFILE.
+    /// Defaults to `%LOCALAPPDATA%\Ruby\playwright_profile` (via `LOCALAPPDATA` or
+    /// `dirs::data_local_dir()` / `SHGetKnownFolderPath`), configurable via `RUBY_PLAYWRIGHT_PROFILE`.
     pub fn default_playwright_profile_dir() -> PathBuf {
         if let Ok(custom) = std::env::var("RUBY_PLAYWRIGHT_PROFILE") {
             let p = PathBuf::from(custom);
             let _ = fs::create_dir_all(&p);
             return p;
         }
-        let local_appdata = std::env::var("LOCALAPPDATA")
-            .unwrap_or_else(|_| r"C:\Users\ADMIN\AppData\Local".to_string());
-        let p = PathBuf::from(local_appdata)
-            .join("Ruby")
-            .join("playwright_profile");
+        let local_appdata = std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(dirs::data_local_dir)
+            .unwrap_or_else(std::env::temp_dir);
+        let p = local_appdata.join("Ruby").join("playwright_profile");
         let _ = fs::create_dir_all(&p);
         p
     }
@@ -1673,5 +1729,87 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("action limit reached"));
+    }
+
+    #[tokio::test]
+    async fn test_stdio_mcp_client_env_clear_strips_parent_secrets() {
+        let secret_key = "RUBY_TEST_MCP_SECRET_LEAK_GUARD";
+        std::env::set_var(secret_key, "top-secret-token-value");
+        let mut explicit = HashMap::new();
+        explicit.insert("MCP_EXPLICIT_VAR".to_string(), "allowed-value".to_string());
+
+        #[cfg(windows)]
+        let client = StdioMcpClient::new(
+            "cmd.exe".to_string(),
+            vec!["/C".to_string(), "set".to_string()],
+            explicit,
+            10,
+        );
+        #[cfg(not(windows))]
+        let client = StdioMcpClient::new("env".to_string(), vec![], explicit, 10);
+
+        let mut cmd = client.build_sanitized_command();
+        cmd.stderr(std::process::Stdio::piped());
+        let output = cmd
+            .output()
+            .await
+            .expect("spawned child printing environment should succeed");
+        std::env::remove_var(secret_key);
+
+        assert!(
+            output.status.success(),
+            "child env command failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !stdout.contains(secret_key) && !stdout.contains("top-secret-token-value"),
+            "spawned child must NOT inherit parent secret env var; stdout was:\n{stdout}"
+        );
+        assert!(
+            stdout.contains("MCP_EXPLICIT_VAR=allowed-value"),
+            "spawned child MUST receive explicit server env var; stdout was:\n{stdout}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_playwright_sidecar_launches_under_sanitized_env_allowlist() {
+        let cfg = McpRegistry::default_playwright_config();
+        let command = cfg.command.clone().unwrap();
+        let args = vec![
+            "-y".to_string(),
+            format!("@playwright/mcp@{}", PINNED_PLAYWRIGHT_MCP_VERSION),
+            "--version".to_string(),
+        ];
+
+        let client = StdioMcpClient::new(command, args, cfg.env, 30);
+        let mut cmd = client.build_sanitized_command();
+        cmd.stderr(std::process::Stdio::piped());
+        let out = cmd
+            .output()
+            .await
+            .expect("failed to launch playwright sidecar check");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success(),
+            "Playwright MCP sidecar failed under sanitized allowlist (code {:?}):\nstdout: {stdout}\nstderr: {stderr}",
+            out.status.code()
+        );
+        assert!(
+            stdout.contains(PINNED_PLAYWRIGHT_MCP_VERSION),
+            "Expected Playwright MCP version {} in stdout, got: {stdout} (stderr: {stderr})",
+            PINNED_PLAYWRIGHT_MCP_VERSION
+        );
+    }
+
+    #[test]
+    fn test_sanitize_as_passive_data_multibyte_utf8_boundary_no_panic() {
+        // '₹' is 3 bytes in UTF-8; 21846 * 3 = 65538 > MAX_MCP_RESPONSE_BYTES (65536),
+        // straddling byte 65536 cleanly.
+        let payload = "₹".repeat(MAX_MCP_RESPONSE_BYTES / 3 + 2);
+        let sanitized = sanitize_as_passive_data(&payload);
+        assert!(sanitized.starts_with("[DATA_OUTPUT]\n"));
+        assert!(sanitized.contains("[... MCP response capped at 64 KB]"));
     }
 }

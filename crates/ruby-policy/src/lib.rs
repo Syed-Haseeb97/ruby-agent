@@ -240,13 +240,14 @@ impl DefaultSecurityPolicy {
         }
 
         // 2. Alternate Data Streams: colon after Windows drive letter or ::$DATA
-        let drive_stripped = if path_str.len() >= 2 && path_str.chars().nth(1) == Some(':') {
-            &path_str[2..]
-        } else if path_str.starts_with(r"\\?\")
-            && path_str.len() >= 6
-            && path_str.chars().nth(5) == Some(':')
-        {
-            &path_str[6..]
+        let drive_stripped = if let Some((colon_idx, ':')) = path_str.char_indices().nth(1) {
+            &path_str[colon_idx + 1..]
+        } else if let Some(rest) = path_str.strip_prefix(r"\\?\") {
+            if let Some((colon_idx, ':')) = rest.char_indices().nth(1) {
+                &rest[colon_idx + 1..]
+            } else {
+                rest
+            }
         } else {
             &path_str[..]
         };
@@ -1707,5 +1708,12 @@ mod tests {
         policy.set_approval_mode(ApprovalMode::Yolo);
         let yolo_err = policy.validate_tool_call("fs", "write_file", &serde_json::json!({}));
         assert!(matches!(yolo_err, Err(PolicyError::PermissionDenied(_))));
+    }
+
+    #[test]
+    fn test_check_path_syntax_multibyte_char_before_colon_no_panic() {
+        let policy = DefaultSecurityPolicy::new(vec![]);
+        // 'あ' is 3 bytes; "あ:foo" previously panicked slicing at byte index 2.
+        let _ = policy.validate_read_path(Path::new("あ:foo"));
     }
 }

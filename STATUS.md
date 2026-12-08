@@ -14,11 +14,11 @@
 |:---:|---|:---:|:---:|:---:|
 | **M0** | **Foundation & Liquid Orb Window** | `unit-test` (18 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
 | **M1** | **Wispr Flow-style System Dictation** | `unit-test` / `mock-level` (17 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
-| **M2** | **Chat Pipeline, TTS & Liquid Orb Emotions** | `unit-test` / `randomized-loop test` (106 tests) | `UNVERIFIED-ON-DEVICE` | **WIRED TO RODIO SINK + TESTS** |
-| **M3** | **Tools, MCP Client, Policy & Remote Hardening** | `unit-test` / `mock-level` (60 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
+| **M2** | **Chat Pipeline, TTS & Liquid Orb Emotions** | `unit-test` / `randomized-loop test` (106 tests) | `UNVERIFIED-ON-DEVICE` | **CHAT + ORB REAL; ALL TTS ENGINES `STUBBED`** |
+| **M3** | **Tools, MCP Client, Policy & Remote Hardening** | `unit-test` / `mock-level` (60 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE (`MockLiveSession` FALLBACK `STUBBED`)** |
 | **M4** | **Mode A: Live Computer Use Operator** | `unit-test` / `mock-level` (57 tests) | `UNVERIFIED-ON-DEVICE` | **WIRED TO IPC + OCR TIER + TESTS** |
-| **M5** | **Mode B: Background Tasks & Action Hierarchy** | `unit-test` / `mock-level` (86 tests) | `UNVERIFIED-ON-DEVICE` | **COMPLETE** |
-| **M6** | **Feature Parity Gap Closure** | `unit-test` / `headless-test` (46 tests) | `UNVERIFIED-ON-DEVICE` | **TASKROUTER SUGGESTIONS + SETTINGS WIRED** |
+| **M5** | **Mode B: Background Tasks & Action Hierarchy** | `unit-test` / `mock-level` (86 tests) | `UNVERIFIED-ON-DEVICE` | **QUEUE/JOB OBJECT REAL; `BackgroundTaskSupervisor::submit` `STUBBED`** |
+| **M6** | **Feature Parity Gap Closure** | `unit-test` / `headless-test` (46 tests) | `UNVERIFIED-ON-DEVICE` | **`OfflineWhisper` PLACEHOLDER & WAKE-WORD DETECTOR `STUBBED`** |
 | **M7** | **Mission Mode Overnight Orchestration** | `unit-test` / `subprocess-run` (17 tests) | `UNVERIFIED-ON-DEVICE` | **GEMINI OFF-BY-DEFAULT + AUTO-ROLLBACK TOGGLE + REAL DRY RUN PASS** |
 | **TOTAL** | **Full Workspace Suite** | **452 passed; 0 failed; 3 ignored (455 total)** | **52 checklist items ready** | **PHASE 10 LIVE REMOTE PROGRESS COMPLETE** |
 
@@ -43,8 +43,8 @@
 - **Clipboard Backup/Restore & History Exclusion**: `unit-test` (`test_clipboard_backup_and_restore_all_formats`, `test_clipboard_history_exclusion_flags`). Unit test asserts that the paste path writes `ExcludeClipboardContentFromMonitorProcessing` and `CanIncludeInClipboardHistory` with DWORD 0 alongside the payload. Physical `Win+V` exclusion is `UNVERIFIED-ON-DEVICE`.
 
 ### Milestone M2: Chat Pipeline, TTS & Liquid Orb Emotions
-- **TtsEngine Trait (Edge-TTS, Gemini TTS, Windows Speech)**: `unit-test` / `mock-level` (`test_edge_tts_synthesize_success`, `test_gemini_tts_synthesize_success`, `test_windows_speech_tts_synthesize_success`).
-- **TTS Audio Hardware Playback**: `WIRED TO RODIO SINK + TESTS`. `TtsPlaybackController::play` is wired directly to `rodio::OutputStream::try_default()` and `rodio::Sink` for actual PCM/WAV playback on the default system audio endpoint, with immediate cancellation and interrupt support. Real audible acoustic output heard by human ears is `UNVERIFIED-ON-DEVICE` (manual verification steps documented in `docs/M2_MANUAL_TESTING.md`).
+- **TTS Engines (`EdgeTtsEngine`, `GeminiTtsEngine`, `WindowsSpeechEngine` / `WindowsSpeechTtsEngine`) — `STUBBED`**: All three TTS engine implementations in `crates/ruby-core/src/tts.rs` and `crates/ruby-voice/src/tts.rs` currently return static placeholder RIFF WAV headers/bytes (`"sample-audio"`, `"gemini-audio"`, `"windows-speech"`, etc.) without live Edge-TTS/Gemini-TTS/SAPI synthesis.
+- **TTS Audio Hardware Playback**: `WIRED TO RODIO SINK + TESTS`. `TtsPlaybackController::play` is wired to `rodio::OutputStream::try_default()` and `rodio::Sink` for actual WAV playback + interruption (`TtsPlaybackController::cancel`), though the TTS synthesizers feeding it are **`STUBBED`**. Real audible acoustic output heard by human ears is `UNVERIFIED-ON-DEVICE`.
 - **Speech Interruption & Esc Priority**: `unit-test` (`test_playback_controller_cancel`). Physical ear interruption is `UNVERIFIED-ON-DEVICE`.
 - **Emotion Enum & Parser**: `unit-test` + `randomized-loop test` (`test_property_emotion_parser_1000_fuzz_iterations_never_panics`, `test_property_emotion_state_transitions_all_valid`). 1,000 randomized loop iterations passed.
 - **Decoupled Task & Emotion States**: `unit-test` (`test_strict_decoupling_of_task_status_operational_state_and_emotion`).
@@ -71,6 +71,7 @@
 - **Static Live Indicator**: `headless-test` (Vitest: asserted `#B53A26` on `#F8E9E4` pill without blinking/pulsing classes).
 
 ### Milestone M5: Background Tasks ("Mode B")
+- **`BackgroundTaskSupervisor::submit` — `STUBBED`**: In `crates/ruby-core/src/tasks.rs`, `submit()` creates durable SQLite records and acquires the concurrency semaphore, but ignores `_backend`, sleeps 50ms, and emits a static completion string rather than executing real tool steps.
 - **4-Tier Action Hierarchy**: `unit-test` (`test_action_tier_ordering_and_classification`, `test_mode_b_blocks_gui_computer_use`).
 - **GUI Isolation Rejection (`GUI_ISOLATION_REQUIRED`)**: `unit-test` (`test_local_tool_backend_gui_isolation_required`).
 - **Single Environment Concurrency Semaphore (Limit 1)**: `unit-test` (`test_background_supervisor_concurrency_limit`).
@@ -79,8 +80,9 @@
 
 ### Milestone M6: Feature Parity Gap Closure
 - **F5 Screen Recording Hardening**: `unit-test` (`test_ffmpeg_args_strictly_disable_audio`, `test_ffmpeg_args_audio_toggle`, `test_denylist_tick_sub_500ms_clock_deletes_current_segment_immediately`, `test_screen_recorder_retention_and_delete_with_confirmation`). Pinned sidecar: `ffmpeg 7.1` (LGPL v2.1+ / GPL v2+). Real desktop video encoding is `UNVERIFIED-ON-DEVICE`.
-- **F7 Wake Word Trait & ONNX Implementation**: `LIBRARY + TESTS, NOT WIRED` (`test_disabled_wake_word_detector_is_off_by_default`, `test_onnx_wake_word_detector_disabled_by_default`, `test_onnx_wake_word_detector_model_configuration_and_checksum`). Live microphone acoustic detection is `UNVERIFIED-ON-DEVICE`.
-- **F2 Pluggable SttEngine & Offline Whisper Fallback**: `WIRED AS CHAIN FALLBACK + TESTS` (`test_offline_whisper_provider_in_chain_disabled_by_default`, `test_offline_whisper_provider_transcription_when_enabled`). Model weights: Whisper `tiny.en` (~75MB, MIT License). Wired into the `ProviderChain` as the 5th provider fallback when no audio-capable provider is available. Real offline microphone stream inference is `UNVERIFIED-ON-DEVICE`.
+- **F7 Wake Word Trait & Detectors (`DisabledWakeWordDetector`, `OnnxWakeWordDetector`) — `STUBBED`**: `DisabledWakeWordDetector` always returns `false`; `OnnxWakeWordDetector` is library/tests only and is not wired into a continuous desktop microphone capture stream. Live microphone acoustic detection is `UNVERIFIED-ON-DEVICE`.
+- **F2 Pluggable SttEngine & `OfflineWhisperProvider` — `STUBBED` (without injected transcriber)**: In `crates/ruby-core/src/provider_chain.rs`, `OfflineWhisperProvider::generate` returns placeholder `"[OFFLINE_WHISPER_TRANSCRIPTION_RESULT]"` when `transcribe_fn` is `None`. Real offline microphone stream inference is `UNVERIFIED-ON-DEVICE`.
+- **Gemini Live Session (`MockLiveSession`) — `STUBBED`**: `MockLiveSession` (`crates/ruby-gemini/src/live_session.rs`) and its `live::connect_stub` fallback simulate session events in offline/non-`live-api` mode (`commands.rs` also falls back to `MockLiveSession` unless `GEMINI_API_KEY` + `voice-live` are active).
 - **Settings UI & Dynamic Provider Chain**: `unit-test` / `headless-test` (`crates/ruby-desktop/frontend/src/settings.test.tsx` 10 passed). Provides provider chain reordering, custom provider creation/removal, static provider status capsule (no blinking/pulsing), live "test provider" ping button, dangerous toggle for Gemini CLI with modal confirmation, and auto-rollback on failure toggle under Mission Settings defaulting to true. Changes apply dynamically without application restart.
 - **Autonomous TaskRouter & Safe Suggestion**: `unit-test` (`crates/ruby-core/src/task_router.rs` 5 tests, 94 labeled requests in core matrix, plus 40 unseen requests in `tests/task_router_blind_40.rs`). Two-layer classification: Layer 1 keyword/regex rules with adversarial prefix stripping, negative constraint filtering (covering "don't bother", "avoid", "no need to", "instead of"), and inquiry disambiguation; Layer 2 lightweight model fallback via `ProviderChain`; safe default is `TaskClassification::Chat`. Achieved 95.00% accuracy (38/40) on the blind 40 benchmark with 2 honest discrepancies left unforced. Wired into `send_chat_message` as a purely visible UI suggestion (`suggested_action` in `ChatTurnResult` and `task_suggestion` event). Strictly asserts that it NEVER auto-starts computer use or mission mode without an explicit user click.
 

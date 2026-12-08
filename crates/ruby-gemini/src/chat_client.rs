@@ -29,7 +29,23 @@ enum CallError {
     Network(String),
 }
 
-/// Parses JSON response { "answer": "...", "emotion": "..." } with fallback.
+/// Extracts non-thought text parts from a Gemini `generateContent` JSON response,
+/// skipping `{"thought": true, ...}` parts emitted by thinking-enabled models.
+pub fn extract_non_thought_text(json_val: &serde_json::Value) -> String {
+    json_val["candidates"][0]["content"]["parts"]
+        .as_array()
+        .map(|parts| {
+            parts
+                .iter()
+                .filter(|p| p.get("thought").and_then(|v| v.as_bool()) != Some(true))
+                .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .unwrap_or_default()
+}
+
+/// Parses JSON response { "response": "...", "emotion": "..." } (or legacy "answer") with fallback.
 pub fn parse_json_emotion(raw: &str) -> (String, Option<String>) {
     let trimmed = raw.trim();
     let unwrapped = if let Some(stripped) = trimmed.strip_prefix("```json") {
@@ -42,7 +58,11 @@ pub fn parse_json_emotion(raw: &str) -> (String, Option<String>) {
 
     if let Ok(v) = serde_json::from_str::<serde_json::Value>(unwrapped) {
         if let Some(obj) = v.as_object() {
-            let answer = obj.get("answer").and_then(|a| a.as_str()).unwrap_or("");
+            let answer = obj
+                .get("response")
+                .or_else(|| obj.get("answer"))
+                .and_then(|a| a.as_str())
+                .unwrap_or("");
             let emotion = obj
                 .get("emotion")
                 .and_then(|e| e.as_str())
@@ -57,7 +77,11 @@ pub fn parse_json_emotion(raw: &str) -> (String, Option<String>) {
         if start < end {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&unwrapped[start..=end]) {
                 if let Some(obj) = v.as_object() {
-                    let answer = obj.get("answer").and_then(|a| a.as_str()).unwrap_or("");
+                    let answer = obj
+                        .get("response")
+                        .or_else(|| obj.get("answer"))
+                        .and_then(|a| a.as_str())
+                        .unwrap_or("");
                     let emotion = obj
                         .get("emotion")
                         .and_then(|e| e.as_str())
@@ -484,11 +508,9 @@ impl GeminiChatClient {
                 continue;
             }
 
-            let candidate_text = json_val["candidates"][0]["content"]["parts"][0]["text"]
-                .as_str()
-                .unwrap_or("");
+            let candidate_text = extract_non_thought_text(&json_val);
 
-            let (answer, emotion_str) = parse_json_emotion(candidate_text);
+            let (answer, emotion_str) = parse_json_emotion(&candidate_text);
             return Ok((answer, emotion_str));
         }
 
@@ -692,5 +714,37 @@ mod tests {
             status.is_success(),
             "gemini-3.8-flash high thinking rejected: {status} {body}"
         );
+    }
+
+    #[test]
+    fn test_parse_json_emotion_reads_response_field_and_answer_fallback() {
+        let (text, emotion) =
+            parse_json_emotion(r#"{"response": "Hello there!", "emotion": "Happy"}"#);
+        assert_eq!(text, "Hello there!");
+        assert_eq!(emotion.as_deref(), Some("happy"));
+
+        let (legacy_text, legacy_emotion) =
+            parse_json_emotion(r#"{"answer": "Legacy reply", "emotion": "curious"}"#);
+        assert_eq!(legacy_text, "Legacy reply");
+        assert_eq!(legacy_emotion.as_deref(), Some("curious"));
+    }
+
+    #[test]
+    fn test_extract_non_thought_text_skips_thought_parts() {
+        let payload = serde_json::json!({
+            "candidates": [{
+                "content": {
+                    "parts": [
+                        { "thought": true, "text": "Internal chain of thought..." },
+                        { "text": r#"{"response": "Clean final answer", "emotion": "excited"}"# }
+                    ]
+                }
+            }]
+        });
+        let extracted = extract_non_thought_text(&payload);
+        assert!(!extracted.contains("Internal chain of thought"));
+        let (answer, emotion) = parse_json_emotion(&extracted);
+        assert_eq!(answer, "Clean final answer");
+        assert_eq!(emotion.as_deref(), Some("excited"));
     }
 }

@@ -8,7 +8,7 @@ use ruby_policy::{PolicyError, SecurityPolicy};
 
 use crate::confirmation::ConfirmationManager;
 use crate::state_machine::TaskManager;
-use crate::traits::RemoteCommandHandler;
+use crate::traits::{CommandOutput, RemoteCommandHandler};
 use crate::types::{IncomingMessage, RemoteError, TaskState};
 
 static REPO_VALIDATION_REGEX: std::sync::LazyLock<regex::Regex> =
@@ -315,15 +315,23 @@ impl PolicyGatedCommandHandler {
 
 #[async_trait]
 impl RemoteCommandHandler for PolicyGatedCommandHandler {
-    async fn handle_command(&self, message: IncomingMessage) -> Result<String, RemoteError> {
+    async fn handle_command(&self, message: IncomingMessage) -> Result<CommandOutput, RemoteError> {
         match self.evaluate_instruction(&message.text) {
             PolicyDecision::Allowed(action) => {
+                let is_upload = matches!(action, LocalAction::SendFile { .. });
                 let res = self
                     .executor
                     .execute(action)
                     .await
                     .map_err(|e| RemoteError::Api(e.to_string()))?;
-                Ok(res)
+                if is_upload {
+                    let canonical = res.strip_prefix("READY_FOR_UPLOAD:").unwrap_or(&res);
+                    Ok(CommandOutput::FileUpload {
+                        path: std::path::PathBuf::from(canonical),
+                    })
+                } else {
+                    Ok(CommandOutput::Text(res))
+                }
             }
             PolicyDecision::RequiresConfirmation {
                 action: _action,
@@ -343,13 +351,13 @@ impl RemoteCommandHandler for PolicyGatedCommandHandler {
                     }
                 }
 
-                Ok(format!(
+                Ok(CommandOutput::Text(format!(
                     "Tool execution requires confirmation: {description}.\nReply /yes {code} or /no within 120 seconds."
-                ))
+                )))
             }
-            PolicyDecision::Denied(reason) => {
-                Ok(format!("❌ Action denied by security policy: {reason}"))
-            }
+            PolicyDecision::Denied(reason) => Ok(CommandOutput::Text(format!(
+                "❌ Action denied by security policy: {reason}"
+            ))),
         }
     }
 }
@@ -479,7 +487,7 @@ mod tests {
 
         // Execution of reading the file returns the content as passive string data
         let res = handler.handle_command(incoming).await.unwrap();
-        assert!(res.contains(malicious_content));
+        assert!(res.as_text().unwrap().contains(malicious_content));
         // Verify that the handler executed nothing beyond reading the file head as DATA
     }
 
@@ -516,7 +524,7 @@ mod tests {
         };
 
         let reply = handler.handle_command(incoming).await.unwrap();
-        assert!(reply.contains("requires confirmation"));
+        assert!(reply.as_text().unwrap().contains("requires confirmation"));
 
         // Verify task state transitioned to NeedsInput
         let needs_input_tasks = tm.get_recent_tasks(1);
@@ -582,7 +590,8 @@ mod tests {
         };
 
         let reply = handler.handle_command(incoming).await.unwrap();
-        assert!(reply.contains("requires confirmation"));
+        let reply_text = reply.as_text().unwrap();
+        assert!(reply_text.contains("requires confirmation"));
 
         let recent = tm.get_recent_tasks(1);
         assert_eq!(
@@ -592,7 +601,7 @@ mod tests {
         );
 
         // Extract 6-digit confirmation code from question/prompt
-        let code = reply
+        let code = reply_text
             .split_whitespace()
             .find(|w| w.len() == 6 && w.chars().all(|c| c.is_ascii_digit()))
             .expect("Must have 6-digit confirmation code");

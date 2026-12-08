@@ -291,7 +291,11 @@ fn sanitize_crash_info(raw: &str) -> String {
     ];
     for (pat, repl) in patterns {
         if let Some(idx) = clean.find(pat) {
-            clean.replace_range(idx..std::cmp::min(idx + 40, clean.len()), repl);
+            let mut end = std::cmp::min(idx + 40, clean.len());
+            while end > idx && !clean.is_char_boundary(end) {
+                end -= 1;
+            }
+            clean.replace_range(idx..end, repl);
         }
     }
     clean
@@ -402,5 +406,13 @@ mod tests {
         assert!(!watcher.is_locked());
         watcher.set_locked(true);
         assert!(watcher.is_locked());
+    }
+
+    #[test]
+    fn test_sanitize_crash_info_multibyte_utf8_no_panic() {
+        // Place a 3-byte char straddling idx + 40 after "AIzaSy"
+        let info = format!("panic: AIzaSy{}tail", "₹".repeat(15));
+        let sanitized = sanitize_crash_info(&info);
+        assert!(sanitized.contains("[REDACTED_GOOGLE_KEY]"));
     }
 }

@@ -14,6 +14,8 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -31,10 +33,11 @@ jobs:
           workspaces: |
             . -> target
 
-      - name: Build Frontend Assets
+      - name: Build & Test Frontend Assets
         working-directory: crates/ruby-desktop/frontend
         run: |
           npm ci
+          npm test
           npm run build
 
       - name: Verify No Private Data In Git
@@ -53,6 +56,11 @@ jobs:
 
       - name: Run Negative Secret Scanner Verification
         run: python acceptance/test_secret_scanner_negative.py
+
+      - name: Run Gitleaks Secret Scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install Audit and Deny Tools
         uses: taiki-e/install-action@v2

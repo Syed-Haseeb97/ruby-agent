@@ -916,21 +916,11 @@ pub mod windows_native {
         }
 
         fn open_path(&self, path: &str) -> Result<(), String> {
-            let status = Command::new("cmd")
-                .args(["/C", "start", "", path])
-                .spawn()
-                .map_err(|e| format!("Failed to open path '{path}': {e}"))?;
-            let _ = status.id();
-            Ok(())
+            shell_execute_open(path).map_err(|e| format!("Failed to open path '{path}': {e}"))
         }
 
         fn open_uri(&self, uri: &str) -> Result<(), String> {
-            let status = Command::new("cmd")
-                .args(["/C", "start", "", uri])
-                .spawn()
-                .map_err(|e| format!("Failed to open URI '{uri}': {e}"))?;
-            let _ = status.id();
-            Ok(())
+            shell_execute_open(uri).map_err(|e| format!("Failed to open URI '{uri}': {e}"))
         }
 
         fn top_processes(&self, limit: usize) -> Result<Vec<ProcessUsage>, String> {
@@ -1065,5 +1055,47 @@ pub mod windows_native {
                 .map_err(|e| format!("reg query failed: {e}"))?;
             Ok(out.status.success())
         }
+    }
+
+    /// Launches a path or URI via Win32 `ShellExecuteW` (`"open"` verb) without invoking `cmd.exe /C start`.
+    pub fn shell_execute_open(target: &str) -> Result<(), String> {
+        let trimmed = target.trim();
+        if trimmed.is_empty() {
+            return Err("Target path or URI cannot be empty".to_string());
+        }
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let wide_target = HSTRING::from(trimmed);
+        let hinst =
+            unsafe { ShellExecuteW(None, w!("open"), &wide_target, None, None, SW_SHOWNORMAL) };
+        let code = hinst.0 as isize;
+        if code > 32 {
+            Ok(())
+        } else {
+            Err(format!("ShellExecuteW failed with code {code}"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod shellexecute_regression_tests {
+    #[test]
+    fn test_os_traits_prod_uses_shellexecute_never_cmd_start() {
+        let src = include_str!("os_traits.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap_or(src);
+        assert!(
+            !prod.contains(r#""/C", "start""#),
+            "os_traits production code must use ShellExecuteW instead of cmd /C start"
+        );
+        assert!(prod.contains("ShellExecuteW"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_shell_execute_open_rejects_empty_target() {
+        let res = super::windows_native::shell_execute_open("   ");
+        assert!(res.is_err());
     }
 }
