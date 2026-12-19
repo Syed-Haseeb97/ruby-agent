@@ -60,8 +60,12 @@ def test_ci_workflows_gate_npm_test_and_gitleaks():
         with open(wf_path, "r", encoding="utf-8") as f:
             content = f.read()
         assert "npm test" in content, f"{wf} must run npm test"
-        assert "gitleaks/gitleaks-action" in content, f"{wf} must run gitleaks"
-        print(f"[VERIFIED] {wf} enforces npm test and gitleaks")
+        has_gitleaks_action = "gitleaks/gitleaks-action" in content
+        has_direct_gitleaks = "gitleaks detect" in content and "gitleaks.exe" in content
+        assert has_gitleaks_action or has_direct_gitleaks, (
+            f"{wf} must install and execute Gitleaks (action or direct binary)"
+        )
+        print(f"[VERIFIED] {wf} enforces npm test and Gitleaks")
 
 
 if __name__ == "__main__":
